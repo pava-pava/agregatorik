@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime
@@ -17,6 +18,7 @@ from agregatorik.model import (
     relevant,
 )
 from agregatorik.service import Market
+from agregatorik.storage import DraftChanged
 from agregatorik.stores import LENTA, VV, Client, StoreError
 from research.tasks import BASKETS, QUERIES
 
@@ -354,6 +356,87 @@ class BotTests(unittest.TestCase):
         self.assertEqual(self.l.search.call_count, 2)
         self.c.click("delete:" + str(saved[0][0]))
         self.assertEqual(self.db.saved(123), [])
+
+    def test_guest_draft_restores_the_selected_item_after_restart(self):
+        self.click("pick:0:0:1")
+        self.c.message("/fees 1 99 49 1500")
+        old_share = self.click("view:0").keys[0][0][1]
+        restarted = Chat(123, Lists(self.db.path))
+        restarted.market.clients = {LENTA: self.l, VV: self.v}
+        start = restarted.message("/start")
+        self.assertIn("Продолжить · Лента · 1 поз.", start.keys[0][0][0])
+        self.l.search.reset_mock()
+        preview = restarted.click(start.keys[0][0][1])
+        self.assertIn(DEMO, preview.text)
+        self.assertIn("доставка 99 ₽", preview.text)
+        self.l.search.assert_not_called()
+        with self.assertRaises(ValueError):
+            restarted.click(old_share)
+        self.l.search.return_value = [dict(LROW, id=3, price=95), LROW]
+        refreshed = restarted.click(preview.keys[0][0][1])
+        self.assertEqual(restarted.baskets[0].quantities, {3: 2})
+        self.assertIn("Цены изменились", refreshed.text)
+        self.assertIsNone(restarted.baskets[0].fees)
+        self.assertEqual(len(self.db.drafts(123)), 1)
+
+    def test_disappearing_selection_requires_confirmation_of_substitute(self):
+        self.click("pick:0:0:1")
+        draft = self.db.drafts(123)[0]
+        restarted = Chat(123, self.db)
+        restarted.market.clients = {LENTA: self.l, VV: self.v}
+        self.l.search.side_effect = StoreError("HTTP 429")
+        preview = restarted.open_draft(draft.id)
+        refreshed = restarted.click(preview.keys[0][0][1])
+        self.assertIn("HTTP 429", refreshed.text)
+        self.assertIn("Сохранённый товар", restarted.view(0).text)
+        self.assertEqual(self.db.draft(123, draft.id).state["selected"][LENTA]["0"]["pid"], 3)
+        self.l.search.side_effect = None
+        self.l.search.return_value = [LROW]
+        restarted.click(restarted.version + ":refresh")
+        self.assertIsNone(restarted.baskets[0].at(0))
+        restarted.click(restarted.version + ":pick:0:0:0")
+        self.assertEqual(restarted.baskets[0].at(0).pid, 1)
+        self.assertFalse(restarted.stale)
+
+    def test_new_purchase_keeps_old_draft_and_deletion_is_owner_scoped(self):
+        first = self.db.drafts(123)[0]
+        self.c.message("молоко 3,2% 1 л")
+        second, _ = self.db.drafts(123)
+        other = Chat(124, self.db)
+        self.assertFalse(self.db.drafts(124))
+        with self.assertRaises(ValueError):
+            other.click(f"draft:{first.id}")
+        with self.assertRaises(DraftChanged):
+            self.db.delete_draft(124, first.id, first.revision)
+        confirmation = self.c.message("/clear")
+        self.assertEqual(len(self.db.drafts(123)), 2)
+        self.c.click(confirmation.keys[0][0][1])
+        self.assertEqual([draft.id for draft in self.db.drafts(123)], [first.id])
+        self.assertNotEqual(first.id, second.id)
+
+    def test_draft_write_failure_can_be_retried_and_conflicts_do_not_overwrite(self):
+        first = self.db.drafts(123)[0]
+        with patch.object(self.db, "save_draft", side_effect=sqlite3.OperationalError):
+            reply = self.click("pick:0:0:1")
+        self.assertIn("Не сохранено", reply.text)
+        self.assertEqual(self.db.draft(123, first.id).revision, first.revision)
+        self.assertIn("Черновик сохранён", self.c.click("draft_retry").text)
+        newest = self.db.draft(123, first.id)
+        with self.assertRaises(DraftChanged):
+            self.db.save_draft(123, first.body, first.address, first.state, first)
+        self.assertEqual(self.db.draft(123, first.id), newest)
+
+    def test_existing_database_keeps_saved_lists(self):
+        path = Path(self.temp.name) / "old.sqlite"
+        with sqlite3.connect(path) as old:
+            old.execute(
+                "CREATE TABLE lists (id INTEGER PRIMARY KEY AUTOINCREMENT, owner INTEGER, body TEXT, UNIQUE(owner, body))"
+            )
+            old.execute("INSERT INTO lists(owner,body) VALUES (123,'молоко')")
+        old.close()
+        migrated = Lists(path)
+        self.assertEqual(migrated.saved(123), [(1, "молоко")])
+        self.assertEqual(migrated.drafts(123), [])
 
     def test_telegram_callbacks(self):
         bot = Telegram("fake", self.db)

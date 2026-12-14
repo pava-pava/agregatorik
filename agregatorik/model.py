@@ -399,7 +399,8 @@ class Basket:
     picks: dict = field(default_factory=dict)
 
     def at(self, i):
-        return self.choices[i][self.picks.get(i, 0)] if self.choices[i] else None
+        pick = self.picks.get(i, 0)
+        return self.choices[i][pick] if self.choices[i] and pick is not None else None
 
     @property
     def selected(self):

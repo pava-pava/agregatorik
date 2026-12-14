@@ -9,7 +9,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib import error, request
 
-from .chat import Chat, Lists, Reply
+from .chat import Chat, Reply
+from .storage import Lists
 from .stores import StoreError
 
 
@@ -24,6 +25,8 @@ def answer(chat, body, callback=False):
         )
     except (KeyError, IndexError, TypeError):
         return Reply("Данные изменились. Пришлите список заново.")
+    except sqlite3.Error:
+        return Reply("Не удалось открыть хранилище покупок. Повторите действие.")
 
 
 def keyboard(reply):
@@ -106,7 +109,7 @@ class Telegram:
         try:
             if cb:
                 self.api("answerCallbackQuery", callback_query_id=cb["id"])
-            elif text and (not text.startswith("/") or text.startswith("/address")):
+            elif text and (not text.startswith("/") or text.startswith(("/address", "/edit"))):
                 self.api("sendChatAction", chat_id=owner, action="typing")
         except TelegramError:
             pass
