@@ -26,6 +26,7 @@ class MiniAppMenu:
         self.url_file, self.set_origin = url_file, set_origin
         self.public = ""
         self.verified_origin = ""
+        self.probe_failures = 0
         self.health, self.allowed, self.api = health, allowed, api
         self.applied = {}
         self.stop_event = Event()
@@ -45,15 +46,20 @@ class MiniAppMenu:
             candidate = ""
         if candidate != self.verified_origin:
             self.verified_origin = ""
+            self.probe_failures = 0
         if candidate:
             try:
                 if self.check(self.local) and self.check(candidate):
                     desired = self.verified_origin = candidate
+                    self.probe_failures = 0
                 else:
                     self.verified_origin = ""
+                    self.probe_failures = 0
             except OSError:
-                # An unavailable health probe says nothing about an already verified origin.
-                pass
+                # Avoid removing the menu for an isolated tunnel timeout.
+                self.probe_failures += 1
+                if self.verified_origin and self.probe_failures < 3:
+                    desired = self.verified_origin
             except ValueError:
                 self.verified_origin = ""
         if self.set_origin:
