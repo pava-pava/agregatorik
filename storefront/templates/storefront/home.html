@@ -1,11 +1,85 @@
-{% load static %}<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Agregatorik: список покупок</title><link rel="stylesheet" href="{% static 'storefront/site.css' %}?v=2"></head>
-<body><header class="top"><div class="wrap brand"><img src="{% static 'storefront/logo.jpg' %}" width="52" height="52" alt=""><span>Agregatorik</span><span class="city">Москва</span></div></header>
-<main class="wrap"><div class="intro"><div><p class="eyebrow">Покупки в двух магазинах</p><h1>Что купить?</h1><p class="lead">Запишите продукты привычными словами. Сайт разберёт список, а затем поможет сравнить две корзины.</p></div><p class="draft">Разработка сайта<br><span>Поиск в магазинах ещё не подключён</span></p></div>
-{% if purchase and purchase.text %}<form method="post" action="{% url 'new_purchase' %}" class="new-purchase">{% csrf_token %}<button type="submit" class="secondary">Начать новую покупку</button><span>Предыдущая сохранится в этом браузере.</span></form>{% endif %}
-<form method="post" class="input-section">{% csrf_token %}<div class="list"><label for="text"><strong>Список покупок</strong></label><p class="hint">Каждый продукт с новой строки, не более 15 позиций</p><textarea id="text" name="text" maxlength="4000" rows="6" required placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ purchase.text|default:'' }}</textarea><div class="list-guide"><span>Подсказка</span><p>Укажите вес, объём или число упаковок. Например: <strong>молоко 2 л</strong> или <strong>яйца 10 шт</strong>.</p></div></div><div class="address"><label for="address"><strong>Адрес доставки в Москве</strong></label><p class="hint">Улица и дом, без номера квартиры</p><input id="address" name="address" maxlength="200" required value="{{ purchase.address|default:'' }}" placeholder="Тверская, 13"><button class="submit" type="submit">Проверить список</button><p class="hint">Черновик доступен в этом браузере. Он хранится на этом компьютере.</p></div></form>
-<section class="market-section" aria-labelledby="markets-title">
-  <div class="market-intro"><p class="eyebrow">Сравнение покупок</p><h2 id="markets-title">Две сети.<br>Один список.</h2><p>Подбор и цены появятся здесь после подключения магазинов.</p></div>
-  <div class="market-list"><article class="market-row"><span class="market-index">01</span><div><h3>Лента</h3><p>Цены и доступность по адресу</p></div><span class="market-state">Пока не подключено</span></article><article class="market-row"><span class="market-index">02</span><div><h3>ВкусВилл</h3><p>Общий каталог магазина</p></div><span class="market-state">Пока не подключено</span></article><p class="market-note">После подключения проверяйте наличие, доставку и сборы у продавца. Сейчас сравнение недоступно.</p></div>
-</section>
-{% if error %}<p role="alert" class="form-error">{{ error }}</p>{% endif %}{% if needs %}<section class="comparison"><div class="section-heading"><div><p class="eyebrow">Проверка списка</p><h2>Распознали продукты</h2></div></div><ul class="needs">{% for need in needs %}<li>{{ need.label }}</li>{% endfor %}</ul><p>Поиск и сравнение предложений пока не подключены. Список сохранён.</p></section>{% endif %}</main><footer class="wrap foot">Agregatorik · локальная версия в разработке</footer></body></html>
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agregatorik — список покупок</title>
+  <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
+  <link rel="stylesheet" href="{% static 'storefront/site.css' %}?v=3">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap masthead">
+      <img src="{% static 'storefront/logo.jpg' %}" width="68" height="68" alt="">
+      <span class="brand">Agregatorik</span>
+      <span class="city">Москва</span>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <div class="wrap">
+        <h1>Что купить?</h1>
+        <p>Запишите продукты и проверьте, как сайт понял ваш список. Поиск в Ленте и ВкусВилле пока недоступен.</p>
+      </div>
+    </div>
+    <div class="wrap">
+      <form method="post" class="input-section" action="#result">
+        {% csrf_token %}
+        <div class="list">
+          <label for="text">Список покупок</label>
+          <p id="list-hint">По одному продукту на строку, до 15 позиций</p>
+          <textarea id="text" name="text" maxlength="4000" rows="5" required aria-describedby="list-hint quantities"
+            placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ purchase.text|default:'' }}</textarea>
+          <p id="quantities">Укажите вес, объём или число упаковок, например <strong>рис 900 г</strong>.</p>
+        </div>
+        <div class="address">
+          <label for="address">Адрес доставки</label>
+          <p id="address-hint">Москва, улица и дом без номера квартиры</p>
+          <input id="address" name="address" maxlength="200" required aria-describedby="address-hint"
+            value="{{ purchase.address|default:'' }}" placeholder="Тверская, 13">
+          <button class="submit" type="submit">Проверить список</button>
+          <p>После проверки список и адрес сохранятся на этом компьютере. Открыть черновик можно в этом браузере.</p>
+        </div>
+      </form>
+
+      <div id="result" tabindex="-1">
+        {% if error %}
+          <p role="alert" class="form-error">{{ error }} <a href="#text">К списку</a></p>
+        {% elif needs %}
+          <section class="comparison">
+            <h2>Распознали продукты</h2>
+            <ol>
+              {% for need in needs %}<li>{{ need.label }}</li>{% endfor %}
+            </ol>
+            <p>Список сохранён. <a href="#text">Изменить список</a></p>
+          </section>
+        {% endif %}
+      </div>
+      {% if purchase and purchase.text %}
+        <form method="post" action="{% url 'new_purchase' %}" class="new-purchase">
+          {% csrf_token %}
+          <button type="submit">Начать новую покупку</button>
+          <span>Предыдущий список сохранится, но вернуться к нему пока нельзя.</span>
+        </form>
+      {% endif %}
+
+      <section class="market-section" aria-labelledby="markets-title">
+        <div>
+          <h2 id="markets-title">Сравнение корзин</h2>
+          <p>После подключения магазинов здесь появятся цены. Наличие, стоимость доставки и сборы нужно будет проверить у продавца.</p>
+        </div>
+        <dl>
+          <dt>Лента</dt>
+          <dd>По адресу доставки</dd>
+          <dd class="state">Нет подключения</dd>
+          <dt>ВкусВилл</dt>
+          <dd>Общий каталог</dd>
+          <dd class="state">Нет подключения</dd>
+        </dl>
+      </section>
+    </div>
+  </main>
+  <footer class="wrap">Agregatorik · Локальная версия в разработке</footer>
+</body>
+</html>
