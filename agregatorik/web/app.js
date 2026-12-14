@@ -31,8 +31,11 @@ async function request(path, method = "GET", value = undefined) {
       method, headers, body: value === undefined ? undefined : JSON.stringify(value), cache: "no-store",
       signal: controller.signal,
     });
-    const result = await response.json();
-    if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
+    let result;
+    try { result = await response.json(); } catch {
+      throw Object.assign(new Error("Сервер вернул непонятный ответ. Попробуйте ещё раз."), { status: response.status });
+    }
+    if (!response.ok) throw Object.assign(new Error(result.error || "Не удалось выполнить запрос."), { status: response.status });
     return result;
   } finally {
     clearTimeout(timeout);
@@ -95,6 +98,7 @@ function showError(error) {
 async function load(id = null, notice = "") {
   draft = (await request(id ? `/api/draft/${id}` : "/api/draft")).draft;
   render();
+  reload.hidden = true;
   statusLine.textContent = draft ? notice : "Черновиков пока нет. Пришлите боту список продуктов в чате.";
 }
 
@@ -125,20 +129,32 @@ async function change(index, amount) {
   }
 }
 
+async function telegramApp() {
+  if (window.Telegram?.WebApp) return window.Telegram.WebApp;
+  const sdk = document.getElementById("telegram-sdk");
+  await new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timeout);
+      sdk.removeEventListener("load", done);
+      sdk.removeEventListener("error", done);
+      resolve();
+    };
+    const timeout = setTimeout(done, 8000);
+    sdk.addEventListener("load", done);
+    sdk.addEventListener("error", done);
+    if (window.Telegram?.WebApp) done();
+  });
+  return window.Telegram?.WebApp;
+}
+
 async function start() {
+  telegram = await telegramApp();
   if (!telegram) {
-    await new Promise((resolve) => {
-      const sdk = document.getElementById("telegram-sdk");
-      const timeout = setTimeout(resolve, 8000);
-      const done = () => { clearTimeout(timeout); resolve(); };
-      sdk.addEventListener("load", done, { once: true });
-      sdk.addEventListener("error", done, { once: true });
-      if (window.Telegram?.WebApp) done();
-    });
-    telegram = window.Telegram?.WebApp;
+    statusLine.textContent = "Не удалось подключиться к Telegram. Проверьте сеть и откройте приложение заново.";
+    return;
   }
-  telegram?.ready();
-  if (!telegram?.initData) {
+  telegram.ready();
+  if (!telegram.initData) {
     statusLine.textContent = "Откройте Agregatorik кнопкой в личном чате Telegram.";
     return;
   }
@@ -153,11 +169,16 @@ async function start() {
 }
 
 reload.addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
   reload.hidden = true;
+  statusLine.textContent = "Загружаем покупку…";
   try {
     await load(draft?.id, "Черновик перечитан.");
   } catch (error) {
     showError(error);
+  } finally {
+    busy = false;
   }
 });
 start();

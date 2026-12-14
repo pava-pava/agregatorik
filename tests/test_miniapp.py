@@ -66,7 +66,7 @@ class MiniAppTests(unittest.TestCase):
             conn.request("GET", "/")
             response = conn.getresponse()
             html = response.read()
-            script = Path("agregatorik/web/app.js").read_bytes()
+            script = Path("agregatorik/web/app.js").read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
             digest = base64.b64encode(hashlib.sha256(script).digest()).decode("ascii")
             self.assertEqual(response.status, 200)
             self.assertIn(b"<script>" + script + b"</script>", html)

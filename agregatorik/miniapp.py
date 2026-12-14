@@ -47,7 +47,8 @@ class MiniAppServer(ThreadingHTTPServer):
             path: (root.joinpath(name).read_bytes(), content_type)
             for path, (name, content_type) in ASSETS.items()
         }
-        script = self.assets["/app.js"][0]
+        # Browsers normalize HTML line endings before checking inline CSP hashes.
+        script = self.assets["/app.js"][0].replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         if b"</script" in script.lower():
             raise ValueError("Код приложения содержит недопустимое закрытие script.")
         html, mime = self.assets["/"]
