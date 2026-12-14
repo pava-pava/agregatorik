@@ -55,8 +55,8 @@ class DemoTests(TestCase):
         self.assertContains(page, "970 ₽")
         self.assertContains(page, "Только найденные товары")
         self.assertContains(page, "Не найдено")
-        self.assertContains(page, "Лента", count=1)
-        self.assertContains(page, "ВкусВилл", count=1)
+        self.assertContains(page, "Лента", count=2)
+        self.assertContains(page, "ВкусВилл", count=2)
         self.assertContains(page, 'headers="product-3 store-vv"')
         self.assertNotContains(page, "Дешевле")
         self.assertContains(page, "перейти к продавцу нельзя")
@@ -131,3 +131,18 @@ class TestComparisonTests(TestCase):
         response = c.post('/compare-test/', follow=True)
         self.assertContains(response, 'Проверьте сохранённый список')
         self.assertNotContains(response, 'Товары и цены вымышлены')
+
+class CommonTotalsTests(TestCase):
+    def test_only_shared_available_prices_are_included(self):
+        page = self.client.get('/demo/')
+        self.assertEqual(page.context['common_count'], 4)
+        self.assertEqual(page.context['common_lenta'], '1040 ₽')
+        self.assertEqual(page.context['common_vv'], '970 ₽')
+        self.assertContains(page, 'Товары и марки могут отличаться')
+
+    def test_no_shared_positions_has_no_zero_price_claim(self):
+        self.client.post('/', {'address': 'Тверская 13', 'text': 'бананы 1 кг'})
+        page = self.client.post('/compare-test/')
+        self.assertEqual(page.context['common_count'], 0)
+        self.assertIsNone(page.context['common_lenta'])
+        self.assertContains(page, 'Общих позиций с известными ценами нет')

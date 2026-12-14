@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Сравнение корзин | Agregatorik</title>
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=3">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=5">
 </head>
 <body>
   <header class="container"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span><span class="city">Москва</span></header>
@@ -13,6 +13,10 @@
     <h1>Сравнение корзин</h1>
     <p class="lead">Демонстрационные данные. Товары и цены вымышлены.</p>
     <div class="demo-explanation">Наличие по адресу не проверено. Доставка, сборы и минимум неизвестны.</div>
+    <section class="common-summary" aria-labelledby="common-title">
+      <h2 id="common-title">Общие позиции</h2>
+      {% if common_count %}<p>Найдены в обеих сетях, с известной ценой: {{ common_count }} из {{ rows|length }}.</p><div class="common-values"><p>Лента <strong>{{ common_lenta }}</strong></p><p>ВкусВилл <strong>{{ common_vv }}</strong></p></div><p>Суммы относятся к одинаковым строкам списка. Товары и марки могут отличаться.</p>{% else %}<p>Общих позиций с известными ценами нет.</p>{% endif %}
+    </section>
     <table class="compare-table">
       <caption>Сравнение товаров и сумм двух магазинов</caption>
       <thead><tr>

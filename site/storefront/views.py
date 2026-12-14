@@ -90,7 +90,9 @@ def home(request):
     if purchase is not None:
         previous = previous.exclude(pk=purchase.pk)
     previous = [(item, len(split_list(item.text))) for item in previous[:20]]
-    return render(request, "storefront/home.html", {"purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", "")})
+    sample_needs, sample_lenta, sample_vv = example()
+    sample = {"lenta_sum": rub(sample_lenta.subtotal), "vv_sum": rub(sample_vv.subtotal), "lenta_count": len(sample_lenta.selected), "vv_count": len(sample_vv.selected), "count": len(sample_needs)}
+    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", "")})
 
 
 @require_POST
@@ -118,7 +120,12 @@ def render_demo(request, needs, lenta, vv):
             return None
         return {"name": offer.name, "count": f"{offer.count:g}", "price": rub(offer.cost)}
     rows = [(need.label(), details(lenta.at(i)), details(vv.at(i))) for i, need in enumerate(needs)]
-    return render(request, "storefront/demo.html", {"rows": rows, "lenta": lenta, "vv": vv, "lenta_sum": rub(lenta.subtotal), "vv_sum": rub(vv.subtotal)})
+    common = [(lenta.at(i), vv.at(i)) for i in range(len(needs))
+              if lenta.at(i) is not None and vv.at(i) is not None
+              and lenta.at(i).cost is not None and vv.at(i).cost is not None]
+    common_lenta = rub(sum(left.cost for left, _ in common)) if common else None
+    common_vv = rub(sum(right.cost for _, right in common)) if common else None
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta, "vv": vv, "lenta_sum": rub(lenta.subtotal), "vv_sum": rub(vv.subtotal)})
 
 
 @require_POST

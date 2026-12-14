@@ -7,7 +7,7 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=4">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=5">
 </head>
 <body>
   <header class="container">
@@ -18,8 +18,8 @@
 
   <main class="container">
     <div class="editor">
-      <h1>Что купить?</h1>
-      <p class="lead">Запишите продукты и проверьте, как сайт понял ваш список.</p>
+      <h1>Сравните стоимость продуктов</h1>
+      <p class="lead">Составьте список для Ленты и ВкусВилла.</p>
       <form method="post" class="input-section" action="#result">
         {% csrf_token %}
         <div class="field-title">
@@ -90,22 +90,14 @@
 
     <aside>
       <section class="market-section" aria-labelledby="markets-title">
-        <h2 id="markets-title">Сравнение корзин</h2>
-        <p>Поиск в Ленте и ВкусВилле пока недоступен.</p>
+        <h2 id="markets-title">Пример сравнения</h2>
+        <p>Демонстрационные данные. Цены вымышлены.</p>
         <dl>
-          <div>
-            <dt>Лента</dt>
-            <dd>По адресу доставки</dd>
-            <dd class="state">Нет подключения</dd>
-          </div>
-          <div>
-            <dt>ВкусВилл</dt>
-            <dd>Общий каталог</dd>
-            <dd class="state">Нет подключения</dd>
-          </div>
+          <div><dt>Лента</dt><dd>Подобрано {{ sample.lenta_count }} из {{ sample.count }}</dd><dd class="state example-price">{{ sample.lenta_sum }}</dd></div>
+          <div><dt>ВкусВилл</dt><dd>Подобрано {{ sample.vv_count }} из {{ sample.count }}</dd><dd class="state example-price">{{ sample.vv_sum }}</dd></div>
         </dl>
-        <p>После подключения магазинов здесь появятся цены. Наличие, стоимость доставки и сборы нужно будет проверить у продавца.</p>
-        <p><a href="{% url 'demo' %}">Посмотреть пример сравнения</a></p>
+        <p>Во второй корзине найдены не все товары. Сборы неизвестны.</p>
+        <p><a href="{% url 'demo' %}">Посмотреть сравнение</a></p>
       </section>
 
       {% if previous %}
