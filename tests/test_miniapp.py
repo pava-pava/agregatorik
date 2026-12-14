@@ -159,6 +159,24 @@ class MiniAppTests(unittest.TestCase):
             self.assertIsNone(self.server.public)
             telegram.assert_called_with(123, "")
 
+    def test_temporary_tunnel_timeout_does_not_reject_an_open_app(self):
+        telegram = Mock()
+        origin = "https://pilot.example"
+        menu = MiniAppMenu(
+            origin, self.server.local, self.server.health, {123}, telegram,
+            set_origin=lambda value: setattr(self.server, "public", value),
+        )
+        with patch.object(menu, "check", side_effect=[True, True, True, TimeoutError()]):
+            menu.reconcile()
+            menu.reconcile()
+        self.assertEqual(menu.public, "")
+        self.assertEqual(self.server.public, origin)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": signed(123)}, origin=origin)[0], 200)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": signed(124)}, origin="https://other.example")[0], 403)
+        with patch.object(menu, "check", side_effect=[True, False]):
+            menu.reconcile()
+        self.assertIsNone(self.server.public)
+
     def test_public_origin_rejects_path_credentials_and_http(self):
         self.assertEqual(https_origin("https://pilot.example/"), "https://pilot.example")
         for value in ("http://pilot.example", "https://login@pilot.example", "https://pilot.example/data"):

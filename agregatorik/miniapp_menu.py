@@ -25,6 +25,7 @@ class MiniAppMenu:
         self.fixed_url, self.local = public, local
         self.url_file, self.set_origin = url_file, set_origin
         self.public = ""
+        self.verified_origin = ""
         self.health, self.allowed, self.api = health, allowed, api
         self.applied = {}
         self.stop_event = Event()
@@ -35,16 +36,28 @@ class MiniAppMenu:
 
     def reconcile(self):
         desired = ""
+        candidate = ""
         try:
             candidate = self.fixed_url
             if not candidate and self.url_file:
                 candidate = https_origin(self.url_file.read_text(encoding="utf-8"))
-            if candidate and self.check(self.local) and self.check(candidate):
-                desired = candidate
         except (OSError, ValueError):
-            pass
+            candidate = ""
+        if candidate != self.verified_origin:
+            self.verified_origin = ""
+        if candidate:
+            try:
+                if self.check(self.local) and self.check(candidate):
+                    desired = self.verified_origin = candidate
+                else:
+                    self.verified_origin = ""
+            except OSError:
+                # An unavailable health probe says nothing about an already verified origin.
+                pass
+            except ValueError:
+                self.verified_origin = ""
         if self.set_origin:
-            self.set_origin(desired or None)
+            self.set_origin(self.verified_origin or None)
         self.public = desired
         for owner in self.allowed:
             if self.applied.get(owner) != desired:
