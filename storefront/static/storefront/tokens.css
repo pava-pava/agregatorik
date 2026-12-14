@@ -1,0 +1,33 @@
+:root {
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
+  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
+  --container: 1216px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+
+  --color-paper: #faf9f2;
+  --color-paper-2: #fffefa;
+  --color-paper-3: #e6eddb;
+  --color-ink: #12392e;
+  --color-ink-2: #33493e;
+  --color-muted: #526357;
+  --color-rule: #cbd4c8;
+  --color-accent: #0e4037;
+  --color-accent-ink: #fcf4df;
+  --color-focus: #236bc1;
+  --color-edge: #708477;
+  --color-lime: #cdf575;
+  --color-inverse: #d3e2d9;
+  --color-seam: #6b9485;
+  --color-pressed: #082823;
+  --color-hover: #19584a;
+  --color-error-paper: #ffede6;
+  --font-display: Georgia, Cambria, serif;
+  --font-body: "Segoe UI", system-ui, sans-serif;
+  --radius-card: 12px;
+  --radius-field: 8px;
+  --tracking-display: -0.02em;
+}

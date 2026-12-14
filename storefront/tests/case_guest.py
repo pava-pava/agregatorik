@@ -22,7 +22,26 @@ class GuestPurchaseTests(TestCase):
         c.post("/", {"address": "Тверская 13", "text": "молоко"})
         c.post("/purchases/new/")
         self.assertEqual(Purchase.objects.count(), 2)
-        self.assertNotContains(c.get("/"), "Тверская 13")
+        self.assertEqual(c.get("/").context["purchase"].address, "")
 
     def test_health(self):
         self.assertEqual(Client().get("/healthz").content, b"ok")
+
+    def test_resume_isolated_and_stays_selected_when_edited(self):
+        c = Client()
+        c.post("/", {"address": "Тверская 13", "text": "молоко 2 л\nяйца"})
+        first = Purchase.objects.get()
+        c.post("/purchases/new/")
+        c.post("/", {"address": "Мира 1", "text": "хлеб"})
+        page = c.get("/")
+        self.assertContains(page, "Сохранённые покупки")
+        self.assertContains(page, "Тверская 13")
+        self.assertContains(page, "Позиций: 2")
+        self.assertEqual(Client().post(f"/purchases/{first.pk}/resume/").status_code, 404)
+        self.assertEqual(c.get(f"/purchases/{first.pk}/resume/").status_code, 405)
+        c.post(f"/purchases/{first.pk}/resume/")
+        self.assertContains(c.get("/"), "молоко 2 л")
+        c.post("/", {"address": "Тверская 13", "text": "молоко 3 л"})
+        first.refresh_from_db()
+        self.assertEqual(first.text, "молоко 3 л")
+        self.assertContains(c.get("/"), "Мира 1")

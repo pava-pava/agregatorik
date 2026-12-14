@@ -1,0 +1,131 @@
+/* Hallmark · shape: app screen · genre: editorial · theme: brand
+ * paper: #faf9f2 · accent: #0e4037 · display: Georgia · body: Segoe UI
+ * nav: brand and city · signature: twin grocer receipt · states: empty, saved, invalid, parsed, previous, offline
+ * axes: light/roman-serif/cool · posture: committed · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H5 E4 S3 R5 V4 · weakest: S, paired each Moscow store with its actual coverage on the receipt */
+/* Hallmark · finish-review: in-thread · the editor and both store states fit the phone and desktop layouts */
+@import url("./tokens.css");
+@import url("./base.css");
+
+header, footer, .field-title, .actions, .saved-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+header { padding-block: 20px; }
+header img { border-radius: var(--radius-card); }
+.brand { font: bold var(--text-xl)/1.2 var(--font-display); letter-spacing: var(--tracking-display); }
+.city { margin-inline-start: auto; font-weight: 600; }
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(328px, 1fr);
+  gap: var(--space-2xl);
+  padding-block: var(--space-xl) 56px;
+  position: relative;
+}
+main::before, main::after {
+  content: "";
+  position: absolute;
+  inset-inline: var(--gutter);
+  height: 1px;
+  background: var(--color-rule);
+}
+main::before { top: 0; }
+main::after { bottom: 0; }
+h1 { font-size: var(--text-3xl); }
+h2 { font-size: var(--text-xl); line-height: 1.2; }
+p, footer, .new-purchase, dd, .saved-row span {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+.lead { margin-top: var(--space-xs); max-width: 62ch; }
+.field-title {
+  margin-block: var(--space-lg) var(--space-xs);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-sm);
+}
+label, button, a { font-weight: 600; }
+input, textarea, button {
+  display: block;
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-field);
+  color: var(--color-ink);
+  padding: var(--space-xs) var(--space-md);
+  min-height: 44px;
+}
+input, textarea { width: 100%; }
+textarea { resize: vertical; min-height: 132px; line-height: 1.8; }
+::placeholder { opacity: 1; color: var(--color-muted); }
+#quantities { margin-top: var(--space-xs); }
+.actions { margin-top: var(--space-lg); gap: 20px; }
+button { cursor: pointer; flex: none; }
+.submit {
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  min-height: 48px;
+  padding-inline: var(--space-lg);
+}
+@media (hover: hover) {
+  input:hover, textarea:hover { border-color: var(--color-ink); }
+  button:hover { background: var(--color-paper-3); }
+  .submit:hover { background: var(--color-hover); }
+  a:hover { text-decoration-thickness: 2px; }
+}
+button:active, a:active { color: var(--color-accent-ink); background: var(--color-pressed); }
+button:disabled, textarea:disabled, input:disabled {
+  cursor: not-allowed;
+  color: var(--color-muted);
+  background: var(--color-paper-3);
+}
+.market-section {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  padding: 28px;
+  border-radius: var(--radius-card);
+}
+.market-section p, dd { color: var(--color-inverse); }
+h2 + p { margin-top: var(--space-sm); }
+dl { margin-block: var(--space-lg); }
+dl div {
+  padding-block: var(--space-md);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  border-top: 1px dashed var(--color-seam);
+}
+dl div:last-child { border-bottom: 1px dashed var(--color-seam); }
+dt { font-size: var(--text-lg); font-weight: 600; }
+dd { margin: 0; grid-column: 1; }
+.state { grid-column: 2; grid-row: 1 / 3; color: var(--color-lime); }
+#result, .saved-row { overflow-wrap: anywhere; }
+.comparison, .form-error, .new-purchase, .saved-purchases { margin-top: 32px; }
+ol { padding-left: 32px; }
+li { padding: var(--space-xs); border-bottom: 1px solid var(--color-rule); }
+li::marker { font-variant-numeric: tabular-nums; color: var(--color-muted); }
+.form-error { background: var(--color-error-paper); color: var(--color-error); padding: var(--space-md); }
+.new-purchase { display: grid; gap: var(--space-xs); justify-items: start; }
+.saved-row { justify-content: space-between; padding-block: var(--space-md); border-bottom: 1px solid var(--color-rule); }
+.saved-row span { display: block; font-variant-numeric: tabular-nums; }
+footer { padding-block: 20px; }
+
+@media (max-width: 68rem) {
+  main { gap: var(--gap-columns); }
+  .market-section { padding: 20px; }
+  .actions { display: grid; gap: var(--space-sm); }
+}
+@media (max-width: 50rem) {
+  main { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: var(--space-lg) 32px; }
+  header { padding-block: var(--space-sm); }
+  header img { width: var(--space-xl); }
+  .field-title { display: grid; margin-block: var(--space-md) var(--space-xs); }
+  textarea { height: 136px; }
+  .actions { margin-top: var(--space-md); }
+}
+@media (max-width: 23rem) {
+  dl div { display: block; }
+  .state { margin-top: var(--space-2xs); }
+  .saved-row { flex-wrap: wrap; }
+}

@@ -1,0 +1,104 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Список покупок в Москве | Agregatorik</title>
+  <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
+  <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}">
+</head>
+<body>
+  <header class="container">
+    <img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt="">
+    <span class="brand">Agregatorik</span>
+    <span class="city">Москва</span>
+  </header>
+
+  <main class="container">
+    <div class="editor">
+      <h1>Что купить?</h1>
+      <p class="lead">Запишите продукты и проверьте, как сайт понял ваш список.</p>
+      <form method="post" class="input-section" action="#result">
+        {% csrf_token %}
+        <div class="field-title">
+          <label for="text">Список покупок</label>
+          <p id="list-hint">По одному продукту на строку, до 15 позиций</p>
+        </div>
+        <textarea id="text" name="text" maxlength="4000" rows="5" required aria-describedby="list-hint quantities"
+          placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ purchase.text|default:'' }}</textarea>
+        <p id="quantities">Укажите вес, объём или число упаковок, например <strong>рис 900 г</strong>.</p>
+        <div class="field-title">
+          <label for="address">Адрес доставки</label>
+          <p id="address-hint">Москва, улица и дом без номера квартиры</p>
+        </div>
+        <input id="address" name="address" maxlength="200" required aria-describedby="address-hint"
+          value="{{ purchase.address|default:'' }}" placeholder="Тверская, 13">
+        <div class="actions">
+          <button class="submit" type="submit">Проверить список</button>
+          <p>После проверки список и адрес сохранятся на этом компьютере. Открыть черновик можно в этом браузере.</p>
+        </div>
+      </form>
+
+      <div id="result" tabindex="-1">
+        {% if error %}
+          <p role="alert" class="form-error">{{ error }} <a href="#text">К списку</a></p>
+        {% elif needs %}
+          <section class="comparison">
+            <h2>Распознали продукты</h2>
+            <ol>
+              {% for need in needs %}<li>{{ need.label }}</li>{% endfor %}
+            </ol>
+            <p>Список сохранён. <a href="#text">Изменить список</a></p>
+          </section>
+        {% endif %}
+      </div>
+      {% if purchase and purchase.text %}
+        <form method="post" action="{% url 'new_purchase' %}" class="new-purchase">
+          {% csrf_token %}
+          <button type="submit">Начать новую покупку</button>
+          <span>Предыдущий список останется в сохранённых покупках.</span>
+        </form>
+      {% endif %}
+
+    </div>
+
+    <aside>
+      <section class="market-section" aria-labelledby="markets-title">
+        <h2 id="markets-title">Сравнение корзин</h2>
+        <p>Поиск в Ленте и ВкусВилле пока недоступен.</p>
+        <dl>
+          <div>
+            <dt>Лента</dt>
+            <dd>По адресу доставки</dd>
+            <dd class="state">Нет подключения</dd>
+          </div>
+          <div>
+            <dt>ВкусВилл</dt>
+            <dd>Общий каталог</dd>
+            <dd class="state">Нет подключения</dd>
+          </div>
+        </dl>
+        <p>После подключения магазинов здесь появятся цены. Наличие, стоимость доставки и сборы нужно будет проверить у продавца.</p>
+      </section>
+
+      {% if previous %}
+        <section class="saved-purchases" aria-labelledby="saved-title">
+          <h2 id="saved-title">Сохранённые покупки</h2>
+          <p>Откройте прежний список, чтобы продолжить его редактирование.</p>
+          {% for item, count in previous %}
+            <form method="post" action="{% url 'resume_purchase' item.pk %}" class="saved-row">
+              {% csrf_token %}
+              <div><strong>{{ item.address|default:"Адрес не указан" }}</strong><span>Позиций: {{ count }}</span></div>
+              <button type="submit">Продолжить</button>
+            </form>
+          {% endfor %}
+        </section>
+      {% endif %}
+    </aside>
+  </main>
+
+  <footer class="container">Agregatorik. Локальная версия в разработке</footer>
+</body>
+</html>

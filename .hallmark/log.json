@@ -1,0 +1,25 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "brand",
+  "axes": "light/roman-serif/cool",
+  "hero": "none",
+  "nav": "brand and city",
+  "footer": "local version",
+  "imagery": "user logo",
+  "photos": [],
+  "entry": "editor",
+  "fingerprint": "grocery editor and receipt",
+  "sections": [
+   "editor",
+   "comparison",
+   "previous"
+  ],
+  "signature": "twin grocer receipt",
+  "waived": [],
+  "prompt": "Новый дизайн Agregatorik с нуля",
+  "date": "2026-12-14",
+  "mode": "build"
+ }
+]
