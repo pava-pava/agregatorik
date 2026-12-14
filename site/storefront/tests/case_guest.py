@@ -204,6 +204,78 @@ class LineEditingTests(TestCase):
         self.assertEqual(self.purchase.text, 'молоко 3 л')
         self.assertEqual(self.purchase.lines.get().pk, self.second.pk)
 
+    def test_comparison_edits_uuid_line_and_returns_to_same_comparison_anchor(self):
+        comparison_url = f'/purchases/{self.purchase.pk}/comparison/'
+        page = self.client.post('/', {
+            'address': 'Тверская 13', 'text': 'молоко 1 л\nмолоко 2 л', 'intent': 'compare'
+        }, follow=True)
+        self.assertEqual(page.request['PATH_INFO'], comparison_url)
+        self.assertNotContains(page, 'Тестовое сравнение обновлено после изменения списка')
+        self.assertContains(page, f'?edit_line={self.first.pk}#edit-{self.first.pk}')
+        self.assertContains(page, f'?edit_line={self.second.pk}#edit-{self.second.pk}')
+        self.assertContains(page, f'headers="product-{self.first.pk} store-vv"')
+        snapshot = self.snapshot()
+        response = self.client.post(self.url(self.second), {
+            'snapshot': snapshot, 'line_text': 'молоко 3 л', 'action': 'save',
+            'return_to': 'comparison',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(f'#product-{self.second.pk}', response['Location'])
+        self.assertIn('?updated=1', response['Location'])
+        result = self.client.get(response['Location'])
+        self.assertContains(result, 'молоко · 3 л')
+        self.assertEqual(result.context['updated_line'], str(self.second.pk))
+        self.assertContains(result, 'role="status" aria-live="polite">Тестовое сравнение обновлено после изменения списка.')
+        self.assertContains(result, f'id="product-{self.second.pk}" tabindex="-1"')
+        replay = self.client.get(response['Location'])
+        self.assertNotContains(replay, 'Тестовое сравнение обновлено после изменения списка')
+        self.purchase.refresh_from_db()
+        self.first.refresh_from_db()
+        self.second.refresh_from_db()
+        self.assertEqual(self.purchase.text, 'молоко 1 л\nмолоко 3 л')
+        self.assertEqual(self.first.text, 'молоко 1 л')
+        self.assertEqual(self.second.text, 'молоко 3 л')
+        open_redirect = self.client.post(self.url(self.second), {
+            'snapshot': self.snapshot(), 'line_text': 'молоко 3 л', 'action': 'save',
+            'return_to': 'https://example.invalid/',
+        })
+        self.assertEqual(open_redirect['Location'], '/')
+
+    def test_comparison_edit_error_and_stale_version_keep_the_draft(self):
+        comparison_url = f'/purchases/{self.purchase.pk}/comparison/'
+        page = self.client.get(comparison_url + f'?edit_line={self.second.pk}#edit-{self.second.pk}')
+        self.assertContains(page, 'value="молоко 2 л"')
+        snapshot = self.snapshot()
+        invalid = self.client.post(self.url(self.second), {
+            'snapshot': snapshot, 'line_text': '123', 'action': 'save', 'return_to': 'comparison',
+        }, follow=True)
+        self.assertContains(invalid, 'Проверьте название')
+        self.assertContains(invalid, 'value="123"')
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.text, 'молоко 1 л\nмолоко 2 л')
+
+        stale = self.snapshot()
+        self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 4 л\nмолоко 2 л'})
+        response = self.client.post(self.url(self.second), {
+            'snapshot': stale, 'line_text': 'молоко 5 л', 'action': 'save', 'return_to': 'comparison',
+        }, follow=True)
+        self.assertContains(response, 'изменился в другой вкладке')
+        self.assertContains(response, 'value="молоко 5 л"')
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.text, 'молоко 4 л\nмолоко 2 л')
+
+    def test_comparison_is_owner_scoped_and_demo_has_no_edit_actions(self):
+        url = f'/purchases/{self.purchase.pk}/comparison/'
+        self.assertEqual(self.client.get(url + '?edit_line=not-a-uuid').status_code, 404)
+        self.assertEqual(Client().get(url).status_code, 404)
+        self.assertEqual(Client().get(f'{url}?edit_line={self.first.pk}').status_code, 404)
+        page = self.client.get('/demo/')
+        self.assertNotContains(page, 'Изменить запрос')
+        self.assertEqual(Client().get(url + '?edit_line=not-a-uuid').status_code, 404)
+        owned_page = self.client.get(url + '?updated=1')
+        self.assertEqual(owned_page.context['updated_line'], '')
+        self.assertNotContains(owned_page, 'Тестовое сравнение обновлено после изменения списка')
+
     def test_error_preserves_input_and_others(self):
         response = self.client.post(self.url(self.first), {'snapshot': self.snapshot(), 'line_text': '123', 'action': 'save'}, follow=True)
         self.assertContains(response, 'Проверьте название')
@@ -230,7 +302,7 @@ class TestComparisonTests(TestCase):
         c = Client()
         c.post('/', {'address': 'Тверская 13', 'text': 'молоко 2 л\nяйца 10 шт'})
         purchase = Purchase.objects.get()
-        response = c.post('/compare-test/')
+        response = c.post('/compare-test/', follow=True)
         self.assertContains(response, 'молоко')
         self.assertContains(response, 'яйца')
         self.assertContains(response, 'Товары и цены вымышлены')
@@ -257,7 +329,7 @@ class CommonTotalsTests(TestCase):
 
     def test_no_shared_positions_has_no_zero_price_claim(self):
         self.client.post('/', {'address': 'Тверская 13', 'text': 'бананы 1 кг'})
-        page = self.client.post('/compare-test/')
+        page = self.client.post('/compare-test/', follow=True)
         self.assertEqual(page.context['common_count'], 0)
         self.assertIsNone(page.context['common_lenta'])
         self.assertContains(page, 'Общих позиций с известными ценами нет')
@@ -265,7 +337,7 @@ class CommonTotalsTests(TestCase):
 
 class MainComparisonTests(TestCase):
     def test_compare_from_unsaved_list_saves_then_compares(self):
-        page = self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 2 л\nяйца 10 шт', 'intent': 'compare'})
+        page = self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 2 л\nяйца 10 шт', 'intent': 'compare'}, follow=True)
         self.assertContains(page, 'Товары и цены вымышлены')
         self.assertContains(page, 'молоко')
         self.assertEqual(Purchase.objects.get().text, 'молоко 2 л\nяйца 10 шт')

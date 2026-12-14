@@ -185,6 +185,14 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .compare-table .product-offers .line-total { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); margin: var(--space-md) 0 0; padding-top: var(--space-xs); border-top: 1px solid var(--color-rule); }
 .compare-table .product-offers .line-total span { color: var(--color-muted); font-size: var(--text-sm); font-weight: 400; margin: 0; }
 .compare-table .product-offers .line-total strong { font-size: var(--text-lg); white-space: nowrap; }
+.edit-request { display: inline-block; margin-inline-start: var(--space-md); font-size: var(--text-sm); font-weight: 500; }
+.comparison-edit { margin-top: var(--space-sm); padding: var(--space-md); border: 1px solid var(--color-rule); background: var(--color-paper-2); }
+.comparison-edit form { display: grid; justify-items: start; gap: var(--space-xs); }
+.comparison-edit label { font-size: var(--text-sm); }
+.comparison-edit input { width: min(100%, 28rem); }
+.comparison-edit .form-error { margin: 0; }
+.comparison-updated { margin-block: var(--space-md); padding: var(--space-sm) var(--space-md); background: var(--color-paper-3); font-weight: 600; }
+.product-heading th:focus { outline: 3px solid var(--color-focus); outline-offset: 3px; }
 @media (max-width: 50rem) { .home-heading { grid-column: auto; } .header-lists { font-size: var(--text-sm); } .city { font-size: var(--text-sm); } main > .saved-purchases { grid-column: auto; } }
 .add-line { margin-top: var(--space-xs); border: 0; padding-inline: 0; background: transparent; color: var(--color-accent); }
 .add-line[hidden] { display: none; }

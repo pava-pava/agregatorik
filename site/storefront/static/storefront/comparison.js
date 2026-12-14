@@ -1,4 +1,7 @@
 (() => {
+  const updatedTarget = document.querySelector('[data-updated-line]');
+  if (updatedTarget) document.getElementById(updatedTarget.dataset.updatedLine)?.focus();
+
   const control = document.querySelector('.comparison-filter');
   const button = document.querySelector('#issues-filter');
   const status = document.querySelector('#filter-status');

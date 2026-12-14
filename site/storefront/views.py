@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import parse, split_list, rub
 from .demo import example, for_list
@@ -79,7 +80,7 @@ def home(request):
                 raise ValueError("Укажите улицу и дом.")
             needs = parse(purchase.text)
             if request.POST.get("intent") == "compare":
-                return render_demo(request, *for_list(needs))
+                return redirect("purchase_comparison", purchase_id=purchase.pk)
         except ValueError as exc:
             error = str(exc)
     demo_error = request.session.pop("demo_error", "")
@@ -117,7 +118,51 @@ def demo(request):
     return render_demo(request, *example())
 
 
-def render_demo(request, needs, lenta, vv):
+@require_GET
+def purchase_comparison(request, purchase_id):
+    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
+    request.session["site_purchase"] = purchase.pk
+    if not purchase.address:
+        request.session["demo_error"] = "Сначала сохраните адрес."
+        return redirect("home")
+    try:
+        needs = parse(purchase.text)
+    except ValueError:
+        request.session["demo_error"] = "Проверьте сохранённый список: в нём есть ошибка."
+        return redirect("home")
+
+    lines = list(purchase.lines.all())
+    expected_text = split_list(purchase.text)
+    line_ids = [str(line.pk) for line in lines] if [line.text for line in lines] == expected_text and len(lines) == len(needs) else []
+    edit_line = request.GET.get("edit_line", "")
+    feedback = request.session.pop("line_feedback", {})
+    if edit_line:
+        try:
+            edit_line = str(uuid.UUID(edit_line))
+        except (ValueError, AttributeError):
+            from django.http import Http404
+            raise Http404
+        line = get_object_or_404(PurchaseLine, pk=edit_line, purchase=purchase)
+        if edit_line not in line_ids:
+            edit_line = ""
+            feedback = {"error": "Строка не совпала с текущим списком. Обновите список перед правкой."}
+        elif feedback.get("id") != edit_line:
+            feedback = {}
+    updated_line = ""
+    pending_update = request.session.pop("comparison_updated", None) if request.GET.get("updated") == "1" else None
+    if (type(pending_update) is dict and pending_update.get("purchase") == purchase.pk
+            and isinstance(pending_update.get("line"), str)
+            and pending_update["line"] in line_ids):
+        updated_line = pending_update["line"]
+    return render_demo(request, needs, *for_list(needs)[1:], purchase=purchase,
+                       line_ids=line_ids, edit_line=edit_line, line_feedback=feedback,
+                       snapshot=hashlib.sha256(purchase.text.encode()).hexdigest(),
+                       edit_available=bool(line_ids), updated_line=updated_line)
+
+
+def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
+                edit_line="", line_feedback=None, snapshot="", edit_available=False,
+                updated_line=""):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -176,7 +221,8 @@ def render_demo(request, needs, lenta, vv):
     rows = []
     for i, need in enumerate(needs):
         left, right = details(lenta, i), details(vv, i)
-        rows.append({"id": i + 1, "label": need.label(), "left": left, "right": right,
+        line_id = line_ids[i] if line_ids and i < len(line_ids) else ""
+        rows.append({"id": i + 1, "line_id": line_id, "label": need.label(), "left": left, "right": right,
                      "unresolved": left["unresolved"] or right["unresolved"]})
     rows.sort(key=lambda row: not row["unresolved"])
     unresolved_count = sum(row["unresolved"] for row in rows)
@@ -193,7 +239,12 @@ def render_demo(request, needs, lenta, vv):
               and lenta.at(i).cost is not None and vv.at(i).cost is not None]
     common_lenta = rub(sum(left.cost for left, _ in common)) if common else None
     common_vv = rub(sum(right.cost for _, right in common)) if common else None
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": summary(lenta), "vv": summary(vv), "unresolved_count": unresolved_count})
+    if line_feedback is None:
+        line_feedback = {}
+    if edit_line:
+        line = purchase.lines.get(pk=edit_line)
+        line_feedback.setdefault("value", line.text)
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": summary(lenta), "vv": summary(vv), "unresolved_count": unresolved_count, "purchase": purchase, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line})
 
 
 @require_POST
@@ -213,6 +264,7 @@ def change_line(request, purchase_id, line_id):
             parse(submitted)
         except ValueError as exc:
             error = str(exc)
+    return_to_comparison = request.POST.get("return_to") == "comparison"
     if error:
         request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": error}
     else:
@@ -223,7 +275,7 @@ def change_line(request, purchase_id, line_id):
             if len(new_text) > 4000:
                 request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": "Список слишком длинный."}
             elif not secrets.compare_digest(expected, hashlib.sha256(purchase.text.encode()).hexdigest()) or not Purchase.objects.filter(pk=purchase.pk, owner=owner(request), text=purchase.text).update(text=new_text, updated=timezone.now()):
-                request.session["line_feedback"] = {"general": "Список изменился в другой вкладке. Проверьте текущий состав и повторите действие."}
+                request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": "Список изменился в другой вкладке. Проверьте текущий состав и повторите действие."}
             else:
                 if action == "delete":
                     line.delete()
@@ -231,6 +283,12 @@ def change_line(request, purchase_id, line_id):
                     line.text = submitted
                     line.save(update_fields=["text"])
     request.session["site_purchase"] = purchase.pk
+    if return_to_comparison:
+        destination = reverse("purchase_comparison", kwargs={"purchase_id": purchase.pk})
+        if request.session.get("line_feedback", {}).get("id") == str(line.pk):
+            return redirect(f"{destination}?edit_line={line.pk}#edit-{line.pk}")
+        request.session["comparison_updated"] = {"purchase": purchase.pk, "line": str(line.pk)}
+        return redirect(f"{destination}?updated=1#product-{line.pk}")
     return redirect("home")
 
 
@@ -245,4 +303,4 @@ def compare_test(request):
     except ValueError:
         request.session["demo_error"] = "Проверьте сохранённый список: в нём есть ошибка."
         return redirect("home")
-    return render_demo(request, *for_list(needs))
+    return redirect("purchase_comparison", purchase_id=purchase.pk)
