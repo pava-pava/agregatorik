@@ -6,13 +6,22 @@ import sqlite3
 import time
 from dataclasses import dataclass, field
 
-from .model import kopecks, parse, rub, size, split_list, tokens
+from .model import format_fees, kopecks, parse, rub, size, split_list, tokens
 from .service import Market
 from .storage import DraftChanged, Lists
 from .stores import StoreError
 
 DEMO = "Москва, Тверская улица, 13"
 SAMPLE = "молоко 3,2% 2 л, яйца С1 10 шт, бананы 1 кг, творог 5% две пачки"
+MONEY = re.compile(r"\d{1,6}([.,]\d{1,2})?")
+FEE_PROMPTS = (
+    "Сколько стоит доставка в рублях?",
+    "Какая сумма остальных сборов в рублях?",
+    "Какой минимум заказа по стоимости товаров в рублях?",
+)
+ADDRESS_LABEL = "Как назвать адрес? Например, Дом или Работа."
+ADDRESS_VALUE = "Напишите улицу и номер дома в Москве, без квартиры и телефона."
+GUIDED_QUESTIONS = {ADDRESS_LABEL, ADDRESS_VALUE, *FEE_PROMPTS}
 HELP = """Agregatorik · Москва
 
 Напишите список через запятую или с новой строки. Например
@@ -22,6 +31,7 @@ HELP = """Agregatorik · Москва
 Для общего названия вроде «молоко» сначала покажу марки, фасовки и цены. Можно выбрать товары по магазинам или оставить предложенные.
 
 /address Тверская 13 — сменить адрес
+/addresses — адресная книга
 /drafts — продолжить незавершённую покупку
 /saved — сохранённые списки
 /edit 2 яйца С1 10 шт — заменить вторую строку и обновить цены
@@ -37,12 +47,36 @@ class Reply:
     keys: list = field(default_factory=list)
     screen: str = ""
     notice: str = ""
+    prompt: str = ""
+
+
+@dataclass
+class Input:
+    kind: str
+    key: int | None
+    version: str
+    values: list = field(default_factory=list)
+    token: str = ""
+    message_id: int | None = None
+
+
+def normalize_address(value):
+    value = re.sub(r"^\s*москва(?:\s|,)+", "", value.strip(), flags=re.IGNORECASE)
+    if (
+        not re.search(r"\d", value)
+        or not re.search("[а-яё]", value, re.IGNORECASE)
+        or len(value) > 100
+        or re.search(r"\b(кв|квартира|подъезд|домофон)\b|[\r\n@]|\d{10}|[+][78]\s*\d", value, re.IGNORECASE)
+    ):
+        raise ValueError("Укажите улицу и дом без номера квартиры. Например, Тверская 13.")
+    return "Москва, " + " ".join(value.split())
 
 
 class Chat:
     def __init__(self, owner, lists: Lists):
         self.owner, self.lists = owner, lists
         self.address = self.pending = self.raw = ""
+        self.address_id = None
         self.baskets = []
         self.review = []
         self.version = ""
@@ -53,6 +87,8 @@ class Chat:
         self.last_store = ""
         self.stale = {}
         self.fee_history = {}
+        self.input = None
+        self.address_delete = None
 
     def button(self, text, cmd):
         return text, f"{self.version}:{cmd}"
@@ -90,6 +126,7 @@ class Chat:
             "store": self.last_store,
             "review": self.review if self.baskets else None,
             "fees": self.fee_history,
+            "address_id": self.address_id,
         }
         try:
             self.draft = self.lists.save_draft(
@@ -110,11 +147,16 @@ class Chat:
 
     def compare(self, raw, *, update=False, selected=None, review=None, resume=False):
         needs = parse(raw)
+        self.input = None
         if not update:
             self.draft = None
             self.draft_retry = False
             self.last_store = ""
             self.fee_history = {}
+            if self.owner and not self.address:
+                addresses = self.lists.addresses(self.owner)
+                if addresses and addresses[0].primary:
+                    self.address, self.address_id = addresses[0].value, addresses[0].id
         self.stale = {}
         self.reset_buttons()
         if not self.address:
@@ -122,7 +164,7 @@ class Chat:
             return self.persist(Reply(
                 "Для Ленты нужен адрес в Москве. Пришлите /address улица и дом без квартиры. "
                 "Передам его только Ленте. Для проверки можно выбрать публичный адрес.",
-                [[("Пример · Тверская, 13", "demo")]],
+                [[("Пример · Тверская, 13", "demo")], [("Адресная книга", "addresses:0")]],
             ))
         self.raw, self.pending = raw, ""
         self.baskets = self.market.compare(needs, self.address)
@@ -178,8 +220,8 @@ class Chat:
                 if diff
                 else "Суммы за товары равны."
             )
-        if a.fees is None or b.fees is None:
-            lines.append("Сборы, доставка и минимум без /fees неизвестны. Итог проверьте у продавца.")
+        if not a.fees_known or not b.fees_known:
+            lines.append("Сборы, доставка и минимум могут быть известны частично. Итог проверьте у продавца.")
         lines.append(
             "Это подбор по описанию, марки и фасовки могут отличаться. ВкусВилл показывает общий каталог без проверки наличия по адресу."
         )
@@ -200,7 +242,8 @@ class Chat:
                 [self.button("Сравнить по позициям", "lines")],
                 [self.button("Корзина Ленты", "view:0"), self.button("Корзина ВкусВилла", "view:1")],
                 [self.button("Сохранить список", "save"), self.button("Обновить цены", "refresh")],
-                [("Как учесть доставку", "fees"), ("Мои списки", "saved:0")],
+                [("Указать сборы", "fees"), ("Мои списки", "saved:0")],
+                [("Адресная книга", "addresses:0")],
             ],
             screen="back",
         )
@@ -305,9 +348,146 @@ class Chat:
             keys.append([("В начало", "drafts:0")])
         return Reply("Откройте сохранённую покупку." if items else "Черновиков пока нет.", keys)
 
+    def settings(self):
+        return Reply("Настройки", [[("Адресная книга", "addresses:0"), ("Указать сборы", "fees")]])
+
+    def addresses(self, offset=0):
+        rows = self.lists.addresses(self.owner, offset)
+        keys = [[(f"{item.label} · по умолчанию" if item.primary else item.label, f"address:show:{item.id}")]
+                for item in rows[:5]]
+        if len(rows) > 5:
+            keys.append([("Далее", f"addresses:{offset + 5}")])
+        if offset:
+            keys.append([("В начало", "addresses:0")])
+        keys.append([("Добавить адрес", "address_add"), ("Настройки", "settings")])
+        return Reply("Адресная книга" if rows else "Адресная книга пока пуста.", keys)
+
+    def address_card(self, item, notice=""):
+        text = f"{item.label}\n{item.value}"
+        if item.primary:
+            text += "\nАдрес по умолчанию для новой покупки."
+        keys = [[("Использовать в покупке", f"address:use:{item.id}")]]
+        if not item.primary:
+            keys.append([("Сделать адресом по умолчанию", f"address:primary:{item.id}")])
+        keys.append([("Переименовать", f"address:rename:{item.id}"), ("Удалить", f"address:confirm:{item.id}")])
+        keys.append([("К адресам", "addresses:0")])
+        return Reply(f"{notice}\n\n{text}" if notice else text, keys)
+
+    def use_address(self, address, key=None):
+        self.input = None
+        self.address_delete = None
+        if self.address != address:
+            self.fee_history = {}
+        self.address, self.address_id = address, key
+        self.reset_buttons()
+        if self.pending or self.raw:
+            return self.compare(self.pending or self.raw, update=True, selected=self.selection())
+        return Reply("Адрес принят. Пришлите список продуктов.")
+
+    def remove_address(self, key):
+        value = self.lists.delete_address(self.owner, key)
+        if self.address_id == key or self.address.casefold() == value.casefold():
+            saved = self.selection()
+            self.pending, self.raw = self.pending or self.raw, ""
+            self.address, self.address_id = "", None
+            self.baskets, self.review, self.expires = [], [], 0
+            self.stale, self.fee_history = saved, {}
+            self.input = None
+            if self.draft:
+                self.draft = self.lists.draft(self.owner, self.draft.id)
+            self.reset_buttons()
+        reply = self.addresses()
+        reply.text = "Адрес удалён из книги и связанных черновиков. Товары сохранены.\n\n" + reply.text
+        return reply
+
+    def fee_menu(self):
+        if not self.baskets or time.monotonic() >= self.expires:
+            reply = Reply("Сначала нужен свежий подбор товаров.")
+            if self.baskets:
+                reply.keys = [[self.button("Обновить цены", "refresh")]]
+            return reply
+        if self.review:
+            return self.line(self.review[0])
+        buttons = [self.button(b.store, f"fee:{j}") for j, b in enumerate(self.baskets)]
+        return Reply(
+            "Для какой сети указать доставку, сборы и минимум?",
+            [buttons, [self.button("К сравнению", "back")]],
+        )
+
+    def set_fees(self, j, amounts):
+        self.input = None
+        basket = self.baskets[j]
+        basket.fees = amounts
+        self.fee_history[basket.store] = {"amounts": amounts, "entered_at": int(time.time())}
+        self.reset_buttons()
+        return self.persist(self.summary())
+
+    def input_prompt(self, error=""):
+        flow = self.input
+        flow.token, flow.message_id = secrets.token_hex(4), None
+        keys = [[("Назад", f"input:{flow.token}:back"), ("Отмена", f"input:{flow.token}:cancel")]]
+        if flow.kind == "fee":
+            title = f"{self.baskets[flow.key].store} · расходы {len(flow.values) + 1}/3"
+            prompt = FEE_PROMPTS[len(flow.values)]
+            keys.insert(0, [("Не знаю", f"input:{flow.token}:unknown")])
+            title += "\nУкажите 0, если магазин подтвердил отсутствие платежа или минимума."
+        else:
+            title = "Адресная книга"
+            prompt = ADDRESS_VALUE if flow.values else ADDRESS_LABEL
+        return Reply(f"{title}\n{error}" if error else title, keys, prompt=prompt)
+
+    def end_input(self, back=False):
+        if not self.input:
+            return Reply("Нет открытого вопроса.")
+        flow = self.input
+        if back and flow.values:
+            flow.values.pop()
+            return self.input_prompt()
+        self.input = None
+        if flow.kind == "fee":
+            return self.fee_menu()
+        if flow.kind == "rename":
+            return self.address_card(self.lists.address(self.owner, flow.key))
+        return self.addresses()
+
+    def receive_input(self, value):
+        flow = self.input
+        if flow.kind == "fee":
+            if flow.version != self.version or time.monotonic() >= self.expires:
+                self.input = None
+                return self.fee_menu()
+            if value is not None and not MONEY.fullmatch(value):
+                return self.input_prompt("Введите сумму, например 99,50, или выберите «Не знаю».")
+            flow.values.append(None if value is None else kopecks(value))
+            if len(flow.values) == 3:
+                return self.set_fees(flow.key, tuple(flow.values))
+            return self.input_prompt()
+        try:
+            if flow.values:
+                item = self.lists.add_address(self.owner, flow.values[0], normalize_address(value))
+                notice = "Адрес сохранён."
+            else:
+                label = " ".join(value.split())
+                if not 1 <= len(label) <= 24 or not any(c.isalpha() for c in label):
+                    raise ValueError("Укажите название до 24 символов. Например, Дом.")
+                if flow.kind == "add":
+                    flow.values.append(label)
+                    return self.input_prompt()
+                self.lists.rename_address(self.owner, flow.key, label)
+                item = self.lists.address(self.owner, flow.key)
+                notice = "Название сохранено."
+        except ValueError as exc:
+            return self.input_prompt(str(exc))
+        except sqlite3.Error:
+            return self.input_prompt("Не удалось сохранить адрес. Повторите ввод.")
+        self.input = None
+        return self.address_card(item, notice)
+
     def open_draft(self, key):
         self.draft = self.lists.draft(self.owner, key)
+        self.input = None
         self.address = self.draft.address
+        self.address_id = self.draft.state.get("address_id")
         self.raw, self.pending = (self.draft.body, "") if self.address else ("", self.draft.body)
         self.stale = self.draft.state["selected"]
         self.last_store = self.draft.state["store"]
@@ -316,7 +496,10 @@ class Chat:
         self.draft_retry = False
         self.reset_buttons()
         needs = parse(self.draft.body)
-        text = ["Сохранённая покупка", self.address or "Адрес ещё не выбран"]
+        address = self.address or "Адрес ещё не выбран"
+        if self.address_id is not None:
+            address = f"{self.lists.address(self.owner, self.address_id).label} · {address}"
+        text = ["Сохранённая покупка", address]
         if self.last_store:
             text.append(f"Последняя корзина — {self.last_store} · гость")
         for i, need in enumerate(needs):
@@ -328,26 +511,36 @@ class Chat:
             if self.fee_history:
                 text.append("Последние введённые сборы нужно сверить заново.")
                 for store, saved in self.fee_history.items():
-                    delivery, fees, minimum = saved["amounts"]
-                    text.append(f"{store} · доставка {rub(delivery)}, сборы {rub(fees)}, минимум {rub(minimum)}")
+                    text.append(f"{store} · {format_fees(saved['amounts'])}")
             text.append("Чтобы продолжить, обновите цены и наличие.")
             keys = [[self.button("Обновить и продолжить", "draft_refresh")]]
         else:
             text.append("Укажите улицу и дом командой /address или выберите пример.")
-            keys = [[("Пример · Тверская, 13", "demo")]]
+            keys = [[("Пример · Тверская, 13", "demo"), ("Адресная книга", "addresses:0")]]
         return Reply("\n".join(text), keys + [[("Другие черновики", "drafts:0")]])
 
-    def message(self, body):
+    def message(self, body, prompt_id=None):
         body = body.strip()
         cmd, _, arg = body.partition(" ")
+        if not body.startswith("/") and (prompt_id is not None or (not self.owner and self.input)):
+            if self.input and self.input.message_id == prompt_id:
+                return self.receive_input(body)
+            return Reply("Этот вопрос уже закрыт. Откройте настройки, чтобы начать ввод заново.")
+        if cmd == "/cancel":
+            return self.end_input()
         if cmd in ("/help", "/start"):
-            keys = [[("Попробовать на примере", "sample"), ("Мои списки", "saved:0")]]
+            self.input = None
+            keys = [[("Попробовать на примере", "sample"), ("Мои списки", "saved:0")], [("Настройки", "settings")]]
             if cmd == "/start" and self.owner and (drafts := self.lists.drafts(self.owner)):
                 draft = drafts[0]
                 store = draft.state["store"] or "Гость"
                 keys.insert(0, [(f"Продолжить · {store} · {len(parse(draft.body))} поз.", f"draft:{draft.id}")])
                 keys.insert(1, [("Все черновики", "drafts:0")])
             return Reply(HELP, keys)
+        if cmd in ("/settings", "/addresses"):
+            self.input = None
+            self.address_delete = None
+            return self.settings() if cmd == "/settings" else self.addresses()
         if cmd == "/drafts":
             return self.drafts()
         if cmd == "/clear":
@@ -360,22 +553,7 @@ class Chat:
             self.__init__(self.owner, self.lists)
             return Reply("Текущий подбор и адрес сброшены.")
         if cmd == "/address":
-            if (
-                not re.search(r"\d", arg)
-                or not re.search("[а-яА-Я]", arg)
-                or len(arg) > 100
-                or re.search(r"\b(кв|квартира|подъезд|домофон)\b", arg.lower())
-            ):
-                raise ValueError(
-                    "Укажите улицу и дом без номера квартиры. Например, /address Тверская 13"
-                )
-            self.address = arg if arg.lower().startswith("москва") else "Москва, " + arg
-            self.reset_buttons()
-            return (
-                self.compare(self.pending or self.raw, update=True, selected=self.selection())
-                if self.pending or self.raw
-                else Reply("Адрес принят. Пришлите список продуктов.")
-            )
+            return self.use_address(normalize_address(arg)) if arg else self.addresses()
         if cmd == "/saved":
             return self.saved(0)
         if cmd == "/edit":
@@ -392,6 +570,9 @@ class Chat:
             }
             return self.compare("; ".join(lines), update=True, selected=selected)
         if cmd == "/fees":
+            if not arg:
+                self.input = None
+                return self.fee_menu()
             if not self.baskets or time.monotonic() >= self.expires:
                 raise ValueError("Сначала пришлите свежий список покупок.")
             if self.review:
@@ -400,14 +581,10 @@ class Chat:
             if (
                 len(args) != 4
                 or args[0] not in ("1", "2")
-                or any(not re.fullmatch(r"\d{1,6}([.,]\d{1,2})?", v) for v in args[1:])
+                or any(not MONEY.fullmatch(v) for v in args[1:])
             ):
-                return self.click("fees")
-            basket = self.baskets[int(args[0]) - 1]
-            basket.fees = tuple(kopecks(v) for v in args[1:])
-            self.fee_history[basket.store] = {"amounts": basket.fees, "entered_at": int(time.time())}
-            self.reset_buttons()
-            return self.persist(self.summary())
+                return self.fee_menu()
+            return self.set_fees(int(args[0]) - 1, tuple(kopecks(v) for v in args[1:]))
         if body.startswith("/"):
             return Reply(HELP)
         return self.compare(body)
@@ -418,15 +595,60 @@ class Chat:
         if data == "demo":
             if not self.pending:
                 raise ValueError("Пришлите список или укажите новый адрес через /address.")
-            self.address = DEMO
-            return self.compare(self.pending, update=True, selected=self.selection())
+            return self.use_address(DEMO)
         if data == "fees":
-            return Reply(
-                "Введите номер магазина, доставку, все остальные сборы и минимальную сумму товаров в рублях. "
-                "Примеры для Ленты и ВкусВилла\n/fees 1 99 49 1500\n/fees 2 0 8 0\n"
-                "Замените числа условиями из приложения. Ноль означает подтверждённое отсутствие платежа или минимума."
-            )
+            self.input = None
+            return self.fee_menu()
+        if data == "settings":
+            self.input = None
+            self.address_delete = None
+            return self.settings()
+        if data == "address_add":
+            self.input = Input("add", None, self.version)
+            return self.input_prompt()
         parts = data.split(":")
+        if len(parts) == 2 and parts[0] == "addresses":
+            self.input = None
+            self.address_delete = None
+            return self.addresses(int(parts[1]))
+        if len(parts) == 4 and parts[:2] == ["address", "delete"]:
+            key = int(parts[2])
+            if self.address_delete != (key, parts[3]):
+                return Reply("Подтверждение устарело. Откройте адрес в книге заново.")
+            reply = self.remove_address(key)
+            self.address_delete = None
+            return reply
+        if len(parts) == 3 and parts[0] == "address":
+            self.input = None
+            self.address_delete = None
+            action, key = parts[1], int(parts[2])
+            item = self.lists.address(self.owner, key)
+            if action == "show":
+                return self.address_card(item)
+            if action == "use":
+                return self.use_address(item.value, item.id)
+            if action == "primary":
+                self.lists.set_primary_address(self.owner, key)
+                return self.address_card(self.lists.address(self.owner, key), "Адрес по умолчанию сохранён.")
+            if action == "rename":
+                self.input = Input("rename", key, self.version)
+                return self.input_prompt()
+            if action == "confirm":
+                token = secrets.token_hex(4)
+                self.address_delete = (key, token)
+                return Reply(
+                    f"Удалить адрес «{item.label}»? Он исчезнет и из связанных черновиков. Товары сохранятся.",
+                    [[("Удалить", f"address:delete:{key}:{token}"), ("Отмена", f"address:show:{key}")]],
+                )
+        if len(parts) == 3 and parts[0] == "input":
+            if not self.input or parts[1] != self.input.token:
+                return Reply("Этот вопрос уже закрыт.")
+            if parts[2] == "back":
+                return self.end_input(back=True)
+            if parts[2] == "cancel":
+                return self.end_input()
+            if parts[2] == "unknown" and self.input.kind == "fee":
+                return self.receive_input(None)
         if data == "draft_retry" and self.draft_retry:
             if self.baskets:
                 reply = self.line(self.review[0]) if self.review else self.summary()
@@ -487,6 +709,9 @@ class Chat:
                 raise ValueError("Сначала выберите варианты или перейдите к сравнению.")
         if action == "back":
             return self.summary()
+        if action == "fee" and args in ([0], [1]):
+            self.input = Input("fee", args[0], self.version)
+            return self.input_prompt()
         if action == "lines":
             return self.by_line()
         if action == "view":

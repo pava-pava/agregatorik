@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .model import rub, size
 
-ACTION = re.compile(r"([0-9a-f]{8}):(back|view:[01]|refresh|buttons|page:[0-7])")
+ACTION = re.compile(r"([0-9a-f]{8}):(back|view:[01]|refresh|buttons|page:[0-7]|fees|addresses)")
 PAGE_SIZE = 2
 STALE = "Виджет устарел. Откройте свежий подбор через /widget."
 CAPTION = "Обычные кнопки — /buttons"
@@ -63,16 +63,17 @@ def widget_data(chat, reply, version, page=0):
             shorten(b.summary() + (" · ошибка проверки" if b.errors else ""), 86)
             for b in chat.baskets
         ]
-        hint = "Сборы и доставка пока неизвестны." if any(b.fees is None for b in chat.baskets) else ""
+        hint = "Есть неизвестные условия доставки или сборов." if any(not b.fees_known for b in chat.baskets) else ""
         if chat.stale:
             hint += " Есть позиции для проверки."
         actions = [[b.store, f"view:{j}"] for j, b in enumerate(chat.baskets)]
+        actions.extend([["Указать сборы", "fees"], ["Адресная книга", "addresses"]])
     else:
         basket = chat.baskets[int(reply.screen.split(":")[1])]
         title = basket.store
         hint = shorten(basket.summary().split(" · ", 1)[1].replace("\n", " · "), 75)
-        if basket.fees is None:
-            hint += " · сборы неизвестны"
+        if not basket.fees_known:
+            hint += " · часть условий неизвестна"
         if basket.errors:
             hint += " · ошибка проверки"
         start = page * PAGE_SIZE

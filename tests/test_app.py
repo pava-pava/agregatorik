@@ -553,6 +553,83 @@ class BotTests(unittest.TestCase):
         self.assertNotIn(DEMO, str(state))
         self.assertIn(["Предыдущие товары", "page:6"], state["actions"])
 
+    def test_address_book_keeps_user_defaults_and_unlinks_removed_address(self):
+        home = self.db.add_address(123, "Дом", "Москва, Тверская 13")
+        work = self.db.add_address(123, "Работа", "Москва, Арбат 10")
+        self.db.add_address(124, "Дом", home.value)
+        self.db.rename_address(123, work.id, "Офис")
+        self.db.set_primary_address(123, work.id)
+        with self.assertRaises(ValueError):
+            self.db.set_primary_address(124, work.id)
+        self.assertTrue(self.db.addresses(124)[0].primary)
+        resumed = Chat(123, Lists(self.db.path))
+        resumed.market.clients = {LENTA: self.l, VV: self.v}
+        resumed.message("молоко 3,2% 2 л")
+        self.assertEqual(resumed.address, work.value)
+        self.assertEqual(resumed.draft.state["address_id"], work.id)
+        resumed.message("/fees 1 11 22 0")
+        other = self.db.save_draft(124, "молоко", work.value, {"selected": {}, "store": ""})
+        stale = resumed.click(f"address:confirm:{work.id}").keys[0][0][1]
+        resumed.click(f"address:show:{work.id}")
+        self.assertIn("устарело", resumed.click(stale).text)
+        key = resumed.click(f"address:confirm:{work.id}").keys[0][0][1]
+        self.assertEqual(self.db.address(123, work.id).label, "Офис")
+        resumed.click(key)
+        updated = self.db.draft(123, resumed.draft.id)
+        self.assertEqual((updated.address, updated.body), ("", "молоко 3,2% 2 л"))
+        self.assertEqual(updated.state["selected"][LENTA]["0"]["pid"], LROW["id"])
+        self.assertNotIn("fees", updated.state)
+        self.assertEqual(self.db.draft(124, other.id).address, work.value)
+        self.assertIn("Адрес ещё не выбран", Chat(123, self.db).open_draft(updated.id).text)
+
+    def test_guided_fee_input_distinguishes_zero_and_unknown(self):
+        self.assertIn("Для какой сети", self.c.click("fees").text)
+        flow = self.click("fee:0")
+        self.assertIn("доставка", flow.prompt)
+        self.c.input.message_id = 50
+        outcome = self.c.message("0", prompt_id=50)
+        self.assertIn("остальных сборов", outcome.prompt)
+        self.assertIn("вопрос уже закрыт", self.c.message("240", prompt_id=50).text)
+        self.c.click(outcome.keys[0][0][1])
+        self.c.input.message_id = 52
+        summary = self.c.message("100", prompt_id=52)
+        self.assertEqual(self.c.baskets[0].fees, (0, None, 10000))
+        self.assertIsNone(self.c.baskets[0].total)
+        self.assertIn("доставка 0 ₽, сборы — неизвестно", summary.text)
+        stored = self.db.draft(123, self.c.draft.id)
+        self.assertEqual(stored.state["fees"][LENTA]["amounts"], [0, None, 10000])
+
+    def test_telegram_guided_address_binds_replies_and_cancellation(self):
+        bot = Telegram("fake", self.db)
+        bot.chats[123] = (float("inf"), self.c)
+        bot.api = Mock(return_value={"message_id": 60})
+        chat = {"type": "private", "id": 123}
+        bot.handle({"callback_query": {"id": "add", "from": {"id": 123}, "message": {"chat": chat}, "data": "address_add"}})
+        first = bot.api.call_args.kwargs
+        self.assertEqual(first["reply_markup"], {"force_reply": True})
+
+        def typed(text, prompt, key):
+            bot.handle({"message": {
+                "chat": chat, "text": text,
+                "reply_to_message": {"message_id": key, "text": prompt, "from": {"is_bot": True}},
+            }})
+
+        bot.api.return_value = {"message_id": 61}
+        typed("Дом", first["text"], 60)
+        next_question = bot.api.call_args.kwargs["text"]
+        self.assertIn("улицу", next_question)
+        typed("Тверская 13, кв. 8", next_question, 61)
+        self.assertFalse(self.db.addresses(123))
+        typed("Тверская 13", next_question, 61)
+        self.assertEqual(self.db.addresses(123)[0].value, "Москва, Тверская 13")
+        self.c.click("address_add")
+        self.c.input.message_id = 62
+        self.c.message("/cancel")
+        self.l.search.reset_mock()
+        typed("Работа", first["text"], 62)
+        self.l.search.assert_not_called()
+        self.assertIn("вопрос уже закрыт", bot.api.call_args.kwargs["text"])
+
     def test_limit(self):
         self.c.message(";".join(["молоко 3,2% 2 л"] * 15))
         self.assertLess(len(self.c.view(0).text), 4096)

@@ -10,15 +10,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib import error, request
 
-from .chat import Chat, Reply
+from .chat import GUIDED_QUESTIONS, Chat, Reply
 from .storage import Lists
 from .stores import StoreError
 from .widget import ACTION, CAPTION, PAGE_SIZE, STALE, WidgetMessage, incoming, template, widget_data
 
 
-def answer(chat, body, callback=False):
+def answer(chat, body, callback=False, prompt_id=None):
     try:
-        return chat.click(body) if callback else chat.message(body)
+        return chat.click(body) if callback else chat.message(body, prompt_id=prompt_id)
     except (ValueError, StoreError) as exc:
         return Reply(
             str(exc)
@@ -54,6 +54,8 @@ def console():
                 opts.append(cmd)
                 print(f"[{len(opts)}] {name}", end="  ")
             print()
+        if reply.prompt:
+            print(reply.prompt)
         try:
             line = input("\nСписок, команда или номер кнопки (Enter — выход) > ").strip()
         except EOFError:
@@ -145,6 +147,11 @@ class Telegram:
             "sendMessage", chat_id=owner, text=reply.text, reply_markup=keyboard(reply),
             link_preview_options={"is_disabled": True},
         )
+        if reply.prompt and chat.input:
+            prompt = self.api(
+                "sendMessage", chat_id=owner, text=reply.prompt, reply_markup={"force_reply": True},
+            )
+            chat.input.message_id = prompt["message_id"]
         if message_id is not None:
             self.widgets.pop(owner, None)
             self.close_widget(owner, message_id)
@@ -223,7 +230,8 @@ class Telegram:
                 self.api("sendMessage", chat_id=owner, text=STALE)
                 return
             action = message.screen
-        reply = answer(chat, f"{chat.version}:{action}", True)
+        commands = {"fees": "fees", "addresses": "addresses:0"}
+        reply = answer(chat, commands.get(action, f"{chat.version}:{action}"), True)
         self.send_reply(owner, chat, reply, message_id=message.id, page=page)
 
     def handle(self, update, acknowledgement=None):
@@ -271,7 +279,13 @@ class Telegram:
                 self.send_reply(owner, chat, reply, message_id=active.id)
                 return
         elif text:
-            reply = answer(chat, text, bool(cb))
+            parent = msg.get("reply_to_message") or {}
+            prompt_id = (
+                parent.get("message_id")
+                if not cb and parent.get("text") in GUIDED_QUESTIONS and (parent.get("from") or {}).get("is_bot")
+                else None
+            )
+            reply = answer(chat, text, bool(cb), prompt_id)
         else:
             reply = Reply("Пришлите список текстом. Подсказки в /help.")
         self.send_reply(owner, chat, reply)

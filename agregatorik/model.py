@@ -395,7 +395,7 @@ class Basket:
     needs: list[Need]
     choices: list[list[Offer]]
     errors: dict = field(default_factory=dict)
-    fees: tuple[int, int, int] | None = None  # delivery, other charges, minimum
+    fees: tuple[int | None, int | None, int | None] | None = None  # delivery, other charges, minimum
     picks: dict = field(default_factory=dict)
 
     def at(self, i):
@@ -430,13 +430,18 @@ class Basket:
             return "превышено доступное количество"
         if any(p.cost is None for p in self.selected):
             return "часть цен не подтверждена"
-        if self.fees and self.subtotal < self.fees[2]:
-            return f"до минимума ещё {rub(self.fees[2] - self.subtotal)}"
+        minimum = self.fees[2] if self.fees else None
+        if minimum is not None and self.subtotal < minimum:
+            return f"до минимума ещё {rub(minimum - self.subtotal)}"
         return ""
 
     @property
+    def fees_known(self):
+        return self.fees is not None and None not in self.fees
+
+    @property
     def total(self):
-        if not self.issue and self.fees is not None:
+        if not self.issue and self.fees_known:
             return self.subtotal + sum(self.fees[:2])
         return None
 
@@ -449,9 +454,13 @@ class Basket:
                 return f"{label} · {self.issue}\nПо известным ценам {rub(self.subtotal)}"
             return f"{label} · {self.issue}\nНайдено на {rub(self.subtotal)}"
         if self.total is None:
-            return f"{label} · товары {rub(self.subtotal)}"
-        delivery, fees, minimum = self.fees
-        return (
-            f"{label} · ≈ {rub(self.total)}\nТовары {rub(self.subtotal)}, доставка {rub(delivery)}, "
-            f"сборы {rub(fees)}, минимум {rub(minimum)}"
-        )
+            text = f"{label} · товары {rub(self.subtotal)}"
+            return f"{text}\n{format_fees(self.fees)}" if self.fees else text
+        return f"{label} · ≈ {rub(self.total)}\nТовары {rub(self.subtotal)}, {format_fees(self.fees)}"
+
+
+def format_fees(amounts):
+    return ", ".join(
+        f"{label} {rub(value) if value is not None else '— неизвестно'}"
+        for label, value in zip(("доставка", "сборы", "минимум"), amounts)
+    )
