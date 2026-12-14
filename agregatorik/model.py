@@ -1,0 +1,396 @@
+"""Quantities in base units, money in kopecks, shop quantity in sale units."""
+
+import html
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
+
+from .stores import LENTA, VV, StoreError
+
+NUM = r"\d+(?:[.,]\d+)?"
+UNITS = r"килограмм(?:а|ов)?|кг|грамм(?:а|ов)?|гр?|миллилитр(?:а|ов)?|мл|литр(?:а|ов)?|л|штук[аи]?|шт|пач(?:ка|ки|ек)|упаков(?:ка|ки|ок)|уп|бутыл(?:ка|ки|ок)"
+AMOUNT = re.compile(rf"(?<![\w.,])({NUM})\s*({UNITS})\b\.?", re.IGNORECASE)
+PACK = re.compile(rf"(?:(\d+)\s*[*хx×]\s*)?({NUM})\s*(кг|мл|шт|гр?|л)\b", re.IGNORECASE)
+WORDS = {
+    "один": 1,
+    "одна": 1,
+    "одну": 1,
+    "два": 2,
+    "две": 2,
+    "три": 3,
+    "четыре": 4,
+    "пять": 5,
+    "шесть": 6,
+    "семь": 7,
+    "восемь": 8,
+    "девять": 9,
+    "десять": 10,
+    "полтора": 1.5,
+    "полторы": 1.5,
+}
+DEFAULT_KG = {
+    "бананы",
+    "яблоки",
+    "помидоры",
+    "картофель",
+    "морковь",
+    "огурцы",
+    "груши",
+    "мандарины",
+    "апельсины",
+    "лук",
+}
+LABEL = {"г": "кг", "мл": "л", "шт": "шт", "уп": "уп"}
+
+
+def kopecks(value):
+    return int(
+        (Decimal(str(value).replace(",", ".")) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    )
+
+
+def rub(value):
+    return f"{value // 100} ₽" if value % 100 == 0 else f"{value // 100},{value % 100:02d} ₽"
+
+
+def base(number, unit):
+    n = Decimal(number.replace(",", "."))
+    if unit.startswith(("кил", "кг")):
+        n, u = n * 1000, "г"
+    elif unit.startswith("л"):
+        n, u = n * 1000, "мл"
+    else:
+        u = (
+            "г"
+            if unit.startswith("г")
+            else "мл"
+            if unit.startswith("м")
+            else "шт"
+            if unit.startswith("ш")
+            else "уп"
+        )
+    if n != int(n) or not 1 <= n <= (100000 if u in ("г", "мл") else 100):
+        raise ValueError(
+            "Укажите положительное целое число г, мл, штук или упаковок в пределах 100 кг, л или штук."
+        )
+    return int(n), u
+
+
+def size(n, unit):
+    if unit in ("мл", "г") and n >= 1000:
+        return f"{n / 1000:g} {LABEL[unit]}".replace(".", ",")
+    return f"{n} {unit}"
+
+
+@dataclass(frozen=True)
+class Need:
+    query: str
+    amount: int
+    unit: str
+
+    def label(self):
+        return f"{self.query} · {size(self.amount, self.unit)}"
+
+
+GENITIVE = {
+    "молока": "молоко",
+    "кефира": "кефир",
+    "сметаны": "сметана",
+    "творога": "творог",
+    "бананов": "бананы",
+    "яблок": "яблоки",
+    "огурцов": "огурцы",
+    "помидоров": "помидоры",
+    "картофеля": "картофель",
+    "моркови": "морковь",
+    "хлеба": "хлеб",
+    "сахара": "сахар",
+    "риса": "рис",
+    "гречки": "гречка",
+    "макарон": "макароны",
+    "яиц": "яйца",
+    "сыра": "сыр",
+    "сливочного": "сливочное",
+    "масла": "масло",
+    "куриного": "куриное",
+}
+
+
+def split_list(text):
+    return [s.strip() for s in re.split(r"[\n;]+|(?<!\d),|,(?!\d)", text) if s.strip()]
+
+
+def parse(text):
+    needs = []
+    for line in split_list(text.lower().replace("ё", "е")):
+        line = line.strip(" •\t–—")
+        line = re.sub(r"^(?:купи|купить|закажи|заказать|добавь|и)\s+", "", line)
+        if not line:
+            continue
+        line = re.sub(r"\bдесяток\b", "10 шт", line)
+        line = re.sub(r"\bполкило\b", "500 г", line)
+        line = re.sub(r"\b(" + "|".join(WORDS) + r")\b", lambda m: str(WORDS[m[1]]), line)
+        line = " ".join(GENITIVE.get(w, w) for w in line.split())
+        counts = AMOUNT.findall(line)
+        if len(counts) > 1:
+            raise ValueError("Укажите одно количество на строку. Разделите продукты точкой с запятой.")
+        q = " ".join(AMOUNT.sub(" ", line).split()).strip(" .-–—")
+        if counts:
+            amount, unit = base(*counts[0])
+        else:
+            match = re.search(r"^(\d+)\s+|\s+(\d+)$", q)
+            if match:
+                amount, unit = base(match[1] or match[2], "шт")
+                q = (q[: match.start()] + q[match.end() :]).strip()
+            elif q in DEFAULT_KG:
+                amount, unit = 1000, "г"
+            elif q.startswith("яйц"):
+                amount, unit = 10, "шт"
+            else:
+                amount, unit = 1, "уп"
+        if not re.search("[а-яa-z]", q) or len(q) > 70 or re.search(r"(^|\s)-\s*\d", line):
+            raise ValueError("Проверьте название и количество. Например, молоко 3,2% 1 л.")
+        needs.append(Need(q, amount, unit))
+    if not 1 <= len(needs) <= 15:
+        raise ValueError("Пришлите от 1 до 15 продуктов, по одному на строку или через запятую.")
+    return needs
+
+
+def norm(s):
+    return " ".join(
+        html.unescape(s).lower().replace("ё", "е").replace("c1", "с1").replace("c0", "с0").split()
+    )
+
+
+def tokens(s):
+    return re.findall(r"\d+(?:\.\d+)?%|[а-яa-z]+\d*|\d+", norm(s).replace(",", ".").replace(" %", "%"))
+
+
+SYN = {
+    "яйца": {"яйцо", "яйца"},
+    "гречка": {"гречневая", "гречка"},
+    "помидоры": {"томаты", "помидоры"},
+    "куриное": {"куриное", "куриной", "цыпленка"},
+    "макароны": {"макароны", "макаронные"},
+    "йогурт": {"йогурт", "биойогурт"},
+    "сливочное": {"сливочное", "сладкосливочное"},
+    "яблоки": {"яблоки", "яблоко"},
+    "хлеб": {"хлеб", "батон"},
+    "бананы": {"банан", "бананы"},
+    "яблоко": {"яблоки", "яблоко"},
+}
+
+
+def relevant(query, name):
+    wanted, words = tokens(query), tokens(name)
+    if not wanted or not words:
+        return False
+    # Keep explicit brand, category and fat percentage. Never drop a missing word.
+    if not all(SYN.get(w, {w}).intersection(words) for w in wanted):
+        return False
+    if not any(SYN.get(w, {w}).intersection(words[:3]) for w in wanted):
+        return False
+    if wanted[0] in DEFAULT_KG and words[0] not in SYN.get(wanted[0], {wanted[0]}):
+        return False
+    if wanted[0] in {"йогурт", "ряженка", "творог", "молоко", "кефир", "сливки", "сметана", "сыр"}:
+        extras = {
+            "детский",
+            "детская",
+            "детское",
+            "мягкий",
+            "вишня",
+            "манго",
+            "клубника",
+            "малина",
+            "земляника",
+            "шоколаде",
+            "шоколадный",
+            "печенье",
+            "безлактозный",
+            "сгущенное",
+            "сухое",
+        }
+        if (set(words) - set(wanted)) & extras:
+            return False
+        if words[0] not in SYN.get(wanted[0], {wanted[0]}):
+            return False
+    return True
+
+
+@dataclass(frozen=True)
+class Offer:
+    pid: int
+    name: str
+    count: float
+    cost: int
+    amount: int
+    unit: str
+    stock: float | None
+    weighted: bool = False
+    ean: str = ""
+
+    def describe(self):
+        scale = 1000 if self.unit in ("г", "мл") else 1
+        rate = round(self.cost * scale / self.amount)
+        qty = f"{self.count:g} × " if self.count > 1 and not self.weighted else ""
+        return f"{qty}{self.name[:78]} · {size(self.amount, self.unit)} · {rub(self.cost)} ({rub(rate)}/{LABEL[self.unit]})"
+
+
+def offer(store, need, row):
+    name = " ".join(html.unescape(row["name"]).split())
+    vv = store == VV
+    price = (
+        row["price"]["current"]
+        if vv
+        else row.get("priceRegular")
+        if row.get("priceType") == "card"
+        else row["price"]
+    )
+    stock = row.get("available_quantity" if vv else "stock")
+    if not price or price <= 0 or stock is not None and stock <= 0:
+        return None
+    weighted = row.get("unit") == "кг" if vv else bool(row.get("isWeight"))
+    if weighted:
+        if need.unit != "г":
+            return None
+        unit = "г"
+        if vv:
+            amount = math.ceil(need.amount / 10) * 10
+            count = amount / 1000
+        else:
+            quantum = row.get("weightGrams")
+            limits = row.get("saleLimit") or {}
+            if not quantum or not limits.get("step"):
+                return None
+            count = (
+                math.ceil(max(limits.get("min", 1), need.amount / quantum) / limits["step"])
+                * limits["step"]
+            )
+            if count > limits.get("max", count):
+                return None
+            amount = count * quantum
+    else:
+        pack = PACK.search(norm(row.get("package") or name))
+        if pack:
+            try:
+                per, unit = base(pack[2], pack[3])
+            except ValueError:
+                return None
+            per *= int(pack[1] or 1)
+        elif "яйц" in need.query and need.unit == "шт":
+            return None
+        elif (weight := row.get("weight")) and weight.get("unit") == "кг" and weight.get("value"):
+            per, unit = round(weight["value"] * 1000), "г"
+        else:
+            per, unit = 1, "уп"
+        if per <= 0:
+            return None
+        if need.unit == unit:
+            count = math.ceil(need.amount / per)
+        elif need.unit == "уп" or (
+            need.unit == "шт" and need.query.split()[0] not in DEFAULT_KG and "яйц" not in need.query
+        ):
+            count = need.amount
+        else:
+            return None
+        amount = per * count
+    if (stock is not None and count > stock) or (vv and count > 40):
+        return None
+    return Offer(
+        row["id"],
+        name,
+        count,
+        kopecks(Decimal(str(price)) * Decimal(str(count))),
+        amount,
+        unit,
+        stock,
+        weighted,
+        row.get("ean", ""),
+    )
+
+
+def options(store, need, items, details):
+    out = []
+    failed = False
+    checks = 0
+    for row in items:
+        if not relevant(need.query, row["name"]):
+            continue
+        if store == LENTA and (not row.get("package") or "весов" in norm(row["name"])):
+            if checks >= 2:
+                continue
+            checks += 1
+            try:
+                row = details(row["id"])
+            except StoreError:
+                failed = True
+                continue
+        candidate = offer(store, need, row)
+        if candidate:
+            out.append(candidate)
+    if failed and not out:
+        raise StoreError("нет данных о фасовке")
+    return sorted(out, key=lambda a: (a.cost, a.amount))[:5]
+
+
+@dataclass
+class Basket:
+    store: str
+    needs: list[Need]
+    choices: list[list[Offer]]
+    errors: dict = field(default_factory=dict)
+    fees: tuple[int, int, int] | None = None  # delivery, other charges, minimum
+    picks: dict = field(default_factory=dict)
+
+    def at(self, i):
+        return self.choices[i][self.picks.get(i, 0)] if self.choices[i] else None
+
+    @property
+    def selected(self):
+        return [p for i in range(len(self.needs)) if (p := self.at(i))]
+
+    @property
+    def subtotal(self):
+        return sum(p.cost for p in self.selected)
+
+    @property
+    def quantities(self):
+        counts = Counter()
+        for p in self.selected:
+            counts[p.pid] += Decimal(str(p.count))
+        return {k: int(v) if v == int(v) else float(v) for k, v in counts.items()}
+
+    @property
+    def issue(self):
+        if len(self.selected) != len(self.needs):
+            return "неполная корзина"
+        counts = self.quantities
+        if any(
+            (p.stock is not None and counts[p.pid] > p.stock)
+            or (self.store == VV and counts[p.pid] > 40)
+            for p in self.selected
+        ):
+            return "превышено доступное количество"
+        if self.fees and self.subtotal < self.fees[2]:
+            return f"до минимума ещё {rub(self.fees[2] - self.subtotal)}"
+        return ""
+
+    @property
+    def total(self):
+        if not self.issue and self.fees is not None:
+            return self.subtotal + sum(self.fees[:2])
+        return None
+
+    def summary(self):
+        label = f"{self.store} · {len(self.selected)}/{len(self.needs)}"
+        if self.issue:
+            return f"{label} · {self.issue}\nНайдено на {rub(self.subtotal)}"
+        if self.total is None:
+            return f"{label} · товары {rub(self.subtotal)}"
+        delivery, fees, minimum = self.fees
+        return (
+            f"{label} · ≈ {rub(self.total)}\nТовары {rub(self.subtotal)}, доставка {rub(delivery)}, "
+            f"сборы {rub(fees)}, минимум {rub(minimum)}"
+        )

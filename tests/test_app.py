@@ -1,0 +1,335 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from agregatorik.__main__ import Telegram, keyboard
+from agregatorik.chat import DEMO, Chat, Lists
+from agregatorik.model import (
+    Basket,
+    Need,
+    kopecks,
+    offer,
+    options,
+    parse,
+    relevant,
+)
+from agregatorik.service import Market
+from agregatorik.stores import LENTA, VV, Client, StoreError
+from research.tasks import BASKETS, QUERIES
+
+MILK = Need("молоко 3,2%", 2000, "мл")
+LROW = {"id": 1, "name": "Молоко 3,2% 1л", "package": "1л", "price": 99.99, "stock": 5}
+VROW = {
+    "id": 2,
+    "name": "Молоко 3,2%, 1&nbsp;л",
+    "price": {"current": 105},
+    "unit": "шт",
+    "weight": {"value": 1, "unit": "кг"},
+}
+E = "4606779771224"
+
+
+class ModelTests(unittest.TestCase):
+    def test_inflected(self):
+        self.assertEqual(
+            parse("Купи два литра молока 3,2%, полкило бананов, и 2 пачки творога"),
+            [MILK, Need("бананы", 500, "г"), Need("творог", 2, "уп")],
+        )
+
+    def test_example(self):
+        needs = parse(
+            "Молоко 3,2% два литра, десяток яиц С1, куриное филе 1 кг, бананы, творог 5% две пачки, хлеб."
+        )
+        self.assertEqual(
+            needs,
+            [
+                MILK,
+                Need("яйца с1", 10, "шт"),
+                Need("куриное филе", 1000, "г"),
+                Need("бананы", 1000, "г"),
+                Need("творог 5%", 2, "уп"),
+                Need("хлеб", 1, "уп"),
+            ],
+        )
+
+    def test_weight_and_units(self):
+        self.assertEqual(
+            [n.amount for n in parse("1,5кг яблоки; 2 шт хлеб\nсыр 200гр; вода 1.25 л")],
+            [1500, 2, 200, 1250],
+        )
+
+    def test_invalid_inputs(self):
+        for body in [
+            "",
+            "молоко 0л",
+            "молоко -2л",
+            "молоко 1л хлеб 3 шт",
+            "2 шт",
+            "хлеб;" * 16,
+            "сыр 0,1г",
+            "молоко 9999 л",
+        ]:
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                parse(body)
+
+    def test_filter(self):
+        self.assertTrue(relevant("яйца С1", "Яйцо куриное C1 10шт"))
+        self.assertTrue(relevant("куриное филе", "Филе грудки цыпленка-бройлера"))
+        for query, name in [
+            ("молоко 3,2%", "Молоко 2,5%"),
+            ("творог 5%", "Творог 15%"),
+            ("бананы", "Творог с бананом"),
+            ("молоко домик в деревне", "молоко Простоквашино"),
+            ("йогурт натуральный", "Йогурт натуральный Манго"),
+        ]:
+            self.assertFalse(relevant(query, name))
+
+    def test_rounding(self):
+        self.assertEqual(kopecks("1.005"), 101)
+        p = offer(LENTA, MILK, dict(LROW, package="900мл"))
+        self.assertEqual((p.amount, p.count, p.cost), (2700, 3, 29997))
+        self.assertEqual(offer(VV, MILK, VROW).amount, 2000)
+
+    def test_mismatch_and_stock(self):
+        self.assertIsNone(offer(LENTA, MILK, dict(LROW, package="900г")))
+        self.assertIsNone(offer(LENTA, MILK, dict(LROW, stock=1)))
+        self.assertIsNone(offer(VV, Need("яйца", 10, "шт"), dict(VROW, name="Яйцо куриное С1")))
+
+    def test_card_vs_promo(self):
+        card = dict(LROW, priceRegular=125, priceType="card")
+        self.assertEqual(offer(LENTA, MILK, card).cost, 25000)
+        self.assertEqual(offer(LENTA, MILK, dict(card, priceType="promo")).cost, 19998)
+
+    def test_weight_quanta_and_limits(self):
+        n = Need("огурцы", 550, "г")
+        row = dict(
+            LROW,
+            name="Огурцы весовые",
+            package="",
+            isWeight=True,
+            weightGrams=500,
+            saleLimit={"step": 1, "min": 1, "max": 3},
+            price=130,
+        )
+        p = options(LENTA, n, [row], lambda pid: row)[0]
+        self.assertEqual((p.count, p.amount, p.cost), (2, 1000, 26000))
+        self.assertIsNone(offer(LENTA, n, dict(row, saleLimit={"step": 1, "max": 1})))
+        v = offer(VV, n, dict(VROW, name="Огурцы", unit="кг"))
+        self.assertEqual((v.count, v.cost), (0.55, 5775))
+
+    def test_multipack(self):
+        n = Need("яйца с1", 10, "шт")
+        self.assertEqual(offer(LENTA, n, dict(LROW, name="Яйцо С1", package="1*10шт")).count, 1)
+
+    def test_duplicate_stock(self):
+        p = offer(LENTA, MILK, dict(LROW, stock=3))
+        b = Basket(LENTA, [MILK, MILK], [[p], [p]])
+        self.assertEqual(b.quantities, {1: 4})
+        self.assertTrue(b.issue)
+        with self.assertRaises(StoreError):
+            Market().share(b)
+
+    def test_unknowns_and_minimum(self):
+        p = offer(LENTA, MILK, LROW)
+        b = Basket(LENTA, [MILK], [[p]])
+        self.assertIsNone(b.total)
+        b.fees = (0, 0, 20000)
+        self.assertTrue(b.issue)
+        self.assertIsNone(b.total)
+        b.fees = (100, 150, 0)
+        self.assertEqual(b.total, 20248)
+        b.choices = [[]]
+        self.assertIsNone(b.total)
+
+    def test_research_inputs(self):
+        self.assertEqual(len(set(QUERIES)), 100)
+        self.assertEqual(
+            [n.query for b in BASKETS.values() for n in parse(b)], [q.lower() for q in QUERIES[:25]]
+        )
+
+
+class StoreTests(unittest.TestCase):
+    def test_share_hosts_and_shapes(self):
+        for name, host, arg in [
+            (LENTA, "lenta.com", {"items": [{"id": 7, "quantity": 2}]}),
+            (VV, "vkusvill.ru", {"products": [{"id": 7, "q": 2}]}),
+        ]:
+            c = Client(name)
+            c.call = Mock(return_value={"link": "https://" + host + "/basket"})
+            c.share({7: 2})
+            self.assertEqual(c.call.call_args.kwargs, arg)
+            c.call.return_value = {"link": "https://" + host + ".example.org"}
+            with self.assertRaises(StoreError):
+                c.share({7: 2})
+
+    def test_transport(self):
+        client = Client(LENTA)
+
+        def fake(req, timeout):
+            data = json.loads(req.data)
+            res = Mock()
+            res.getheader.return_value = None
+            res.headers.get.return_value = None
+            res.headers.get_content_type.return_value = "application/json"
+            res.__enter__ = Mock(return_value=res)
+            res.__exit__ = Mock(return_value=False)
+            result = (
+                {"protocolVersion": "2025-03-26"}
+                if data["method"] == "initialize"
+                else {
+                    "content": [
+                        {"text": json.dumps({"ok": True, "data": {"storeId": 7, "items": [LROW]}})}
+                    ]
+                }
+            )
+            res.read.return_value = json.dumps({"id": data.get("id"), "result": result}).encode()
+            return res
+
+        with patch("agregatorik.stores.request.urlopen", side_effect=fake) as api:
+            self.assertEqual(client.search("молоко", 7), [LROW])
+            self.assertEqual(api.call_count, 3)
+            with self.assertRaises(StoreError):
+                client.search("молоко", 9)
+
+
+class BotTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = Lists(Path(self.temp.name) / "test.sqlite")
+        self.c = Chat(123, self.db)
+        self.c.address = DEMO
+        self.l, self.v = Mock(), Mock()
+        self.l.resolve.return_value = (1453, DEMO)
+        self.l.search.return_value = [LROW, dict(LROW, id=3, price=102)]
+        self.l.details.return_value = dict(LROW, ean=E)
+        self.v.search.return_value = [VROW]
+        self.v.call.return_value = VROW
+        self.c.market.clients = {LENTA: self.l, VV: self.v}
+        self.c.message("молоко 3,2% 2 л")
+
+    def click(self, cmd):
+        return self.c.click(self.c.version + ":" + cmd)
+
+    def test_review_and_share(self):
+        self.assertIn("199,98", self.click("view:0").text)
+        self.l.share.assert_not_called()
+        self.l.share.return_value = "https://lenta.com/basket/"
+        self.assertIn("url", keyboard(self.click("share:0"))["inline_keyboard"][0][0])
+        self.l.share.assert_called_once_with({1: 2})
+
+    def test_failed_store(self):
+        self.l.resolve.side_effect = StoreError("нет магазина")
+        summary = self.c.message("молоко 3,2% 2 л").text
+        self.assertIn("нет магазина", summary)
+        self.assertNotIn("дешевле", summary)
+        self.assertFalse(self.c.baskets[1].issue)
+
+    def test_generic_query_shows_choices_before_comparison(self):
+        self.l.search.return_value = [LROW, dict(LROW, id=3, name="Молоко 2,5% 1л", price=102)]
+        previous = self.c.version
+        preview = self.c.message("два литра молока")
+        self.assertIn("молоко · 2 л", preview.text)
+        self.assertIn("Молоко 2,5%", preview.text)
+        self.assertNotIn("дешевле", preview.text)
+        with self.assertRaises(ValueError):
+            self.c.click(previous + ":share:0")
+        with self.assertRaises(ValueError):
+            self.click("share:0")
+        self.assertIn("✓Л2", self.click("pick:0:0:1").text)
+        self.assertIn("Сборы, доставка и минимум", self.click("accept").text)
+        self.assertEqual(self.c.baskets[0].quantities, {3: 2})
+
+    def test_generic_queries_offer_next_line_and_show_unavailable_store(self):
+        bread = dict(LROW, id=4, name="Хлеб ржаной 400 г", package="400 г")
+        self.l.search.side_effect = lambda query, _: [LROW] if query == "молоко" else [bread]
+        self.v.search.side_effect = StoreError("HTTP 429")
+        self.assertIn("HTTP 429", self.c.message("молоко; хлеб").text)
+        self.assertIn("Хлеб ржаной", self.click("accept").text)
+        result = self.click("accept").text
+        self.assertIn("неполная корзина", result)
+        self.assertIn("HTTP 429", result)
+
+    def test_rate_limit_stops_store(self):
+        self.v.search.reset_mock()
+        self.v.search.side_effect = StoreError("HTTP 429")
+        self.c.message("молоко,хлеб,сыр")
+        self.v.search.assert_called_once()
+        self.assertEqual(len(self.c.baskets[1].choices), 3)
+
+    def test_approved_change_invalidates_old_keyboard(self):
+        old = self.c.version
+        self.click("pick:0:0:1")
+        self.assertEqual(self.c.baskets[0].subtotal, 20400)
+        with self.assertRaises(ValueError):
+            self.c.click(old + ":share:0")
+        self.l.share.assert_not_called()
+
+    def test_ean(self):
+        self.assertIn(E, self.click("ean:0").text)
+        self.assertIn("один штрихкод", self.click("lines").text)
+        self.v.call.assert_called_once_with("vkusvill_product_barcode", barcode=E)
+
+    def test_fees_change_result(self):
+        self.assertIn("Лента дешевле", self.c.summary().text)
+        self.c.message("/fees 1 99 49 0")
+        self.assertIn("ВкусВилл дешевле", self.c.message("/fees 2 0 0 0").text)
+        self.assertNotIn("дешевле", self.c.message("/fees 1 99 49 500").text)
+
+    def test_edit_line(self):
+        self.c.message("молоко 3,2% 2 л, кефир 500 г")
+        self.c.message("/edit 2 молоко 3,2% 1 л")
+        self.assertEqual(self.c.baskets[0].quantities, {1: 3})
+
+    def test_expiry(self):
+        self.c.expires = 0
+        self.assertIn("Обновите", self.click("share:0").text)
+        self.l.share.assert_not_called()
+
+    def test_saved_list_isolation(self):
+        self.click("save")
+        saved = self.db.saved(123)
+        self.assertEqual(len(saved), 1)
+        self.assertFalse(self.db.saved(124))
+        with self.assertRaises(ValueError):
+            self.db.load(124, saved[0][0], True)
+        self.c.click("load:" + str(saved[0][0]))
+        self.assertEqual(self.l.search.call_count, 2)
+        self.c.click("delete:" + str(saved[0][0]))
+        self.assertEqual(self.db.saved(123), [])
+
+    def test_telegram_callbacks(self):
+        bot = Telegram("fake", self.db)
+        bot.api = Mock()
+        msg = {"chat": {"type": "private", "id": 123}, "text": "/start"}
+        bot.handle({"message": msg})
+        self.assertIn("Agregatorik", bot.api.call_args.kwargs["text"])
+        bot.handle(
+            {"callback_query": {"id": "a", "from": {"id": 123}, "message": msg, "data": "sample"}}
+        )
+        self.assertIn("/address", bot.api.call_args.kwargs["text"])
+        bot.api.reset_mock()
+        bot.handle({"message": {"chat": {"type": "group", "id": 123}, "text": "сыр"}})
+        bot.api.assert_not_called()
+
+    def test_private_pilot(self):
+        bot = Telegram("fake", self.db, {123})
+        bot.api = Mock()
+        msg = {"chat": {"type": "private", "id": 124}, "text": "сыр"}
+        bot.handle({"message": msg})
+        bot.api.assert_not_called()
+        self.assertFalse(bot.chats)
+        bot.handle({"message": dict(msg, text="/id")})
+        self.assertIn("124", bot.api.call_args.kwargs["text"])
+        msg["chat"]["id"] = 123
+        bot.handle({"message": dict(msg, text="/start")})
+        self.assertIn("Agregatorik", bot.api.call_args.kwargs["text"])
+
+    def test_limit(self):
+        self.c.message(";".join(["молоко 3,2% 2 л"] * 15))
+        self.assertLess(len(self.c.view(0).text), 4096)
+        for row in self.c.by_line().keys:
+            for _, data in row:
+                self.assertLessEqual(len(data.encode()), 64)

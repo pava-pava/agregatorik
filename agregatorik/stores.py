@@ -1,0 +1,129 @@
+"""Public Streamable HTTP MCP. Only search, product detail and share links."""
+
+import json
+import threading
+import time
+from urllib import error, request
+from urllib.parse import urlsplit
+
+LENTA = "Лента"
+VV = "ВкусВилл"
+ENDPOINTS = {LENTA: "https://mcp.lenta.com/mcp", VV: "https://mcp.vkusvill.ru/mcp"}
+
+
+class StoreError(Exception):
+    pass
+
+
+class Client:
+    def __init__(self, store):
+        self.store = store
+        self.headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        self.serial = 0
+        self.lock = threading.Lock()
+        self.ready = False
+
+    def _rpc(self, method, params):
+        msg = {"jsonrpc": "2.0", "method": method, "params": params}
+        if method != "notifications/initialized":
+            self.serial += 1
+            msg["id"] = self.serial
+        req = request.Request(ENDPOINTS[self.store], json.dumps(msg).encode(), self.headers)
+        with request.urlopen(req, timeout=12) as res:
+            if session := res.headers.get("Mcp-Session-Id"):
+                self.headers["Mcp-Session-Id"] = session
+            if "id" not in msg:
+                return
+            if res.headers.get_content_type() == "text/event-stream":
+                body = next((s[5:] for s in res if s.startswith(b"data:") and s[5:].strip()), b"")
+            else:
+                body = res.read(2_000_000)
+        payload = json.loads(body)
+        if payload.get("id") != self.serial or "result" not in payload:
+            raise StoreError("ошибка протокола магазина")
+        return payload["result"]
+
+    def call(self, name, **args):
+        with self.lock:
+            for attempt in range(2):
+                try:
+                    if not self.ready:
+                        setup = self._rpc(
+                            "initialize",
+                            {
+                                "protocolVersion": "2025-03-26",
+                                "capabilities": {},
+                                "clientInfo": {"name": "agregatorik", "version": "0.1.0"},
+                            },
+                        )
+                        self.headers["MCP-Protocol-Version"] = setup["protocolVersion"]
+                        self._rpc("notifications/initialized", {})
+                        self.ready = True
+                    result = self._rpc("tools/call", {"name": name, "arguments": args})
+                    if result.get("isError"):
+                        raise StoreError("магазин отклонил запрос")
+                    data = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+                    if not data.get("ok"):
+                        raise StoreError("нет ответа для этого запроса")
+                    return data["data"]
+                except (OSError, ValueError, IndexError, KeyError, TypeError) as exc:
+                    self.ready = False
+                    self.headers.pop("Mcp-Session-Id", None)
+                    code = exc.code if isinstance(exc, error.HTTPError) else None
+                    if attempt or "cart" in name or code in (400, 401, 403, 429):
+                        raise StoreError(
+                            f"HTTP {code}" if code else "сбой соединения или формата данных"
+                        ) from exc
+                    time.sleep(0.6)
+
+    def resolve(self, address):
+        data = self.call("storefront_resolve_store", address=address)
+        for kind in ("super", "hyper", "econom"):
+            for hub in data["hubs"]:
+                if hub["format"] == kind:
+                    return hub["aliasId"], data["addressUsed"]
+        raise StoreError("для этого адреса не найден продуктовый магазин")
+
+    def search(self, query, store_id=None):
+        if self.store == LENTA:
+            data = self.call("storefront_products_search", query=query, storeId=store_id, channel="lo")
+            if data.get("storeId") != store_id:
+                raise StoreError("сменился магазин")
+        else:
+            data = self.call(
+                "vkusvill_products_search",
+                q=query,
+                limit=10,
+                vvonly=0,
+                mode="custom",
+                fields=["id", "name", "price", "unit", "weight", "available_quantity", "url"],
+            )
+        return data["items"]
+
+    def details(self, product_id, store_id):
+        return self.call("storefront_product_details", id=product_id, storeId=store_id, channel="lo")[
+            "item"
+        ]
+
+    def share(self, items):
+        if not items or len(items) > 100 or any(k <= 0 or v <= 0 for k, v in items.items()):
+            raise StoreError("проверьте количество товаров")
+        if self.store == VV:
+            if any(v > 40 or v < 0.01 for v in items.values()):
+                raise StoreError("ВкусВилл принимает от 0,01 до 40 единиц")
+            result = self.call(
+                "vkusvill_cart_link_create", products=[{"id": k, "q": v} for k, v in items.items()]
+            )
+            host = "vkusvill.ru"
+        else:
+            result = self.call(
+                "storefront_cart_link_create", items=[{"id": k, "quantity": v} for k, v in items.items()]
+            )
+            host = "lenta.com"
+        link = result.get("link", "")
+        if urlsplit(link).scheme != "https" or urlsplit(link).netloc not in (host, "www." + host):
+            raise StoreError("магазин не вернул безопасную ссылку")
+        return link
