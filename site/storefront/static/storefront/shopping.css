@@ -187,3 +187,10 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .add-line[hidden] { display: none; }
 .city, .header-lists { white-space: nowrap; }
 @media (max-width: 24rem) { header { gap: var(--space-2xs); } header img { width: var(--space-lg); height: var(--space-lg); } header .brand { font-size: var(--text-md); } .city, .header-lists { font-size: var(--text-xs); } .header-lists { margin-left: var(--space-xs); } }
+.product-offers .mobile-store { display: none; }
+@media (max-width: 40rem) {
+  .product-offers { display: block; }
+  .product-offers td { display: block; width: 100%; }
+  .product-offers td + td { border-left: 0; border-top: 1px solid var(--color-rule); }
+  .product-offers .mobile-store { display: block; color: var(--color-muted); font-weight: 700; margin: 0 0 var(--space-xs); }
+}
