@@ -1,4 +1,5 @@
 import hashlib
+import base64
 import hmac
 import json
 import tempfile
@@ -58,6 +59,20 @@ class MiniAppTests(unittest.TestCase):
         code, result, cache = self.api("POST", "/api/session", {"initData": signed(owner)})
         self.assertEqual((code, cache), (200, "no-store"))
         return result["token"]
+
+    def test_page_contains_executable_script_allowed_by_its_csp_hash(self):
+        conn = HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            conn.request("GET", "/")
+            response = conn.getresponse()
+            html = response.read()
+            script = Path("agregatorik/web/app.js").read_bytes()
+            digest = base64.b64encode(hashlib.sha256(script).digest()).decode("ascii")
+            self.assertEqual(response.status, 200)
+            self.assertIn(b"<script>" + script + b"</script>", html)
+            self.assertIn("'sha256-" + digest + "'", response.getheader("Content-Security-Policy"))
+        finally:
+            conn.close()
 
     def test_signed_login_rejects_replay_tampering_expiry_and_unlisted_users(self):
         self.assertEqual(self.api("POST", "/api/session", {"initData": signed(125)})[0], 403)

@@ -1,6 +1,8 @@
 """Loopback HTTP server for the pilot. It serves only three static files."""
 
 import json
+import base64
+import hashlib
 import os
 import re
 import secrets
@@ -45,6 +47,15 @@ class MiniAppServer(ThreadingHTTPServer):
             path: (root.joinpath(name).read_bytes(), content_type)
             for path, (name, content_type) in ASSETS.items()
         }
+        script = self.assets["/app.js"][0]
+        if b"</script" in script.lower():
+            raise ValueError("Код приложения содержит недопустимое закрытие script.")
+        html, mime = self.assets["/"]
+        marker = b"/* AGREGATORIK_APP_SCRIPT */"
+        if html.count(marker) != 1:
+            raise ValueError("Не найдено место для скрипта приложения.")
+        self.assets["/"] = (html.replace(marker, script), mime)
+        self.script_hash = base64.b64encode(hashlib.sha256(script).digest()).decode("ascii")
         self.lists = lists
         self.auth = MiniAppAuth(token, allowed, lists)
         self.health = {"service": "agregatorik", "instance": secrets.token_hex(12)}
@@ -94,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self' https://telegram.org; "
+            "default-src 'none'; script-src 'self' https://telegram.org 'sha256-" + self.server.script_hash + "'; "
             "style-src 'self'; connect-src 'self'; img-src 'self' data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org",
         )
