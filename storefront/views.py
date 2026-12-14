@@ -8,7 +8,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import parse, split_list, rub
-from .demo import example
+from .demo import example, for_list
 from .models import Purchase, PurchaseLine
 
 
@@ -79,6 +79,7 @@ def home(request):
             needs = parse(purchase.text)
         except ValueError as exc:
             error = str(exc)
+    demo_error = request.session.pop("demo_error", "")
     line_feedback = request.session.pop("line_feedback", {})
     line_rows = []
     if purchase:
@@ -89,7 +90,7 @@ def home(request):
     if purchase is not None:
         previous = previous.exclude(pk=purchase.pk)
     previous = [(item, len(split_list(item.text))) for item in previous[:20]]
-    return render(request, "storefront/home.html", {"purchase": purchase, "error": error, "needs": needs, "previous": previous, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", "")})
+    return render(request, "storefront/home.html", {"purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", "")})
 
 
 @require_POST
@@ -108,7 +109,10 @@ def resume_purchase(request, purchase_id):
 
 @require_GET
 def demo(request):
-    needs, lenta, vv = example()
+    return render_demo(request, *example())
+
+
+def render_demo(request, needs, lenta, vv):
     def details(offer):
         if offer is None:
             return None
@@ -153,3 +157,17 @@ def change_line(request, purchase_id, line_id):
                     line.save(update_fields=["text"])
     request.session["site_purchase"] = purchase.pk
     return redirect("home")
+
+
+@require_POST
+def compare_test(request):
+    purchase = current_purchase(request, owner(request))
+    if purchase is None or not purchase.address:
+        request.session["demo_error"] = "Сначала сохраните список и адрес."
+        return redirect("home")
+    try:
+        needs = parse(purchase.text)
+    except ValueError:
+        request.session["demo_error"] = "Проверьте сохранённый список: в нём есть ошибка."
+        return redirect("home")
+    return render_demo(request, *for_list(needs))

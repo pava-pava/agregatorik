@@ -23,3 +23,17 @@ def example():
         item(15, "Хлеб, упаковка", 1, 23000, 1, "уп"),
     ])
     return needs, lenta, vv
+
+
+def for_list(needs):
+    """Synthetic offers, unrelated to real catalogues, for each requested line."""
+    def make(store, missing_last=False):
+        rows = []
+        for i, need in enumerate(needs):
+            if missing_last and i == len(needs) - 1:
+                rows.append([])
+            else:
+                rows.append([Offer(i + 1, "Тестовая позиция", 1, (i + 1) * 10000,
+                                   need.amount, need.unit, None)])
+        return Basket(store, needs, rows)
+    return needs, make(LENTA), make(VV, missing_last=True)

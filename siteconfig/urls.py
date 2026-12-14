@@ -3,6 +3,7 @@ from storefront import views
 
 urlpatterns = [
     path("", views.home, name="home"),
+    path("compare-test/", views.compare_test, name="compare_test"),
     path("demo/", views.demo, name="demo"),
     path("purchases/<int:purchase_id>/lines/<uuid:line_id>/", views.change_line, name="change_line"),
     path("healthz", views.health, name="health"),

@@ -54,6 +54,13 @@
           </section>
         {% endif %}
       </div>
+      {% if demo_error %}<p role="alert" class="form-error">{{ demo_error }}</p>{% endif %}
+      {% if purchase and purchase.text %}
+      <form method="post" action="{% url 'compare_test' %}" class="new-purchase">
+        {% csrf_token %}<button type="submit">Сравнить сохранённый список на тестовых данных</button>
+        <span>Сначала сохраните изменения выше. Цены и товары вымышлены, запросов к магазинам нет.</span>
+      </form>
+      {% endif %}
       {% if line_rows %}
       <section class="line-editor" aria-labelledby="line-editor-title">
         <h2 id="line-editor-title">Позиции списка</h2>

@@ -109,3 +109,25 @@ class LineEditingTests(TestCase):
         self.client.post('/', {'address': 'Тверская 13', 'text': 'хлеб\nмолоко 1 л\nмолоко 2 л'})
         lines = list(self.purchase.lines.all())
         self.assertEqual([x.pk for x in lines[1:]], [self.first.pk, self.second.pk])
+
+class TestComparisonTests(TestCase):
+    def test_compares_saved_list_without_changing_it(self):
+        c = Client()
+        c.post('/', {'address': 'Тверская 13', 'text': 'молоко 2 л\nяйца 10 шт'})
+        purchase = Purchase.objects.get()
+        response = c.post('/compare-test/')
+        self.assertContains(response, 'молоко')
+        self.assertContains(response, 'яйца')
+        self.assertContains(response, 'Товары и цены вымышлены')
+        self.assertContains(response, 'Не найдено')
+        self.assertContains(response, 'перейти к продавцу нельзя')
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.text, 'молоко 2 л\nяйца 10 шт')
+        self.assertEqual(Client().post('/compare-test/').status_code, 302)
+
+    def test_invalid_saved_list_is_not_compared(self):
+        c = Client()
+        c.post('/', {'address': 'Тверская 13', 'text': '123'})
+        response = c.post('/compare-test/', follow=True)
+        self.assertContains(response, 'Проверьте сохранённый список')
+        self.assertNotContains(response, 'Товары и цены вымышлены')
