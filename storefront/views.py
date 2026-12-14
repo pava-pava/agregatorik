@@ -67,5 +67,9 @@ def resume_purchase(request, purchase_id):
 @require_GET
 def demo(request):
     needs, lenta, vv = example()
-    rows = [(need.label(), lenta.at(i), vv.at(i)) for i, need in enumerate(needs)]
+    def details(offer):
+        if offer is None:
+            return None
+        return {"name": offer.name, "count": f"{offer.count:g}", "price": rub(offer.cost)}
+    rows = [(need.label(), details(lenta.at(i)), details(vv.at(i))) for i, need in enumerate(needs)]
     return render(request, "storefront/demo.html", {"rows": rows, "lenta": lenta, "vv": vv, "lenta_sum": rub(lenta.subtotal), "vv_sum": rub(vv.subtotal)})

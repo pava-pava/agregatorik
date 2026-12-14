@@ -1,7 +1,33 @@
 {% load static %}<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Пример сравнения | Agregatorik</title><link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=2"></head>
-<body><header class="container"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span><span class="city">Москва</span></header>
-<main class="container demo-page"><div class="demo-content"><h1>Пример сравнения</h1><p class="lead">Демонстрационные данные. Товары и цены вымышлены.</p>
-<div class="demo-summary"><section><h2>Лента</h2><p>Подобрано {{ lenta.selected|length }} из {{ rows|length }}</p><strong>Товары {{ lenta_sum }}</strong><p>Доставка, сборы и минимум неизвестны.</p></section><section><h2>ВкусВилл</h2><p>Подобрано {{ vv.selected|length }} из {{ rows|length }}</p><strong>Найдено на {{ vv_sum }}</strong><p>Не все товары найдены. Доставка, сборы и минимум неизвестны.</p></section></div>
-<section class="demo-rows"><h2>Позиции списка</h2>{% for label, left, right in rows %}<article><h3>{{ label }}</h3><div class="demo-offers"><div><strong>Лента</strong><p>{% if left %}{{ left.describe }}{% else %}Не найдено{% endif %}</p></div><div><strong>ВкусВилл</strong><p>{% if right %}{{ right.describe }}{% else %}Не найдено{% endif %}</p></div></div></article>{% endfor %}</section>
-<p>Наличие по адресу не проверено. Это пример, перейти к продавцу нельзя.</p><p><a href="{% url 'home' %}">Вернуться к моему списку</a></p></div></main><footer class="container">Agregatorik. Демонстрация</footer></body></html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сравнение корзин | Agregatorik</title>
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=3">
+</head>
+<body>
+  <header class="container"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span><span class="city">Москва</span></header>
+  <main class="container demo-page"><div class="demo-content">
+    <a class="demo-back" href="{% url 'home' %}">К моему списку</a>
+    <h1>Сравнение корзин</h1>
+    <p class="lead">Демонстрационные данные. Товары и цены вымышлены.</p>
+    <div class="demo-explanation">Наличие по адресу не проверено. Доставка, сборы и минимум неизвестны.</div>
+    <table class="compare-table">
+      <caption>Сравнение товаров и сумм двух магазинов</caption>
+      <thead><tr>
+        <th id="store-lenta" scope="col"><span class="store-name">Лента</span><span class="store-count">Подобрано {{ lenta.selected|length }} из {{ rows|length }}</span><span class="store-total">{{ lenta_sum }}</span><span class="store-detail">За товары</span></th>
+        <th id="store-vv" scope="col"><span class="store-name">ВкусВилл</span><span class="store-count">Подобрано {{ vv.selected|length }} из {{ rows|length }}</span><span class="store-total">{{ vv_sum }}</span><span class="store-detail">Только найденные товары</span></th>
+      </tr></thead>
+      <tbody>{% for label, left, right in rows %}
+        <tr class="product-heading"><th id="product-{{ forloop.counter }}" colspan="2" scope="rowgroup">{{ label }}</th></tr>
+        <tr class="product-offers">
+          <td headers="product-{{ forloop.counter }} store-lenta">{% if left %}<strong>{{ left.price }}</strong><span>{{ left.name }}</span><small>Количество: {{ left.count }}</small>{% else %}<strong class="missing">Не найдено</strong>{% endif %}</td>
+          <td headers="product-{{ forloop.counter }} store-vv">{% if right %}<strong>{{ right.price }}</strong><span>{{ right.name }}</span><small>Количество: {{ right.count }}</small>{% else %}<strong class="missing">Не найдено</strong><span>Потребуется выбор</span>{% endif %}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+    <p class="demo-note">Вторая корзина неполная, поэтому сравнить итоговую стоимость нельзя. В примере перейти к продавцу нельзя.</p>
+  </div></main>
+  <footer class="container">Agregatorik. Демонстрация</footer>
+</body></html>
