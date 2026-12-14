@@ -1,4 +1,4 @@
-"""Loopback HTTP server for the pilot. It serves only three static files."""
+"""Loopback HTTP server for the Mini App and the storefront design preview."""
 
 import json
 import base64
@@ -22,6 +22,17 @@ ASSETS = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
+DESIGN_ROOT = Path(__file__).resolve().parent.parent / "design"
+DESIGN_ASSETS = {
+    "/design/": ("index.html", "text/html; charset=utf-8"),
+    "/design/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/design/preview.css": ("preview.css", "text/css; charset=utf-8"),
+    "/design/assets/logo.jpg": ("assets/logo.jpg", "image/jpeg"),
+}
+DESIGN_CSP = (
+    "default-src 'none'; style-src 'self'; img-src 'self'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
 RESOURCE = re.compile(r"/api/draft/([1-9][0-9]{0,17})(/quantity)?")
 
 
@@ -97,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
-    def output(self, status, content, mime):
+    def output(self, status, content, mime, *, csp=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(content)))
@@ -106,9 +117,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self' https://telegram.org 'sha256-" + self.server.script_hash + "'; "
-            "style-src 'self'; connect-src 'self'; img-src 'self' data:; "
-            "base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org",
+            csp if csp is not None else (
+                "default-src 'none'; script-src 'self' https://telegram.org 'sha256-" + self.server.script_hash + "'; "
+                "style-src 'self'; connect-src 'self'; img-src 'self' data:; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org"
+            ),
         )
         self.end_headers()
         self.wfile.write(content)
@@ -141,6 +154,19 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         if self.command == "GET" and path in server.assets:
             return self.output(200, *server.assets[path])
+        if self.command == "GET" and path == "/design":
+            self.send_response(308)
+            self.send_header("Location", "/design/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.command == "GET" and path in DESIGN_ASSETS:
+            name, mime = DESIGN_ASSETS[path]
+            try:
+                content = (DESIGN_ROOT / name).read_bytes()
+            except FileNotFoundError:
+                raise APIError(404, "Файл макета не найден.") from None
+            return self.output(200, content, mime, csp=DESIGN_CSP)
         if self.command == "GET" and path == "/healthz":
             return self.json(200, server.health)
         route = RESOURCE.fullmatch(path)

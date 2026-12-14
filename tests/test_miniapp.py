@@ -74,6 +74,33 @@ class MiniAppTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_design_preview_serves_only_its_public_assets(self):
+        conn = HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            conn.request("GET", "/design")
+            response = conn.getresponse()
+            self.assertEqual((response.status, response.getheader("Location")), (308, "/design/"))
+            response.read()
+
+            for url, name, mime in (
+                ("/design/", "index.html", "text/html; charset=utf-8"),
+                ("/design/index.html", "index.html", "text/html; charset=utf-8"),
+                ("/design/preview.css", "preview.css", "text/css; charset=utf-8"),
+                ("/design/assets/logo.jpg", "assets/logo.jpg", "image/jpeg"),
+            ):
+                with self.subTest(url=url):
+                    conn.request("GET", url)
+                    response = conn.getresponse()
+                    self.assertEqual((response.status, response.getheader("Content-Type")), (200, mime))
+                    self.assertEqual(response.read(), (Path("design") / name).read_bytes())
+                    self.assertNotIn("telegram.org", response.getheader("Content-Security-Policy"))
+        finally:
+            conn.close()
+
+        self.assertEqual(self.api("GET", "/design/../.local/telegram-token.txt")[0], 404)
+        self.assertEqual(self.api("GET", "/design/assets/missing.jpg")[0], 404)
+        self.assertEqual(self.api("GET", "/api/draft")[0], 401)
+
     def test_signed_login_rejects_replay_tampering_expiry_and_unlisted_users(self):
         self.assertEqual(self.api("POST", "/api/session", {"initData": signed(125)})[0], 403)
         self.assertEqual(self.api("POST", "/api/session", {"initData": signed(123, age=301)})[0], 401)
