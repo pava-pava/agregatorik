@@ -35,6 +35,8 @@ HELP = """Agregatorik · Москва
 class Reply:
     text: str
     keys: list = field(default_factory=list)
+    screen: str = ""
+    notice: str = ""
 
 
 class Chat:
@@ -95,6 +97,7 @@ class Chat:
             )
         except sqlite3.Error:
             self.draft_retry = True
+            reply.screen = ""
             reply.text += "\n\nНе сохранено. Повторите запись черновика."
             reply.keys.append([("Повторить сохранение", "draft_retry")])
             return reply
@@ -152,7 +155,8 @@ class Chat:
         else:
             reply = self.summary()
         if changed:
-            reply.text = f"Цены изменились в {changed} сохранённых позициях. Проверьте обновлённый подбор.\n\n" + reply.text
+            reply.notice = f"Цены изменились в {changed} сохранённых позициях."
+            reply.text = reply.notice + " Проверьте обновлённый подбор.\n\n" + reply.text
         if self.stale:
             reply.text += "\n\nЧасть сохранённых товаров не удалось подтвердить. Проверьте позиции и выберите замену."
         return self.persist(reply)
@@ -198,6 +202,7 @@ class Chat:
                 [self.button("Сохранить список", "save"), self.button("Обновить цены", "refresh")],
                 [("Как учесть доставку", "fees"), ("Мои списки", "saved:0")],
             ],
+            screen="back",
         )
 
     def view(self, j):
@@ -218,7 +223,7 @@ class Chat:
             lines.append(
                 "Чтобы исправить одну строку, напишите /edit 2 яйца С1 10 шт, подставив её номер и новый запрос."
             )
-        return Reply("\n\n".join(lines), keys)
+        return Reply("\n\n".join(lines), keys, screen=f"view:{j}")
 
     def by_line(self):
         a, b = self.baskets

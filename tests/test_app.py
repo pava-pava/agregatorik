@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from agregatorik.__main__ import Telegram, keyboard
+from agregatorik.__main__ import Telegram, TelegramError, keyboard
 from agregatorik.chat import DEMO, Chat, Lists
 from agregatorik.model import (
     Basket,
@@ -20,6 +20,7 @@ from agregatorik.model import (
 from agregatorik.service import Market
 from agregatorik.storage import DraftChanged
 from agregatorik.stores import LENTA, VV, Client, StoreError
+from agregatorik.widget import STALE, template, widget_data
 from research.tasks import BASKETS, QUERIES
 
 MILK = Need("молоко 3,2%", 2000, "мл")
@@ -464,6 +465,93 @@ class BotTests(unittest.TestCase):
         msg["chat"]["id"] = 123
         bot.handle({"message": dict(msg, text="/start")})
         self.assertIn("Agregatorik", bot.api.call_args.kwargs["text"])
+
+    def test_widget_flow_from_saved_purchase_and_old_refresh_is_rejected(self):
+        bot = Telegram("fake", self.db, {123})
+        bot.api = Mock(return_value={"message_id": 41})
+        resumed = Chat(123, self.db)
+        resumed.market.clients = {LENTA: self.l, VV: self.v}
+        bot.chats[123] = (float("inf"), resumed)
+        msg = {"chat": {"type": "private", "id": 123}, "text": "/widget"}
+        bot.handle({"message": msg})
+        self.assertIn("Сохранённая покупка", bot.api.call_args.kwargs["text"])
+        key = bot.api.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        bot.handle({"callback_query": {"id": "resume", "from": {"id": 123}, "message": msg, "data": key}})
+        self.assertEqual(bot.api.call_args.args, ("sendWidget",))
+        data = bot.api.call_args.kwargs
+        self.assertTrue(data["allow_queries"])
+        self.assertNotIn("public_data", data)
+        self.assertEqual(json.loads(data["chat_data"])["title"], "Сравнение корзин")
+        selected = self.c.baskets[0].quantities
+
+        def tap(action, version=None):
+            query = {
+                "id": "tap", "type": {"type": "data"}, "chat": msg["chat"], "from": {"id": 123},
+                "message_id": 41, "data": f"{version or bot.widgets[123].version}:{action}",
+            }
+            bot.handle({"widget_query": query})
+
+        bot.api.reset_mock()
+        tap("view:0")
+        self.assertEqual([call.args[0] for call in bot.api.call_args_list], [
+            "answerWidgetQuery", "editMessageWidgetData",
+        ])
+        self.assertEqual(json.loads(bot.api.call_args.kwargs["chat_data"])["title"], LENTA)
+        tap("back")
+        self.assertEqual(json.loads(bot.api.call_args.kwargs["chat_data"])["title"], "Сравнение корзин")
+        previous = bot.widgets[123].version
+        self.l.search.reset_mock()
+        tap("refresh")
+        tap("refresh", previous)
+        self.l.search.assert_called_once()
+        self.assertEqual(bot.api.call_args.kwargs.get("data"), STALE)
+        tap("buttons")
+        self.assertNotIn(123, bot.widgets)
+        self.assertNotIn(123, bot.widget_mode)
+        self.assertEqual(resumed.baskets[0].quantities, selected)
+        self.assertIn("sendMessage", [call.args[0] for call in bot.api.call_args_list])
+
+    def test_widget_send_failure_uses_plain_buttons(self):
+        bot = Telegram("fake", self.db)
+        bot.chats[123] = (float("inf"), self.c)
+
+        def api(method, **kwargs):
+            if method == "sendWidget":
+                raise TelegramError(400)
+            return {}
+
+        bot.api = Mock(side_effect=api)
+        bot.handle({"message": {"chat": {"type": "private", "id": 123}, "text": "/widget"}})
+        self.assertEqual(bot.api.call_args.args, ("sendMessage",))
+        self.assertIn("Сравнить по позициям", str(bot.api.call_args.kwargs["reply_markup"]))
+        self.assertNotIn(123, bot.widget_mode)
+
+    def test_widget_rejects_another_sender_or_message(self):
+        bot = Telegram("fake", self.db)
+        bot.chats[123] = (float("inf"), self.c)
+        bot.api = Mock(return_value={"message_id": 41})
+        bot.publish_widget(123, self.c, self.c.summary())
+        query = {
+            "id": "tap", "type": {"type": "data"}, "chat": {"type": "private", "id": 123},
+            "message_id": 41, "data": bot.widgets[123].version + ":refresh",
+        }
+        bot.api.reset_mock()
+        self.l.search.reset_mock()
+        bot.handle({"widget_query": dict(query, **{"from": {"id": 124}})})
+        bot.api.assert_not_called()
+        bot.handle({"widget_query": dict(query, message_id=42, **{"from": {"id": 123}})})
+        bot.api.assert_called_once_with("answerWidgetQuery", widget_query_id="tap", data=STALE)
+        self.l.search.assert_not_called()
+
+    def test_widget_only_sends_visible_page_and_fits_telegram_limits(self):
+        self.c.message(";".join(["молоко 3,2% 2 л"] * 15))
+        self.assertIn("TelegramWidget", template())
+        reply = self.c.view(0)
+        state = json.loads(widget_data(self.c, reply, "00112233", 7))
+        self.assertEqual(len(state["rows"]), 1)
+        self.assertTrue(state["rows"][0].startswith("15."))
+        self.assertNotIn(DEMO, str(state))
+        self.assertIn(["Предыдущие товары", "page:6"], state["actions"])
 
     def test_limit(self):
         self.c.message(";".join(["молоко 3,2% 2 л"] * 15))

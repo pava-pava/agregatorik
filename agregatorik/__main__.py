@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,7 @@ from urllib import error, request
 from .chat import Chat, Reply
 from .storage import Lists
 from .stores import StoreError
+from .widget import ACTION, CAPTION, PAGE_SIZE, STALE, WidgetMessage, incoming, template, widget_data
 
 
 def answer(chat, body, callback=False):
@@ -78,13 +80,16 @@ class Telegram:
         self.lists = lists
         self.allowed = allowed
         self.chats = {}
+        self.widgets = {}
+        self.widget_mode = set()
 
     def api(self, method, **args):
         try:
             req = request.Request(
                 self.base + method, json.dumps(args).encode(), {"Content-Type": "application/json"}
             )
-            with request.urlopen(req, timeout=45) as response:
+            short = method in ("answerWidgetQuery", "editMessageWidgetData")
+            with request.urlopen(req, timeout=6 if short else 45) as response:
                 obj = json.load(response)
             if not obj["ok"]:
                 raise TelegramError(obj.get("error_code", 0))
@@ -92,7 +97,139 @@ class Telegram:
         except (OSError, ValueError, KeyError) as exc:
             raise TelegramError(exc.code if isinstance(exc, error.HTTPError) else 0) from None
 
-    def handle(self, update):
+    def publish_widget(self, owner, chat, reply, *, message_id=None, page=0):
+        version = secrets.token_hex(4)
+        try:
+            data = widget_data(chat, reply, version, page)
+            if message_id is not None:
+                # The client may render the new token before the edit response reaches us.
+                self.widgets[owner] = WidgetMessage(message_id, version, chat.version, reply.screen)
+                try:
+                    self.api("editMessageWidgetData", chat_id=owner, message_id=message_id, chat_data=data)
+                except TelegramError:
+                    message_id = None
+            if message_id is None:
+                result = self.api(
+                    "sendWidget", chat_id=owner, html=template(), chat_data=data,
+                    allow_queries=True, caption=CAPTION,
+                )
+                message_id = result["message_id"]
+        except (TelegramError, OSError, KeyError, TypeError, ValueError):
+            self.widgets.pop(owner, None)
+            self.widget_mode.discard(owner)
+            return False
+        self.widgets[owner] = WidgetMessage(message_id, version, chat.version, reply.screen)
+        return True
+
+    def close_widget(self, owner, message_id):
+        state = json.dumps({
+            "v": "", "title": "Корзины", "rows": [], "actions": [],
+            "hint": "Продолжите в новом сообщении.", "notice": "",
+        }, ensure_ascii=False)
+        try:
+            self.api("editMessageWidgetData", chat_id=owner, message_id=message_id, chat_data=state)
+        except TelegramError:
+            pass
+
+    def send_reply(self, owner, chat, reply, *, message_id=None, page=0):
+        previous = self.widgets.get(owner)
+        if reply.screen:
+            if owner in self.widget_mode and self.publish_widget(
+                owner, chat, reply, message_id=message_id, page=page
+            ):
+                if previous and previous.id != self.widgets[owner].id:
+                    self.close_widget(owner, previous.id)
+                return
+            reply.keys.append([("Открыть виджет", "widget")])
+        self.api(
+            "sendMessage", chat_id=owner, text=reply.text, reply_markup=keyboard(reply),
+            link_preview_options={"is_disabled": True},
+        )
+        if message_id is not None:
+            self.widgets.pop(owner, None)
+            self.close_widget(owner, message_id)
+
+    def open_widget(self, owner, chat):
+        self.widget_mode.add(owner)
+        if chat.baskets:
+            return answer(chat, chat.version + ":back", True) if not chat.review else chat.line(chat.review[0])
+        draft = chat.draft
+        if draft is None:
+            drafts = self.lists.drafts(owner)
+            draft = drafts[0] if drafts else None
+        if draft is None:
+            return Reply("Пришлите список покупок. После подбора откроется виджет сравнения.")
+        return chat.open_draft(draft.id)
+
+    def widget_action(self, owner, query):
+        message = self.widgets.get(owner)
+        session = self.chats.get(owner)
+        data = query.get("data")
+        command = ACTION.fullmatch(data) if isinstance(data, str) else None
+        if (
+            command and message and session
+            and query["message_id"] == message.id
+            and command[1] == message.version
+            and session[1].version == message.chat_version
+        ):
+            return message, session[1], command[2]
+        return None
+
+    def acknowledge_widget(self, query):
+        owner = incoming(query)
+        if owner is None or (self.allowed is not None and owner not in self.allowed):
+            return False
+        valid = self.widget_action(owner, query)
+        try:
+            if valid is None:
+                self.api("answerWidgetQuery", widget_query_id=query["id"], data=STALE)
+                return False
+            self.api("answerWidgetQuery", widget_query_id=query["id"])
+        except (TelegramError, KeyError):
+            return False
+        return True
+
+    def handle_widget(self, query, acknowledgement=None):
+        if not (self.acknowledge_widget(query) if acknowledgement is None else acknowledgement.result()):
+            return
+        owner = incoming(query)
+        current = self.widget_action(owner, query)
+        if current is None:
+            self.api("sendMessage", chat_id=owner, text=STALE)
+            return
+        message, chat, action = current
+        self.chats[owner] = (time.monotonic(), chat)
+        if chat.draft:
+            try:
+                latest = self.lists.draft(owner, chat.draft.id)
+                if latest.revision != chat.draft.revision:
+                    self.send_reply(owner, chat, chat.open_draft(latest.id), message_id=message.id)
+                    return
+            except (sqlite3.Error, ValueError):
+                reply = Reply(
+                    "Не удалось открыть черновик. Откройте список покупок и повторите действие.",
+                    [[("Черновики", "drafts:0")]],
+                )
+                self.send_reply(owner, chat, reply, message_id=message.id)
+                return
+        page = 0
+        if action == "buttons":
+            self.widget_mode.discard(owner)
+            self.widgets.pop(owner, None)
+            action = message.screen
+        elif action.startswith("page:"):
+            page = int(action.split(":")[1])
+            if not message.screen.startswith("view:") or page * PAGE_SIZE >= len(chat.baskets[0].needs):
+                self.api("sendMessage", chat_id=owner, text=STALE)
+                return
+            action = message.screen
+        reply = answer(chat, f"{chat.version}:{action}", True)
+        self.send_reply(owner, chat, reply, message_id=message.id, page=page)
+
+    def handle(self, update, acknowledgement=None):
+        if query := update.get("widget_query"):
+            self.handle_widget(query, acknowledgement)
+            return
         cb = update.get("callback_query")
         msg = cb.get("message", {}) if cb else update.get("message", {})
         if msg.get("chat", {}).get("type") != "private":
@@ -118,22 +255,30 @@ class Telegram:
         if chat is None or now - old > 1800:
             chat = Chat(owner, self.lists)
         self.chats[owner] = (now, chat)
-        reply = (
-            answer(chat, text, bool(cb))
-            if text
-            else Reply("Пришлите список текстом. Подсказки в /help.")
-        )
-        self.api(
-            "sendMessage",
-            chat_id=owner,
-            text=reply.text,
-            reply_markup=keyboard(reply),
-            link_preview_options={"is_disabled": True},
-        )
+        if (cb and text == "widget") or (not cb and text.strip() == "/widget"):
+            reply = self.open_widget(owner, chat)
+        elif not cb and text.strip() == "/buttons":
+            self.widget_mode.discard(owner)
+            active = self.widgets.pop(owner, None)
+            if chat.baskets and chat.review:
+                reply = chat.line(chat.review[0])
+            elif chat.baskets:
+                screen = active.screen if active and active.chat_version == chat.version else "back"
+                reply = answer(chat, f"{chat.version}:{screen}", True)
+            else:
+                reply = Reply("Включены обычные кнопки. Откройте покупку через /drafts.")
+            if active:
+                self.send_reply(owner, chat, reply, message_id=active.id)
+                return
+        elif text:
+            reply = answer(chat, text, bool(cb))
+        else:
+            reply = Reply("Пришлите список текстом. Подсказки в /help.")
+        self.send_reply(owner, chat, reply)
 
-    def process(self, update):
+    def process(self, update, acknowledgement=None):
         try:
-            self.handle(update)
+            self.handle(update, acknowledgement)
         except (TelegramError, sqlite3.Error, OSError, ArithmeticError, AttributeError) as exc:
             # Never include the API URL, user input, or chat ID in diagnostics.
             print("Не удалось обработать сообщение:", type(exc).__name__, flush=True)
@@ -151,6 +296,7 @@ class Telegram:
         offset = 0
         # FIFO within a private chat, concurrent work for different users.
         workers = [ThreadPoolExecutor(1) for _ in range(4)]
+        answers = ThreadPoolExecutor(4)
         try:
             while True:
                 try:
@@ -158,7 +304,7 @@ class Telegram:
                         "getUpdates",
                         offset=offset,
                         timeout=25,
-                        allowed_updates=["message", "callback_query"],
+                        allowed_updates=["message", "callback_query", "widget_query"],
                     )
                 except TelegramError as exc:
                     if exc.args[0] in (401, 404, 409):
@@ -169,12 +315,20 @@ class Telegram:
                 for key, (stamp, _) in self.chats.copy().items():
                     if now - stamp > 1800:
                         self.chats.pop(key, None)
+                        self.widgets.pop(key, None)
+                        self.widget_mode.discard(key)
                 for update in updates:
-                    msg = update.get("message") or update.get("callback_query", {}).get("message", {})
-                    owner = msg.get("chat", {}).get("id", 0)
-                    workers[owner % len(workers)].submit(self.process, update)
+                    if query := update.get("widget_query"):
+                        if owner := incoming(query):
+                            acknowledgement = answers.submit(self.acknowledge_widget, query)
+                            workers[owner % len(workers)].submit(self.process, update, acknowledgement)
+                    else:
+                        msg = update.get("message") or update.get("callback_query", {}).get("message", {})
+                        owner = msg.get("chat", {}).get("id", 0)
+                        workers[owner % len(workers)].submit(self.process, update)
                     offset = update["update_id"] + 1
         finally:
+            answers.shutdown(cancel_futures=True)
             for w in workers:
                 w.shutdown(cancel_futures=True)
 

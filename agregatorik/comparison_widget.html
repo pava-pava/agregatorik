@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0;
+    padding: 14px;
+    color: var(--tg-theme-text-color, CanvasText);
+    background: var(--tg-theme-bg-color, Canvas);
+    font: 15px/1.35 system-ui, sans-serif;
+  }
+  h1 { font-size: 19px; margin: 0 0 10px; }
+  p { margin: 8px 0; overflow-wrap: anywhere; }
+  .row {
+    background: var(--tg-theme-secondary-bg-color, ButtonFace);
+    padding: 9px 10px;
+    border-radius: 9px;
+    white-space: pre-line;
+  }
+  .hint, #status { font-size: 13px; }
+  .hint { color: var(--tg-theme-hint-color, GrayText); }
+  #actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  button {
+    min-height: 36px;
+    padding: 6px 11px;
+    border: 0;
+    border-radius: 8px;
+    color: var(--tg-theme-button-text-color, ButtonText);
+    background: var(--tg-theme-button-color, ButtonFace);
+    font: inherit;
+  }
+  button:disabled { opacity: .58; }
+  p:empty { display: none; }
+</style>
+</head>
+<body>
+<h1 id="title">Корзины</h1>
+<div id="rows"></div>
+<p id="hint" class="hint"></p>
+<p id="notice"></p>
+<div id="actions"></div>
+<p id="status" role="status" aria-live="polite"></p>
+<script>
+const widget = window.TelegramWidget;
+const title = document.getElementById("title");
+const rows = document.getElementById("rows");
+const hint = document.getElementById("hint");
+const notice = document.getElementById("notice");
+const actions = document.getElementById("actions");
+const status = document.getElementById("status");
+let renderedVersion = "";
+
+function render() {
+  let state;
+  try { state = JSON.parse(widget.chatData); } catch { state = null; }
+  if (!state || !Array.isArray(state.rows) || !Array.isArray(state.actions)) {
+    title.textContent = "Корзины";
+    rows.replaceChildren();
+    actions.replaceChildren();
+    hint.textContent = "";
+    notice.textContent = "";
+    status.textContent = "Откройте свежий подбор через /widget.";
+    return;
+  }
+  renderedVersion = state.v;
+  title.textContent = state.title;
+  hint.textContent = state.hint;
+  notice.textContent = state.notice;
+  status.textContent = "";
+  rows.replaceChildren(...state.rows.map(text => {
+    const row = document.createElement("p");
+    row.className = "row";
+    row.textContent = text;
+    return row;
+  }));
+  actions.replaceChildren(...state.actions.map(([label, action]) => {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.disabled = !state.v;
+    button.addEventListener("click", () => submit(state.v, action));
+    return button;
+  }));
+}
+
+function submit(version, action) {
+  for (const button of actions.children) button.disabled = true;
+  status.textContent = action === "refresh" ? "Обновляем цены…" : "Загрузка…";
+  widget.request(version + ":" + action).then(
+    answer => {
+      if (renderedVersion !== version) return;
+      if (answer.result) status.textContent = answer.result;
+    },
+    () => {
+      if (renderedVersion !== version) return;
+      status.textContent = "Запрос не выполнен. Повторите или отправьте /buttons.";
+      for (const button of actions.children) button.disabled = false;
+    }
+  );
+}
+
+if (widget) {
+  widget.onEvent("chatDataChanged", render);
+  render();
+  widget.ready();
+} else {
+  status.textContent = "Откройте виджет в Telegram.";
+}
+</script>
+</body>
+</html>
