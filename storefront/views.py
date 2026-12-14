@@ -1,10 +1,15 @@
 import uuid
+import hashlib
+import secrets
+from difflib import SequenceMatcher
+from django.db import transaction
+from django.utils import timezone
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import parse, split_list, rub
 from .demo import example
-from .models import Purchase
+from .models import Purchase, PurchaseLine
 
 
 def owner(request):
@@ -21,6 +26,35 @@ def current_purchase(request, current_owner):
     return purchases.first()
 
 
+def sync_lines(purchase):
+    """Keep identities for unchanged rows and pair edited rows in place."""
+    old = list(purchase.lines.all())
+    new = split_list(purchase.text)
+    matcher = SequenceMatcher(a=[item.text for item in old], b=new, autojunk=False)
+    retained = set()
+    result = []
+    for tag, a, b, c, d in matcher.get_opcodes():
+        if tag == "equal":
+            pairs = zip(old[a:b], new[c:d])
+        elif tag == "replace":
+            pairs = zip(old[a:b], new[c:d])
+        else:
+            pairs = []
+        paired = list(pairs)
+        for item, text in paired:
+            retained.add(item.pk)
+            item.text = text
+            result.append(item)
+        if tag in ("replace", "insert"):
+            for text in new[c + len(paired):d]:
+                result.append(PurchaseLine(purchase=purchase, text=text))
+    purchase.lines.exclude(pk__in=retained).delete()
+    for position, item in enumerate(result):
+        item.position = position
+        item.save()
+
+
+
 @require_GET
 def health(request):
     return HttpResponse("ok", content_type="text/plain")
@@ -35,7 +69,9 @@ def home(request):
             purchase = Purchase(owner=current_owner)
         purchase.address = request.POST.get("address", "").strip()[:200]
         purchase.text = request.POST.get("text", "")[:4000]
-        purchase.save()
+        with transaction.atomic():
+            purchase.save()
+            sync_lines(purchase)
         request.session["site_purchase"] = purchase.pk
         try:
             if not purchase.address:
@@ -43,11 +79,17 @@ def home(request):
             needs = parse(purchase.text)
         except ValueError as exc:
             error = str(exc)
+    line_feedback = request.session.pop("line_feedback", {})
+    line_rows = []
+    if purchase:
+        for line in purchase.lines.all():
+            feedback = line_feedback if line_feedback.get("id") == str(line.pk) else {}
+            line_rows.append({"item": line, "value": feedback.get("value", line.text), "error": feedback.get("error", "")})
     previous = Purchase.objects.filter(owner=current_owner).exclude(text="")
     if purchase is not None:
         previous = previous.exclude(pk=purchase.pk)
     previous = [(item, len(split_list(item.text))) for item in previous[:20]]
-    return render(request, "storefront/home.html", {"purchase": purchase, "error": error, "needs": needs, "previous": previous})
+    return render(request, "storefront/home.html", {"purchase": purchase, "error": error, "needs": needs, "previous": previous, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", "")})
 
 
 @require_POST
@@ -73,3 +115,41 @@ def demo(request):
         return {"name": offer.name, "count": f"{offer.count:g}", "price": rub(offer.cost)}
     rows = [(need.label(), details(lenta.at(i)), details(vv.at(i))) for i, need in enumerate(needs)]
     return render(request, "storefront/demo.html", {"rows": rows, "lenta": lenta, "vv": vv, "lenta_sum": rub(lenta.subtotal), "vv_sum": rub(vv.subtotal)})
+
+
+@require_POST
+def change_line(request, purchase_id, line_id):
+    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
+    line = get_object_or_404(PurchaseLine, pk=line_id, purchase=purchase)
+    submitted = request.POST.get("line_text", "").strip()
+    action = request.POST.get("action", "")
+    expected = request.POST.get("snapshot", "")
+    error = ""
+    if action not in ("save", "delete"):
+        error = "Неизвестное действие."
+    elif action == "save":
+        try:
+            if len(split_list(submitted)) != 1:
+                raise ValueError("Укажите один продукт в строке.")
+            parse(submitted)
+        except ValueError as exc:
+            error = str(exc)
+    if error:
+        request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": error}
+    else:
+        with transaction.atomic():
+            rows = list(purchase.lines.all())
+            texts = [submitted if row.pk == line.pk else row.text for row in rows if action != "delete" or row.pk != line.pk]
+            new_text = "\n".join(texts)
+            if len(new_text) > 4000:
+                request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": "Список слишком длинный."}
+            elif not secrets.compare_digest(expected, hashlib.sha256(purchase.text.encode()).hexdigest()) or not Purchase.objects.filter(pk=purchase.pk, owner=owner(request), text=purchase.text).update(text=new_text, updated=timezone.now()):
+                request.session["line_feedback"] = {"general": "Список изменился в другой вкладке. Проверьте текущий состав и повторите действие."}
+            else:
+                if action == "delete":
+                    line.delete()
+                else:
+                    line.text = submitted
+                    line.save(update_fields=["text"])
+    request.session["site_purchase"] = purchase.pk
+    return redirect("home")

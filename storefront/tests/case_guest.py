@@ -61,3 +61,51 @@ class DemoTests(TestCase):
         self.assertNotContains(page, "Дешевле")
         self.assertContains(page, "перейти к продавцу нельзя")
         self.assertEqual(Purchase.objects.count(), 0)
+
+class LineEditingTests(TestCase):
+    def setUp(self):
+        self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 1 л\nмолоко 2 л'})
+        self.purchase = Purchase.objects.get()
+        self.first, self.second = list(self.purchase.lines.all())
+
+    def snapshot(self):
+        import hashlib
+        self.purchase.refresh_from_db()
+        return hashlib.sha256(self.purchase.text.encode()).hexdigest()
+
+    def url(self, line):
+        return f'/purchases/{self.purchase.pk}/lines/{line.pk}/'
+
+    def test_edit_duplicate_independently_and_delete(self):
+        snapshot = self.snapshot()
+        self.client.post(self.url(self.second), {'snapshot': snapshot, 'line_text': 'молоко 3 л', 'action': 'save'})
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.text, 'молоко 1 л\nмолоко 3 л')
+        self.second.refresh_from_db()
+        self.assertEqual(self.second.text, 'молоко 3 л')
+        self.assertEqual(self.purchase.lines.first().pk, self.first.pk)
+        self.client.post(self.url(self.first), {'snapshot': self.snapshot(), 'line_text': self.first.text, 'action': 'delete'})
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.text, 'молоко 3 л')
+        self.assertEqual(self.purchase.lines.get().pk, self.second.pk)
+
+    def test_error_preserves_input_and_others(self):
+        response = self.client.post(self.url(self.first), {'snapshot': self.snapshot(), 'line_text': '123', 'action': 'save'}, follow=True)
+        self.assertContains(response, 'Проверьте название')
+        self.assertContains(response, 'value="123"')
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.text, 'молоко 1 л\nмолоко 2 л')
+
+    def test_stale_and_foreign_session_cannot_change(self):
+        stale = self.snapshot()
+        self.client.post(self.url(self.first), {'snapshot': stale, 'line_text': 'молоко 4 л', 'action': 'save'})
+        response = self.client.post(self.url(self.second), {'snapshot': stale, 'line_text': 'молоко 5 л', 'action': 'save'}, follow=True)
+        self.assertContains(response, 'изменился в другой вкладке')
+        self.assertEqual(Client().post(self.url(self.second), {'snapshot': stale, 'line_text': 'молоко 5 л', 'action': 'save'}).status_code, 404)
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.text, 'молоко 4 л\nмолоко 2 л')
+
+    def test_bulk_edit_keeps_unchanged_id(self):
+        self.client.post('/', {'address': 'Тверская 13', 'text': 'хлеб\nмолоко 1 л\nмолоко 2 л'})
+        lines = list(self.purchase.lines.all())
+        self.assertEqual([x.pk for x in lines[1:]], [self.first.pk, self.second.pk])
