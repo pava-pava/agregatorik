@@ -47,6 +47,94 @@ class GuestPurchaseTests(TestCase):
         self.assertContains(c.get("/"), "Мира 1")
 
 class DemoTests(TestCase):
+    def test_offer_details_use_only_known_matching_base_quantities(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+        needs = [Need('молоко', 2000, 'мл'), Need('крупа', 1, 'уп'),
+                 Need('бананы', 1000, 'г'), Need('яйца', 6, 'шт')]
+        offers = [
+            [Offer(1, 'Молоко тестовое', 2, 24000, 2000, 'мл', None)],
+            [Offer(2, 'Крупа тестовая', 2, 50000, 2, 'уп', None)],
+            [Offer(3, 'Бананы тестовые', 1, 20000, 800, 'г', None)],
+            [Offer(4, 'Яйца тестовые', 1, 12000, 10, 'шт', None)],
+        ]
+        left = Basket('Лента', needs, offers)
+        right = Basket('ВкусВилл', needs, [[], [], [], []])
+        with patch('storefront.views.example', return_value=(needs, left, right)):
+            page = self.client.get('/demo/')
+        rows = {row['id']: row['left'] for row in page.context['rows']}
+        self.assertEqual(rows[1]['actual'], '2 л')
+        self.assertEqual(rows[1]['rate'], '120 ₽/л')
+        self.assertEqual(rows[1]['difference'], 'Количество совпадает с запросом')
+        self.assertEqual(rows[1]['price'], '240 ₽')
+        self.assertIsNone(rows[2]['rate'], 'упаковки нельзя автоматически считать поштучно')
+        self.assertEqual(rows[3]['difference'], 'На 200 г меньше запроса')
+        self.assertEqual(rows[4]['difference'], 'На 4 шт больше запроса')
+        self.assertContains(page, 'Сумма за строку</span><strong>240 ₽')
+        self.assertContains(page, 'Фактическое количество: 2 л')
+
+    def test_unknown_or_incompatible_amount_is_not_used_for_rate_or_difference(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+        needs = [Need('молоко', 1, 'л'), Need('товар', 1, 'уп')]
+        offers = [[Offer(1, 'Молоко', 1, 10000, 0, 'мл', None)],
+                  [Offer(2, 'Товар', 1, 10000, 3, 'неизвестно', None)]]
+        left = Basket('Лента', needs, offers)
+        right = Basket('ВкусВилл', needs, [
+            [Offer(11, 'Молоко', 1, 10000, 1000, 'мл', None)],
+            [Offer(12, 'Хлеб', 1, 10000, 1, 'уп', None)],
+        ])
+        with patch('storefront.views.example', return_value=(needs, left, right)):
+            page = self.client.get('/demo/')
+        rows = {row['id']: row['left'] for row in page.context['rows']}
+        self.assertTrue(rows[1]['amount_unknown'])
+        self.assertIsNone(rows[1]['rate'])
+        self.assertIsNone(rows[1]['difference'])
+        self.assertTrue(rows[2]['amount_unknown'])
+        self.assertIsNone(rows[2]['rate'])
+        self.assertIsNone(rows[2]['difference'])
+        self.assertContains(page, 'Фактическое количество: неизвестно')
+
+    def test_short_quantity_is_unresolved_sorted_first_and_included_in_filter(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+        needs = [Need('молоко', 1000, 'мл'), Need('хлеб', 1, 'уп')]
+        left = Basket('Лента', needs, [
+            [Offer(1, 'Молока недостаточно', 1, 10000, 500, 'мл', None)],
+            [Offer(2, 'Хлеб', 1, 10000, 1, 'уп', None)],
+        ])
+        right = Basket('ВкусВилл', needs, [
+            [Offer(11, 'Молоко', 1, 10000, 1000, 'мл', None)],
+            [Offer(12, 'Хлеб', 1, 10000, 1, 'уп', None)],
+        ])
+        with patch('storefront.views.example', return_value=(needs, left, right)):
+            page = self.client.get('/demo/')
+        rows = page.context['rows']
+        self.assertEqual(rows[0]['label'], 'молоко · 1 л')
+        self.assertTrue(rows[0]['unresolved'])
+        self.assertEqual(rows[0]['left']['difference'], 'На 500 мл меньше запроса')
+        self.assertIn('Недостаточное количество для запроса', rows[0]['left']['problem'])
+        self.assertNotIn('нельзя сопоставить', rows[0]['left']['problem'])
+        self.assertEqual(page.context['unresolved_count'], 1)
+        self.assertContains(page, 'data-unresolved="true"')
+        self.assertContains(page, 'Требуют выбора: 1')
+
+    def test_weighted_offer_does_not_claim_package_count(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+        needs = [Need('бананы', 500, 'г')]
+        left = Basket('Лента', needs, [[Offer(1, 'Бананы весовые', .75, 15000,
+                                               750, 'г', None, weighted=True)]])
+        right = Basket('ВкусВилл', needs, [[]])
+        with patch('storefront.views.example', return_value=(needs, left, right)):
+            page = self.client.get('/demo/')
+        offer = page.context['rows'][0]['left']
+        self.assertIsNone(offer['sale_count'])
+        self.assertEqual(offer['actual'], '750 г')
+        self.assertEqual(offer['rate'], '200 ₽/кг')
+        self.assertContains(page, 'Фактическое количество: 750 г')
+        self.assertNotContains(page, 'Упаковок: 0,75')
+
     def test_incomplete_basket_not_presented_as_cheaper(self):
         c = Client()
         page = c.get("/demo/")

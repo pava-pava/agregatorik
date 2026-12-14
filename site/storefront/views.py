@@ -1,6 +1,7 @@
 import uuid
 import hashlib
 import secrets
+from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from django.db import transaction
 from django.utils import timezone
@@ -117,6 +118,41 @@ def demo(request):
 
 
 def render_demo(request, needs, lenta, vv):
+    from agregatorik.model import LABEL, size
+
+    def amount_details(offer, need):
+        unit = offer.unit
+        amount = offer.amount
+        known_unit = unit in LABEL
+        known_amount = known_unit and isinstance(amount, (int, float)) and amount > 0
+        actual = size(amount, unit) if known_amount else None
+        per_unit = None
+        if offer.cost is not None and known_amount and unit in ("г", "мл", "шт"):
+            factor = 1000 if unit in ("г", "мл") else 1
+            rate = int((Decimal(offer.cost * factor) / Decimal(str(amount))).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            per_unit = f"{rub(rate)}/{LABEL[unit]}"
+        difference = None
+        quantity_problem = not known_amount or need.unit != unit
+        shortage = False
+        if known_amount and need.unit == unit:
+            delta = amount - need.amount
+            if delta > 0:
+                difference = f"На {size(delta, unit)} больше запроса"
+            elif delta < 0:
+                difference = f"На {size(-delta, unit)} меньше запроса"
+                shortage = True
+            else:
+                difference = "Количество совпадает с запросом"
+        sale_count = None
+        integral_count = isinstance(offer.count, int) or (
+            isinstance(offer.count, float) and offer.count.is_integer()
+        )
+        if not offer.weighted and integral_count and offer.count > 0:
+            sale_count = str(int(offer.count))
+        return {"actual": actual, "amount_unknown": not known_amount,
+                "rate": per_unit, "difference": difference, "sale_count": sale_count,
+                "quantity_problem": quantity_problem, "shortage": shortage}
+
     def details(basket, index):
         offer = basket.at(index)
         if index in basket.errors:
@@ -128,7 +164,12 @@ def render_demo(request, needs, lenta, vv):
             problems.append("Цена не подтверждена")
         if offer.stock is not None and basket.quantities[offer.pid] > offer.stock:
             problems.append("Недостаточно товара")
-        return {"name": offer.name, "count": f"{offer.count:g}",
+        offer_details = amount_details(offer, needs[index])
+        if offer_details["shortage"]:
+            problems.append("Недостаточное количество для запроса")
+        elif offer_details["quantity_problem"]:
+            problems.append("Количество нельзя сопоставить с запросом")
+        return {"name": offer.name, **offer_details,
                 "price": rub(offer.cost) if offer.cost is not None else None,
                 "problem": ". ".join(problems), "unresolved": bool(problems)}
 

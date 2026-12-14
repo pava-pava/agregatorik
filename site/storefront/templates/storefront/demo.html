@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Сравнение корзин | Agregatorik</title>
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=8">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=9">
   <script src="{% static 'storefront/comparison.js' %}?v=1" defer></script>
 </head>
 <body>
@@ -31,8 +31,8 @@
       {% for row in rows %}<tbody class="product-group" data-unresolved="{{ row.unresolved|yesno:'true,false' }}">
         <tr class="product-heading"><th id="product-{{ row.id }}" colspan="2" scope="rowgroup">{{ row.label }}{% if row.unresolved %}<span class="issue-label">Требует внимания</span>{% endif %}</th></tr>
         <tr class="product-offers">
-          <td headers="product-{{ row.id }} store-lenta"><span class="mobile-store" aria-hidden="true">Лента</span>{% with offer=row.left %}{% if offer.name %}{% if offer.price %}<strong>{{ offer.price }}</strong>{% endif %}<span>{{ offer.name }}</span><small>Количество: {{ offer.count }}</small>{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}</td>
-          <td headers="product-{{ row.id }} store-vv"><span class="mobile-store" aria-hidden="true">ВкусВилл</span>{% with offer=row.right %}{% if offer.name %}{% if offer.price %}<strong>{{ offer.price }}</strong>{% endif %}<span>{{ offer.name }}</span><small>Количество: {{ offer.count }}</small>{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}</td>
+          <td headers="product-{{ row.id }} store-lenta"><span class="mobile-store" aria-hidden="true">Лента</span>{% with offer=row.left %}{% if offer.name %}<span>{{ offer.name }}</span>{% if offer.sale_count %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}<small>Фактическое количество: {% if offer.actual %}{{ offer.actual }}{% else %}неизвестно{% endif %}</small>{% if offer.rate %}<small>Удельная цена: {{ offer.rate }}</small>{% endif %}{% if offer.difference %}<small>{{ offer.difference }}</small>{% endif %}{% if offer.price %}<p class="line-total"><span>Сумма за строку</span><strong>{{ offer.price }}</strong></p>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}</td>
+          <td headers="product-{{ row.id }} store-vv"><span class="mobile-store" aria-hidden="true">ВкусВилл</span>{% with offer=row.right %}{% if offer.name %}<span>{{ offer.name }}</span>{% if offer.sale_count %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}<small>Фактическое количество: {% if offer.actual %}{{ offer.actual }}{% else %}неизвестно{% endif %}</small>{% if offer.rate %}<small>Удельная цена: {{ offer.rate }}</small>{% endif %}{% if offer.difference %}<small>{{ offer.difference }}</small>{% endif %}{% if offer.price %}<p class="line-total"><span>Сумма за строку</span><strong>{{ offer.price }}</strong></p>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}</td>
         </tr>
       </tbody>{% endfor %}
     </table>
