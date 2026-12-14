@@ -1,0 +1,122 @@
+import hashlib
+import hmac
+import json
+import tempfile
+import time
+import unittest
+from http.client import HTTPConnection
+from pathlib import Path
+from unittest.mock import Mock, patch
+from urllib.parse import urlencode
+
+from agregatorik.__main__ import Telegram
+from agregatorik.chat import Chat
+from agregatorik.miniapp import https_origin, miniapp_server
+from agregatorik.miniapp_auth import APIError
+from agregatorik.miniapp_menu import MiniAppMenu
+from agregatorik.storage import Lists
+
+
+TOKEN = "1:testing-token"
+
+
+def signed(owner, *, age=0):
+    fields = {
+        "auth_date": str(int(time.time()) - age), "user": json.dumps({"id": owner}),
+        "query_id": f"test-{owner}", "signature": "telegram-example",
+    }
+    data = "\n".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    key = hmac.digest(b"WebAppData", TOKEN.encode(), "sha256")
+    signature = hmac.new(key, data.encode(), hashlib.sha256).hexdigest()
+    return urlencode(dict(fields, hash=signature))
+
+
+class MiniAppTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.db = Lists(Path(scratch.name) / "pilot.sqlite")
+        self.draft = self.db.save_draft(123, "молоко 3,2% 1 л", "", {"store": "", "review": [], "selected": {}})
+        self.server = self.enterContext(miniapp_server(0, "https://pilot.example", TOKEN, {123, 124}, self.db))
+
+    def api(self, method, path, body=None, token=None, origin=None):
+        headers = {}
+        if body is not None:
+            headers.update({"Content-Type": "application/json", "Origin": origin or self.server.local})
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        conn = HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            conn.request(method, path, json.dumps(body) if body is not None else None, headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read()), response.getheader("Cache-Control")
+        finally:
+            conn.close()
+
+    def login(self, owner=123):
+        code, result, cache = self.api("POST", "/api/session", {"initData": signed(owner)})
+        self.assertEqual((code, cache), (200, "no-store"))
+        return result["token"]
+
+    def test_signed_login_rejects_replay_tampering_expiry_and_unlisted_users(self):
+        self.assertEqual(self.api("POST", "/api/session", {"initData": signed(125)})[0], 403)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": signed(123, age=301)})[0], 401)
+        init = signed(123)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": init + "&user=x"})[0], 401)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": init.replace("test-123", "test-124")})[0], 401)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": init}, origin="https://other.example")[0], 403)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": init})[0], 200)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": init})[0], 401)
+
+    def test_private_data_is_not_available_without_a_session_or_to_another_owner(self):
+        self.assertEqual(self.api("GET", "/api/draft")[0], 401)
+        visitor = self.login(124)
+        self.assertEqual(self.api("GET", f"/api/draft/{self.draft.id}", token=visitor)[0], 404)
+        self.assertEqual(self.api("GET", "/api/draft", token=visitor)[1], {"draft": None})
+        self.assertEqual(self.api("GET", "/.local/lists.sqlite")[0], 404)
+        self.assertEqual(self.api("GET", "/healthz")[1], self.server.health)
+
+    def test_quantity_update_is_visible_in_chat_and_retry_does_not_increment_twice(self):
+        chat = Chat(123, self.db)
+        chat.open_draft(self.draft.id)
+        token = self.login()
+        path = f"/api/draft/{self.draft.id}/quantity"
+        body = {"index": 0, "amount": 1250, "revision": self.draft.revision}
+        code, result, _ = self.api("PATCH", path, body, token)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["draft"]["items"][0]["quantity"], "1,25 л")
+        self.assertEqual(self.api("PATCH", path, body, token)[0], 409)
+        self.assertIn("1,25 л", chat.newer_draft().text)
+        self.assertEqual(chat.pending, "молоко 3,2% 1,25 л")
+
+    def test_closed_pilot_requires_an_allowlist_and_login_survives_replay_check_after_restart(self):
+        with miniapp_server(0, None, TOKEN, None, self.db) as closed:
+            with self.assertRaises(APIError) as denied:
+                closed.auth.login(signed(123))
+            self.assertEqual(denied.exception.status, 403)
+        init = signed(123)
+        self.assertEqual(self.api("POST", "/api/session", {"initData": init})[0], 200)
+        with miniapp_server(0, None, TOKEN, {123}, self.db) as restarted:
+            with self.assertRaisesRegex(APIError, "Откройте Mini App заново"):
+                restarted.auth.login(init)
+
+    def test_menu_only_appears_while_both_endpoints_match(self):
+        bot = Telegram(TOKEN, self.db, {123})
+        bot.api = Mock(return_value={})
+        menu = MiniAppMenu("https://pilot.example", self.server.local, self.server.health, {123}, bot.set_miniapp_menu)
+        bot.miniapp_menu = menu
+        with patch.object(menu, "check", side_effect=[True, True, True, False]):
+            menu.reconcile()
+            self.assertEqual(bot.api.call_args.kwargs["menu_button"]["type"], "web_app")
+            bot.handle({"message": {"chat": {"type": "private", "id": 123}, "text": "/start"}})
+            markup = bot.api.call_args.kwargs["reply_markup"]["inline_keyboard"]
+            self.assertEqual(markup[0][0]["web_app"]["url"], "https://pilot.example")
+            self.assertIn("Продолжить в чате", markup[1][0]["text"])
+            menu.reconcile()
+            self.assertEqual(bot.api.call_args.kwargs["menu_button"], {"type": "default"})
+
+    def test_public_origin_rejects_path_credentials_and_http(self):
+        self.assertEqual(https_origin("https://pilot.example/"), "https://pilot.example")
+        for value in ("http://pilot.example", "https://login@pilot.example", "https://pilot.example/data"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                https_origin(value)

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Agregatorik · Покупка</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="brand">Agregatorik</p>
+        <h1>Покупка</h1>
+      </div>
+      <button id="close" type="button" class="secondary" hidden>В чат</button>
+    </header>
+    <p id="status" role="status" aria-live="polite">Открываем покупку…</p>
+    <button id="reload" type="button" class="secondary" hidden>Перечитать черновик</button>
+    <div id="purchase" hidden>
+      <p class="address" id="address"></p>
+      <section aria-labelledby="compare">
+        <h2 id="compare">Две корзины</h2>
+        <div class="baskets" id="baskets"></div>
+        <p class="subtle">Суммы за товары по сохранённым ценам. Доставку, сборы и наличие по адресу уточните у продавца.</p>
+      </section>
+      <section aria-labelledby="items-title">
+        <h2 id="items-title">Список покупок</h2>
+        <div id="items"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

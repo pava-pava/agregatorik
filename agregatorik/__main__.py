@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib import error, request
 
 from .chat import GUIDED_QUESTIONS, Chat, Reply
+from .miniapp import https_origin, miniapp_server
+from .miniapp_menu import MiniAppMenu, WebAppLink
 from .storage import Lists
 from .stores import StoreError
 from .widget import ACTION, CAPTION, PAGE_SIZE, STALE, WidgetMessage, incoming, template, widget_data
@@ -32,14 +34,13 @@ def answer(chat, body, callback=False, prompt_id=None):
 
 
 def keyboard(reply):
+    def button(name, target):
+        if isinstance(target, WebAppLink):
+            return {"text": name, "web_app": {"url": target.url}}
+        return {"text": name, "url" if target.startswith("https://") else "callback_data": target}
+
     return {
-        "inline_keyboard": [
-            [
-                {"text": name, "url" if target.startswith("https://") else "callback_data": target}
-                for name, target in row
-            ]
-            for row in reply.keys
-        ]
+        "inline_keyboard": [[button(name, target) for name, target in row] for row in reply.keys]
     }
 
 
@@ -84,13 +85,14 @@ class Telegram:
         self.chats = {}
         self.widgets = {}
         self.widget_mode = set()
+        self.miniapp_menu = None
 
     def api(self, method, **args):
         try:
             req = request.Request(
                 self.base + method, json.dumps(args).encode(), {"Content-Type": "application/json"}
             )
-            short = method in ("answerWidgetQuery", "editMessageWidgetData")
+            short = method in ("answerWidgetQuery", "editMessageWidgetData", "setChatMenuButton")
             with request.urlopen(req, timeout=6 if short else 45) as response:
                 obj = json.load(response)
             if not obj["ok"]:
@@ -98,6 +100,13 @@ class Telegram:
             return obj["result"]
         except (OSError, ValueError, KeyError) as exc:
             raise TelegramError(exc.code if isinstance(exc, error.HTTPError) else 0) from None
+
+    def set_miniapp_menu(self, owner, url):
+        button = {"type": "web_app", "text": "Открыть Agregatorik", "web_app": {"url": url}}
+        try:
+            self.api("setChatMenuButton", chat_id=owner, menu_button=button if url else {"type": "default"})
+        except TelegramError:
+            raise OSError("Не удалось обновить меню Telegram.") from None
 
     def publish_widget(self, owner, chat, reply, *, message_id=None, page=0):
         version = secrets.token_hex(4)
@@ -288,6 +297,11 @@ class Telegram:
             reply = answer(chat, text, bool(cb), prompt_id)
         else:
             reply = Reply("Пришлите список текстом. Подсказки в /help.")
+        if not cb and text.strip() == "/start" and self.miniapp_menu and self.miniapp_menu.ready:
+            reply.keys.insert(0, [("Открыть Agregatorik", WebAppLink(self.miniapp_menu.public))])
+            if len(reply.keys) > 1 and reply.keys[1][0][1].startswith("draft:"):
+                name, target = reply.keys[1][0]
+                reply.keys[1][0] = (name.replace("Продолжить", "Продолжить в чате", 1), target)
         self.send_reply(owner, chat, reply)
 
     def process(self, update, acknowledgement=None):
@@ -307,6 +321,8 @@ class Telegram:
         except TelegramError as exc:
             raise SystemExit(f"Telegram недоступен. Проверьте сеть и токен. Код {exc}") from None
         print(f"@{bot['username']} запущен. Ctrl+C для остановки.", flush=True)
+        if self.miniapp_menu:
+            self.miniapp_menu.start()
         offset = 0
         # FIFO within a private chat, concurrent work for different users.
         workers = [ThreadPoolExecutor(1) for _ in range(4)]
@@ -342,6 +358,8 @@ class Telegram:
                         workers[owner % len(workers)].submit(self.process, update)
                     offset = update["update_id"] + 1
         finally:
+            if self.miniapp_menu:
+                self.miniapp_menu.stop()
             answers.shutdown(cancel_futures=True)
             for w in workers:
                 w.shutdown(cancel_futures=True)
@@ -349,7 +367,9 @@ class Telegram:
 
 def main():
     parser = argparse.ArgumentParser(description="Agregatorik · Москва")
-    parser.add_argument("--console", action="store_true", help="интерактивная проверка без Telegram")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--console", action="store_true", help="интерактивная проверка без Telegram")
+    mode.add_argument("--miniapp", action="store_true", help="бот и сервер Mini App на 127.0.0.1")
     args = parser.parse_args()
     if args.console:
         return console()
@@ -357,12 +377,31 @@ def main():
     if not re.fullmatch(r"[0-9]+:[\w-]{20,}", token):
         raise SystemExit("Задайте TELEGRAM_BOT_TOKEN или запустите python -m agregatorik --console")
     allowed = None
-    if "AGREGATORIK_ALLOWED_IDS" in os.environ:
-        ids = os.environ["AGREGATORIK_ALLOWED_IDS"].split(",")
+    if source := os.environ.get("AGREGATORIK_ALLOWED_IDS", "").strip():
+        ids = source.split(",")
         if not all(re.fullmatch(r"[1-9][0-9]{0,18}", x.strip()) for x in ids):
             raise SystemExit("AGREGATORIK_ALLOWED_IDS должен содержать числовые ID через запятую.")
         allowed = {int(x) for x in ids}
-    Telegram(token, Lists(), allowed).serve()
+    lists = Lists()
+    bot = Telegram(token, lists, allowed)
+    if not args.miniapp:
+        return bot.serve()
+    try:
+        port = int(os.getenv("AGREGATORIK_PORT", "8080"))
+        if not 1 <= port <= 65535:
+            raise ValueError("AGREGATORIK_PORT должен быть номером TCP-порта.")
+        address = os.getenv("AGREGATORIK_PUBLIC_URL", "").strip()
+        public = https_origin(address) if address else None
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    try:
+        with miniapp_server(port, public, token, allowed, lists) as server:
+            print(f"Mini App слушает {server.local}.", flush=True)
+            if public and allowed:
+                bot.miniapp_menu = MiniAppMenu(public, server.local, server.health, allowed, bot.set_miniapp_menu)
+            bot.serve()
+    except OSError:
+        raise SystemExit(f"Не удалось запустить Mini App на 127.0.0.1:{port}.") from None
 
 
 if __name__ == "__main__":

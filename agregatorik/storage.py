@@ -56,6 +56,16 @@ class Lists:
                 )"""
             )
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS addresses_primary ON addresses(owner) WHERE primary_address=1")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS miniapp_logins (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)"
+            )
+
+    def claim_miniapp_login(self, digest, expires, now):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM miniapp_logins WHERE expires<?", (now,))
+            return bool(db.execute(
+                "INSERT OR IGNORE INTO miniapp_logins(digest,expires) VALUES (?,?)", (digest, expires)
+            ).rowcount)
 
     def addresses(self, owner, offset=0):
         with closing(sqlite3.connect(self.path)) as db:

@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 
 from .model import format_fees, kopecks, parse, rub, size, split_list, tokens
+from .purchases import saved_selection
 from .service import Market
 from .storage import DraftChanged, Lists
 from .stores import StoreError
@@ -105,18 +106,16 @@ class Chat:
     def selection(self):
         if not self.baskets:
             return self.stale
-        selected = {}
-        for b in self.baskets:
-            rows = dict(self.stale.get(b.store, {}))
-            for i in range(len(b.needs)):
-                if p := b.at(i):
-                    rows[str(i)] = {
-                        "pid": p.pid, "name": p.name[:78], "amount": p.amount,
-                        "unit": p.unit, "count": p.count, "cost": p.cost,
-                    }
-            if rows:
-                selected[b.store] = rows
-        return selected
+        return saved_selection(self.baskets, self.stale)
+
+    def newer_draft(self):
+        if self.draft and not self.draft_retry:
+            latest = self.lists.draft(self.owner, self.draft.id)
+            if latest.revision != self.draft.revision:
+                reply = self.open_draft(latest.id)
+                reply.text = "Покупка изменилась в другом окне. Открыта актуальная версия.\n\n" + reply.text
+                return reply
+        return None
 
     def persist(self, reply):
         if not self.owner:
@@ -552,6 +551,8 @@ class Chat:
                 )
             self.__init__(self.owner, self.lists)
             return Reply("Текущий подбор и адрес сброшены.")
+        if cmd in ("/address", "/edit", "/fees") and (fresh := self.newer_draft()):
+            return fresh
         if cmd == "/address":
             return self.use_address(normalize_address(arg)) if arg else self.addresses()
         if cmd == "/saved":
@@ -691,6 +692,8 @@ class Chat:
             raise ValueError(
                 "Подбор изменился. Используйте кнопки последнего сообщения или пришлите список заново."
             )
+        if fresh := self.newer_draft():
+            return fresh
         action = parts[1]
         args = [int(x) for x in parts[2:]]
         if action == "refresh":
