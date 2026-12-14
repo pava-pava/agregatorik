@@ -188,6 +188,11 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .city, .header-lists { white-space: nowrap; }
 @media (max-width: 24rem) { header { gap: var(--space-2xs); } header img { width: var(--space-lg); height: var(--space-lg); } header .brand { font-size: var(--text-md); } .city, .header-lists { font-size: var(--text-xs); } .header-lists { margin-left: var(--space-xs); } }
 .product-offers .mobile-store { display: none; }
+.comparison-filter { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm); margin-block: var(--space-lg) var(--space-xs); }
+.comparison-filter button[aria-pressed="true"] { background: var(--color-accent); color: var(--color-accent-ink); }
+.comparison-filter #filter-status { color: var(--color-muted); }
+.issue-label { display: block; color: var(--color-error); font-family: var(--font-body); font-size: var(--text-sm); margin-top: var(--space-2xs); }
+.compare-table .product-offers .missing { margin-top: var(--space-xs); font-size: var(--text-md); }
 @media (max-width: 40rem) {
   .product-offers { display: block; }
   .product-offers td { display: block; width: 100%; }

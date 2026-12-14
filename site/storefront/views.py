@@ -117,17 +117,42 @@ def demo(request):
 
 
 def render_demo(request, needs, lenta, vv):
-    def details(offer):
+    def details(basket, index):
+        offer = basket.at(index)
+        if index in basket.errors:
+            return {"problem": "Не удалось проверить предложение", "unresolved": True}
         if offer is None:
-            return None
-        return {"name": offer.name, "count": f"{offer.count:g}", "price": rub(offer.cost)}
-    rows = [(need.label(), details(lenta.at(i)), details(vv.at(i))) for i, need in enumerate(needs)]
+            return {"problem": "Не найдено", "unresolved": True}
+        problems = []
+        if offer.cost is None:
+            problems.append("Цена не подтверждена")
+        if offer.stock is not None and basket.quantities[offer.pid] > offer.stock:
+            problems.append("Недостаточно товара")
+        return {"name": offer.name, "count": f"{offer.count:g}",
+                "price": rub(offer.cost) if offer.cost is not None else None,
+                "problem": ". ".join(problems), "unresolved": bool(problems)}
+
+    rows = []
+    for i, need in enumerate(needs):
+        left, right = details(lenta, i), details(vv, i)
+        rows.append({"id": i + 1, "label": need.label(), "left": left, "right": right,
+                     "unresolved": left["unresolved"] or right["unresolved"]})
+    rows.sort(key=lambda row: not row["unresolved"])
+    unresolved_count = sum(row["unresolved"] for row in rows)
+
+    def summary(basket):
+        selected = [basket.at(i) for i in range(len(needs))
+                    if i not in basket.errors and basket.at(i) is not None]
+        prices = [offer.cost for offer in selected if offer.cost is not None]
+        return {"selected": len(selected), "known": len(prices),
+                "sum": rub(sum(prices)) if prices else None}
     common = [(lenta.at(i), vv.at(i)) for i in range(len(needs))
-              if lenta.at(i) is not None and vv.at(i) is not None
+              if i not in lenta.errors and i not in vv.errors
+              and lenta.at(i) is not None and vv.at(i) is not None
               and lenta.at(i).cost is not None and vv.at(i).cost is not None]
     common_lenta = rub(sum(left.cost for left, _ in common)) if common else None
     common_vv = rub(sum(right.cost for _, right in common)) if common else None
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta, "vv": vv, "lenta_sum": rub(lenta.subtotal), "vv_sum": rub(vv.subtotal)})
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": summary(lenta), "vv": summary(vv), "unresolved_count": unresolved_count})
 
 
 @require_POST

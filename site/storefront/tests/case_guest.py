@@ -62,6 +62,33 @@ class DemoTests(TestCase):
         self.assertContains(page, "перейти к продавцу нельзя")
         self.assertEqual(Purchase.objects.count(), 0)
 
+    def test_unresolved_rows_are_first_and_summaries_explain_coverage(self):
+        page = self.client.get('/demo/')
+        self.assertEqual(page.context['unresolved_count'], 1)
+        self.assertEqual(page.context['rows'][0]['id'], 3)
+        self.assertEqual([row['id'] for row in page.context['rows']], [3, 1, 2, 4, 5])
+        self.assertContains(page, 'Известно цен: 4')
+        self.assertContains(page, 'Наличие по адресу не проверено')
+        self.assertContains(page, 'Требуют выбора: 1')
+
+    def test_unknown_price_stock_and_store_error_are_not_reported_as_zero(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+        needs = [Need('молоко', 1, 'уп'), Need('хлеб', 1, 'уп'), Need('яйца', 1, 'уп')]
+        unknown = Offer(1, 'Молоко', 1, None, 1, 'уп', None)
+        short = Offer(2, 'Хлеб', 2, 10000, 1, 'уп', 1)
+        available = Offer(3, 'Яйца', 1, 12000, 1, 'уп', None)
+        left = Basket('Лента', needs, [[unknown], [short], [available]])
+        right = Basket('ВкусВилл', needs, [[], [], []], errors={2: 'сбой'})
+        with patch('storefront.views.example', return_value=(needs, left, right)):
+            page = self.client.get('/demo/')
+        self.assertContains(page, 'Цена не подтверждена')
+        self.assertContains(page, 'Недостаточно товара')
+        self.assertContains(page, 'Не удалось проверить предложение')
+        self.assertEqual(page.context['vv']['sum'], None)
+        self.assertContains(page, 'Нет цен')
+        self.assertEqual(page.context['unresolved_count'], 3)
+
 class LineEditingTests(TestCase):
     def setUp(self):
         self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 1 л\nмолоко 2 л'})
