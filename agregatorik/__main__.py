@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib import error, request
 
 from .chat import GUIDED_QUESTIONS, Chat, Reply
+from .config import telegram_token
 from .miniapp import https_origin, miniapp_server, public_url_file
 from .miniapp_menu import MiniAppMenu, WebAppLink
 from .storage import Lists
@@ -373,9 +374,9 @@ def main():
     args = parser.parse_args()
     if args.console:
         return console()
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    token = telegram_token()
     if not re.fullmatch(r"[0-9]+:[\w-]{20,}", token):
-        raise SystemExit("Задайте TELEGRAM_BOT_TOKEN или запустите python -m agregatorik --console")
+        raise SystemExit("Задайте TELEGRAM_BOT_TOKEN, файл .local/telegram-token.txt или запустите python start.py.")
     allowed = None
     if source := os.environ.get("AGREGATORIK_ALLOWED_IDS", "").strip():
         ids = source.split(",")

@@ -1,12 +1,13 @@
-"""Local launcher. No Telegram credentials stored on disk."""
+"""Local launcher with optional hidden token input."""
 
 import getpass
 import os
 
 from agregatorik.__main__ import main
+from agregatorik.config import telegram_token
 
 if __name__ == "__main__":
-    if not os.getenv("TELEGRAM_BOT_TOKEN"):
+    if not telegram_token():
         os.environ["TELEGRAM_BOT_TOKEN"] = getpass.getpass("Токен Telegram от @BotFather (ввод скрыт): ")
     try:
         main()
