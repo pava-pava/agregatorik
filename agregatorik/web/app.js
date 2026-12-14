@@ -1,6 +1,6 @@
 "use strict";
 
-const telegram = window.Telegram?.WebApp;
+let telegram = window.Telegram?.WebApp;
 const statusLine = document.getElementById("status");
 const purchase = document.getElementById("purchase");
 const reload = document.getElementById("reload");
@@ -11,6 +11,7 @@ const formatMoney = new Intl.NumberFormat("ru-RU", { style: "currency", currency
 let token = "";
 let draft = null;
 let busy = false;
+statusLine.textContent = "Открываем покупку…";
 
 function node(tag, value, className) {
   const element = document.createElement(tag);
@@ -23,12 +24,19 @@ async function request(path, method = "GET", value = undefined) {
   const headers = { Accept: "application/json" };
   if (token) headers.Authorization = "Bearer " + token;
   if (value !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, {
-    method, headers, body: value === undefined ? undefined : JSON.stringify(value), cache: "no-store",
-  });
-  const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
-  return result;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(path, {
+      method, headers, body: value === undefined ? undefined : JSON.stringify(value), cache: "no-store",
+      signal: controller.signal,
+    });
+    const result = await response.json();
+    if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
+    return result;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function render() {
@@ -78,7 +86,9 @@ function showError(error) {
     draft = null;
     render();
   }
-  statusLine.textContent = error.status ? error.message : "Нет соединения. Перечитайте черновик, чтобы проверить, сохранилось ли изменение.";
+  statusLine.textContent = error.status ? error.message : token
+    ? "Нет соединения. Перечитайте черновик, чтобы проверить, сохранилось ли изменение."
+    : "Нет соединения с приложением. Проверьте сеть и откройте его заново из чата.";
   reload.hidden = !token;
 }
 
@@ -116,6 +126,17 @@ async function change(index, amount) {
 }
 
 async function start() {
+  if (!telegram) {
+    await new Promise((resolve) => {
+      const sdk = document.getElementById("telegram-sdk");
+      const timeout = setTimeout(resolve, 8000);
+      const done = () => { clearTimeout(timeout); resolve(); };
+      sdk.addEventListener("load", done, { once: true });
+      sdk.addEventListener("error", done, { once: true });
+      if (window.Telegram?.WebApp) done();
+    });
+    telegram = window.Telegram?.WebApp;
+  }
   telegram?.ready();
   if (!telegram?.initData) {
     statusLine.textContent = "Откройте Agregatorik кнопкой в личном чате Telegram.";

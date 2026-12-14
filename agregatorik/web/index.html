@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>Agregatorik · Покупка</title>
   <link rel="stylesheet" href="/app.css">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script id="telegram-sdk" src="https://telegram.org/js/telegram-web-app.js" async></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -18,7 +18,7 @@
       </div>
       <button id="close" type="button" class="secondary" hidden>В чат</button>
     </header>
-    <p id="status" role="status" aria-live="polite">Открываем покупку…</p>
+    <p id="status" role="status" aria-live="polite">Не удалось загрузить приложение. Проверьте соединение и откройте его заново из чата.</p>
     <button id="reload" type="button" class="secondary" hidden>Перечитать черновик</button>
     <div id="purchase" hidden>
       <p class="address" id="address"></p>
