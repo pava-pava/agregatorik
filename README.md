@@ -141,15 +141,15 @@ python -m research.report --enrich
 Для отдельного окружения сайта из корня проекта:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-site.txt
-.\.venv\Scripts\python.exe manage.py migrate
-.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8090
+python -m venv site/.venv
+.\site\.venv\Scripts\python.exe -m pip install -r site/requirements-site.txt
+.\site\.venv\Scripts\python.exe site/manage.py migrate
+.\site\.venv\Scripts\python.exe site/manage.py runserver 127.0.0.1:8090
 ```
 
-Откройте http://127.0.0.1:8090/. Сайт сохраняет список и адрес в отдельной базе `.local/site.sqlite` и показывает распознанные строки. Новая покупка сохраняет предыдущую: её можно открыть через раздел «Сохранённые покупки» в том же браузере. Вход, сравнение магазинов и передача корзины не реализованы. Гостевой черновик доступен только в том браузере, где он создан. Настройки предназначены исключительно для локальной разработки.
+Откройте http://127.0.0.1:8090/. Сайт сохраняет список и адрес в отдельной базе `site/.local/site.sqlite` и показывает распознанные строки. Новая покупка сохраняет предыдущую: её можно открыть через раздел «Сохранённые покупки» в том же браузере. Вход, сравнение магазинов и передача корзины не реализованы. Гостевой черновик доступен только в том браузере, где он создан. Настройки предназначены исключительно для локальной разработки.
 
-Проверка сайта: `.\.venv\Scripts\python.exe manage.py test storefront --pattern="case_*.py"`.
+Проверка сайта: `.\site\.venv\Scripts\python.exe site/manage.py test storefront --pattern="case_*.py"`.
 
 Пример сравнения на вымышленных товарах доступен по ссылке «Посмотреть пример сравнения» на главной или по адресу `/demo/`. Данные примера не относятся к вашему списку и не отправляются продавцам.
 

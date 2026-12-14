@@ -123,9 +123,9 @@ node --test tests/test_miniapp_client.cjs
 Предлагаемые команды для будущего сайта
 
 ```powershell
-.\.venv\Scripts\python.exe manage.py check
-.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
-.\.venv\Scripts\python.exe manage.py test storefront --pattern="case_*.py"
+.\site\.venv\Scripts\python.exe site/manage.py check
+.\site\.venv\Scripts\python.exe site/manage.py makemigrations --check --dry-run
+.\site\.venv\Scripts\python.exe site/manage.py test storefront --pattern="case_*.py"
 ```
 
 3. Добавить в README фактическую команду браузерных тестов и выполнять её после правок интерфейса. Проверять обычную загрузку и частичные обновления. Перед сдачей просмотреть изменения и выполнить `git diff --check`.

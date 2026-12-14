@@ -92,7 +92,7 @@ class MiniAppTests(unittest.TestCase):
                     conn.request("GET", url)
                     response = conn.getresponse()
                     self.assertEqual((response.status, response.getheader("Content-Type")), (200, mime))
-                    self.assertEqual(response.read(), (Path("design") / name).read_bytes())
+                    self.assertEqual(response.read(), (Path("site") / "design" / name).read_bytes())
                     self.assertNotIn("telegram.org", response.getheader("Content-Security-Policy"))
         finally:
             conn.close()

@@ -22,7 +22,7 @@ ASSETS = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
-DESIGN_ROOT = Path(__file__).resolve().parent.parent / "design"
+DESIGN_ROOT = Path(__file__).resolve().parent.parent / "site" / "design"
 DESIGN_ASSETS = {
     "/design/": ("index.html", "text/html; charset=utf-8"),
     "/design/index.html": ("index.html", "text/html; charset=utf-8"),
