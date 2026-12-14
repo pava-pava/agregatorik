@@ -77,6 +77,8 @@ def home(request):
             if not purchase.address:
                 raise ValueError("Укажите улицу и дом.")
             needs = parse(purchase.text)
+            if request.POST.get("intent") == "compare":
+                return render_demo(request, *for_list(needs))
         except ValueError as exc:
             error = str(exc)
     demo_error = request.session.pop("demo_error", "")

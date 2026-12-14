@@ -34,7 +34,7 @@ class GuestPurchaseTests(TestCase):
         c.post("/purchases/new/")
         c.post("/", {"address": "Мира 1", "text": "хлеб"})
         page = c.get("/")
-        self.assertContains(page, "Сохранённые покупки")
+        self.assertContains(page, "Недавние списки")
         self.assertContains(page, "Тверская 13")
         self.assertContains(page, "Позиций: 2")
         self.assertEqual(Client().post(f"/purchases/{first.pk}/resume/").status_code, 404)
@@ -146,3 +146,18 @@ class CommonTotalsTests(TestCase):
         self.assertEqual(page.context['common_count'], 0)
         self.assertIsNone(page.context['common_lenta'])
         self.assertContains(page, 'Общих позиций с известными ценами нет')
+
+
+class MainComparisonTests(TestCase):
+    def test_compare_from_unsaved_list_saves_then_compares(self):
+        page = self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 2 л\nяйца 10 шт', 'intent': 'compare'})
+        self.assertContains(page, 'Товары и цены вымышлены')
+        self.assertContains(page, 'молоко')
+        self.assertEqual(Purchase.objects.get().text, 'молоко 2 л\nяйца 10 шт')
+
+    def test_main_page_example_and_navigation(self):
+        page = self.client.get('/')
+        self.assertContains(page, 'Пример сравнения')
+        self.assertContains(page, 'Цены вымышлены')
+        self.assertContains(page, 'Недавние списки')
+        self.assertContains(page, 'Сравнить цены')

@@ -7,28 +7,28 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=5">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=6">
+  <script defer src="{% static 'storefront/shopping.js' %}"></script>
 </head>
 <body>
   <header class="container">
     <img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt="">
     <span class="brand">Agregatorik</span>
-    <span class="city">Москва</span>
+    <a class="city" href="#address">Москва · Адрес</a><a href="#saved-title" class="header-lists">Мои списки</a>
   </header>
 
   <main class="container">
+    <div class="home-heading"><h1>Сравните стоимость продуктов<br>в Ленте и ВкусВилле</h1></div>
     <div class="editor">
-      <h1>Сравните стоимость продуктов</h1>
-      <p class="lead">Составьте список для Ленты и ВкусВилла.</p>
       <form method="post" class="input-section" action="#result">
         {% csrf_token %}
         <div class="field-title">
-          <label for="text">Список покупок</label>
+          <label for="text">Что купить?</label>
           <p id="list-hint">По одному продукту на строку, до 15 позиций</p>
         </div>
         <textarea id="text" name="text" maxlength="4000" rows="5" required aria-describedby="list-hint quantities"
           placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ purchase.text|default:'' }}</textarea>
-        <p id="quantities">Укажите вес, объём или число упаковок, например <strong>рис 900 г</strong>.</p>
+        <p id="quantities">Добавьте каждый продукт с новой строки.</p><button class="add-line" type="button" id="add-line" hidden>+ Добавить продукт</button>
         <div class="field-title">
           <label for="address">Адрес доставки</label>
           <p id="address-hint">Москва, улица и дом без номера квартиры</p>
@@ -36,8 +36,9 @@
         <input id="address" name="address" maxlength="200" required aria-describedby="address-hint"
           value="{{ purchase.address|default:'' }}" placeholder="Тверская, 13">
         <div class="actions">
-          <button class="submit" type="submit">Проверить список</button>
-          <p>После проверки список и адрес сохранятся на этом компьютере. Открыть черновик можно в этом браузере.</p>
+          <button class="submit" type="submit" name="intent" value="compare">Сравнить цены</button>
+          <button type="submit">Проверить список</button>
+          <p>Пока сравнение работает на вымышленных тестовых данных.</p>
         </div>
       </form>
 
@@ -100,20 +101,18 @@
         <p><a href="{% url 'demo' %}">Посмотреть сравнение</a></p>
       </section>
 
-      {% if previous %}
-        <section class="saved-purchases" aria-labelledby="saved-title">
-          <h2 id="saved-title">Сохранённые покупки</h2>
-          <p>Откройте прежний список, чтобы продолжить его редактирование.</p>
-          {% for item, count in previous %}
-            <form method="post" action="{% url 'resume_purchase' item.pk %}" class="saved-row">
-              {% csrf_token %}
-              <div><strong>{{ item.address|default:"Адрес не указан" }}</strong><span>Позиций: {{ count }}</span></div>
-              <button type="submit">Продолжить</button>
-            </form>
-          {% endfor %}
-        </section>
-      {% endif %}
+
     </aside>
+    <section class="saved-purchases" aria-labelledby="saved-title">
+      <h2 id="saved-title">Недавние списки</h2>
+      {% if previous %}
+        {% for item, count in previous %}
+          <form method="post" action="{% url 'resume_purchase' item.pk %}" class="saved-row">
+            {% csrf_token %}<div><strong>{{ item.address|default:"Адрес не указан" }}</strong><span>Позиций: {{ count }}</span></div><button type="submit">Продолжить</button>
+          </form>
+        {% endfor %}
+      {% else %}<p>Здесь появятся предыдущие покупки.</p>{% endif %}
+    </section>
   </main>
 
   <footer class="container">Agregatorik. Локальная версия в разработке</footer>

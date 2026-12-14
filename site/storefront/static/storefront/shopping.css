@@ -167,3 +167,23 @@ footer { padding-block: 20px; }
 .common-summary p { margin-top: var(--space-xs); }
 .common-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); margin-block: var(--space-md); }
 .common-values strong { display: block; color: var(--color-ink); font-size: var(--text-xl); font-variant-numeric: tabular-nums; }
+@font-face { font-family: "Onest"; src: url("./fonts/Onest.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+.home-heading { grid-column: 1 / -1; }
+.home-heading h1 { max-width: 24ch; font-size: clamp(2rem, 3.4vw, 3rem); }
+.editor > .input-section { background: var(--color-paper-2); border: 1px solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-lg); }
+.market-section { background: var(--color-paper-2); color: var(--color-ink); border: 1px solid var(--color-rule); }
+.market-section p, .market-section dd { color: var(--color-muted); }
+.market-section .state { color: var(--color-ink); }
+.market-section :focus-visible { outline-color: var(--color-focus); }
+.market-section dl div { border-color: var(--color-rule); }
+.header-lists { margin-left: var(--space-sm); }
+main > .saved-purchases { grid-column: 1 / -1; }
+.actions { flex-wrap: wrap; }
+.compare-table .product-heading th { background: var(--color-paper-3); font-size: var(--text-lg); }
+.compare-table .product-offers td { background: var(--color-paper-2); padding-block: var(--space-lg); }
+.compare-table .product-offers strong { font-size: var(--text-xl); }
+@media (max-width: 50rem) { .home-heading { grid-column: auto; } .header-lists { font-size: var(--text-sm); } .city { font-size: var(--text-sm); } main > .saved-purchases { grid-column: auto; } }
+.add-line { margin-top: var(--space-xs); border: 0; padding-inline: 0; background: transparent; color: var(--color-accent); }
+.add-line[hidden] { display: none; }
+.city, .header-lists { white-space: nowrap; }
+@media (max-width: 24rem) { header { gap: var(--space-2xs); } header img { width: var(--space-lg); height: var(--space-lg); } header .brand { font-size: var(--text-md); } .city, .header-lists { font-size: var(--text-xs); } .header-lists { margin-left: var(--space-xs); } }
