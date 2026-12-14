@@ -1,6 +1,7 @@
-"""Loopback HTTP server for the ngrok pilot. It serves only three static files."""
+"""Loopback HTTP server for the pilot. It serves only three static files."""
 
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -20,6 +21,10 @@ ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
 RESOURCE = re.compile(r"/api/draft/([1-9][0-9]{0,17})(/quantity)?")
+
+
+def public_url_file():
+    return Path(os.getenv("AGREGATORIK_PUBLIC_URL_FILE") or ".local/miniapp-public-url.txt")
 
 
 def https_origin(value):
@@ -46,7 +51,7 @@ class MiniAppServer(ThreadingHTTPServer):
         self.slots = BoundedSemaphore(16)
         super().__init__(("127.0.0.1", port), Handler)
         self.local = f"http://127.0.0.1:{self.server_port}"
-        self.origins = {self.local, public} if public else {self.local}
+        self.public = public
 
     def process_request(self, connection, address):
         if not self.slots.acquire(blocking=False):
@@ -130,7 +135,9 @@ class Handler(BaseHTTPRequestHandler):
         if path not in ("/api/session", "/api/draft") and not route:
             raise APIError(404, "Страница не найдена.")
         origin = self.headers.get("Origin")
-        if (origin is not None or self.command != "GET") and origin not in server.origins:
+        if (origin is not None or self.command != "GET") and (
+            not origin or origin not in (server.local, server.public)
+        ):
             raise APIError(403, "Источник запроса не разрешён.")
         if self.command == "POST" and path == "/api/session":
             return self.json(200, {"token": server.auth.login(self.body().get("initData"))})

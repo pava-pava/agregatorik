@@ -20,7 +20,7 @@ function node(tag, value, className) {
 }
 
 async function request(path, method = "GET", value = undefined) {
-  const headers = { Accept: "application/json", "ngrok-skip-browser-warning": "1" };
+  const headers = { Accept: "application/json" };
   if (token) headers.Authorization = "Bearer " + token;
   if (value !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, {

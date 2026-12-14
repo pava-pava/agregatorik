@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib import error, request
 
 from .chat import GUIDED_QUESTIONS, Chat, Reply
-from .miniapp import https_origin, miniapp_server
+from .miniapp import https_origin, miniapp_server, public_url_file
 from .miniapp_menu import MiniAppMenu, WebAppLink
 from .storage import Lists
 from .stores import StoreError
@@ -297,8 +297,8 @@ class Telegram:
             reply = answer(chat, text, bool(cb), prompt_id)
         else:
             reply = Reply("Пришлите список текстом. Подсказки в /help.")
-        if not cb and text.strip() == "/start" and self.miniapp_menu and self.miniapp_menu.ready:
-            reply.keys.insert(0, [("Открыть Agregatorik", WebAppLink(self.miniapp_menu.public))])
+        if not cb and text.strip() == "/start" and self.miniapp_menu and (url := self.miniapp_menu.public):
+            reply.keys.insert(0, [("Открыть Agregatorik", WebAppLink(url))])
             if len(reply.keys) > 1 and reply.keys[1][0][1].startswith("draft:"):
                 name, target = reply.keys[1][0]
                 reply.keys[1][0] = (name.replace("Продолжить", "Продолжить в чате", 1), target)
@@ -392,13 +392,20 @@ def main():
             raise ValueError("AGREGATORIK_PORT должен быть номером TCP-порта.")
         address = os.getenv("AGREGATORIK_PUBLIC_URL", "").strip()
         public = https_origin(address) if address else None
+        url_file = public_url_file()
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     try:
-        with miniapp_server(port, public, token, allowed, lists) as server:
+        with miniapp_server(port, None, token, allowed, lists) as server:
             print(f"Mini App слушает {server.local}.", flush=True)
-            if public and allowed:
-                bot.miniapp_menu = MiniAppMenu(public, server.local, server.health, allowed, bot.set_miniapp_menu)
+            if allowed:
+                def set_origin(origin):
+                    server.public = origin
+
+                bot.miniapp_menu = MiniAppMenu(
+                    public, server.local, server.health, allowed, bot.set_miniapp_menu,
+                    url_file=url_file, set_origin=set_origin,
+                )
             bot.serve()
     except OSError:
         raise SystemExit(f"Не удалось запустить Mini App на 127.0.0.1:{port}.") from None

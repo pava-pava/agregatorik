@@ -5,6 +5,15 @@ from dataclasses import dataclass
 from threading import Event, Thread
 from urllib import request
 
+from .miniapp import https_origin
+
+
+def health_at(origin):
+    url = origin + "/healthz"
+    probe = request.Request(url, headers={"Accept": "application/json"})
+    with request.urlopen(probe, timeout=4) as response:
+        return json.loads(response.read(1024)) if response.geturl() == url else None
+
 
 @dataclass(frozen=True)
 class WebAppLink:
@@ -12,26 +21,31 @@ class WebAppLink:
 
 
 class MiniAppMenu:
-    def __init__(self, public, local, health, allowed, api):
-        self.public, self.local = public, local
+    def __init__(self, public, local, health, allowed, api, *, url_file=None, set_origin=None):
+        self.fixed_url, self.local = public, local
+        self.url_file, self.set_origin = url_file, set_origin
+        self.public = ""
         self.health, self.allowed, self.api = health, allowed, api
-        self.ready = False
         self.applied = {}
         self.stop_event = Event()
         self.worker = Thread(target=self.watch, daemon=True)
 
     def check(self, origin):
-        url = origin + "/healthz"
-        probe = request.Request(url, headers={"Accept": "application/json", "ngrok-skip-browser-warning": "1"})
-        with request.urlopen(probe, timeout=4) as response:
-            return response.geturl() == url and json.loads(response.read(1024)) == self.health
+        return health_at(origin) == self.health
 
     def reconcile(self):
+        desired = ""
         try:
-            self.ready = self.check(self.local) and self.check(self.public)
+            candidate = self.fixed_url
+            if not candidate and self.url_file:
+                candidate = https_origin(self.url_file.read_text(encoding="utf-8"))
+            if candidate and self.check(self.local) and self.check(candidate):
+                desired = candidate
         except (OSError, ValueError):
-            self.ready = False
-        desired = self.public if self.ready else ""
+            pass
+        if self.set_origin:
+            self.set_origin(desired or None)
+        self.public = desired
         for owner in self.allowed:
             if self.applied.get(owner) != desired:
                 try:

@@ -15,6 +15,7 @@ from agregatorik.miniapp import https_origin, miniapp_server
 from agregatorik.miniapp_auth import APIError
 from agregatorik.miniapp_menu import MiniAppMenu
 from agregatorik.storage import Lists
+from agregatorik.tunnelhunt import write_origin
 
 
 TOKEN = "1:testing-token"
@@ -114,6 +115,34 @@ class MiniAppTests(unittest.TestCase):
             self.assertIn("Продолжить в чате", markup[1][0]["text"])
             menu.reconcile()
             self.assertEqual(bot.api.call_args.kwargs["menu_button"], {"type": "default"})
+
+    def test_external_tunnel_can_be_replaced_without_restarting_the_server(self):
+        publication = Path(self.db.path).with_name("public-url.txt")
+        telegram = Mock()
+        menu = MiniAppMenu(
+            None, self.server.local, self.server.health, {123}, telegram,
+            url_file=publication, set_origin=lambda origin: setattr(self.server, "public", origin),
+        )
+        first = "https://first.tunnelhunt.ru"
+        second = "https://another-provider.example"
+        with patch.object(menu, "check", side_effect=lambda url: url != second):
+            write_origin(publication, first)
+            menu.reconcile()
+            telegram.assert_called_once_with(123, first)
+            self.assertEqual(self.server.public, first)
+            write_origin(publication, second)
+            menu.reconcile()
+            telegram.assert_called_with(123, "")
+            self.assertIsNone(self.server.public)
+        with patch.object(menu, "check", return_value=True):
+            menu.reconcile()
+            telegram.assert_called_with(123, second)
+            self.assertEqual(self.api("POST", "/api/session", {"initData": signed(123)}, origin=first)[0], 403)
+            self.assertEqual(self.api("POST", "/api/session", {"initData": signed(123)}, origin=second)[0], 200)
+            publication.unlink()
+            menu.reconcile()
+            self.assertIsNone(self.server.public)
+            telegram.assert_called_with(123, "")
 
     def test_public_origin_rejects_path_credentials_and_http(self):
         self.assertEqual(https_origin("https://pilot.example/"), "https://pilot.example")
