@@ -135,3 +135,18 @@ python -m research.report --enrich
 ## Устройство программы
 
 В `agregatorik` модуль `stores` отвечает за транспорт MCP и форматы магазинов, `model` за интерпретацию текста и расчёты в копейках, `service` за параллельный поиск и проверку штрихкода. Модуль `chat` хранит состояние диалога, `__main__` обслуживает Telegram и консоль. Для другого интерфейса можно использовать `Market.compare`, `Market.identical` и `Market.share` без Telegram.
+
+## Сайт: локальная версия в разработке
+
+Для отдельного окружения сайта из корня проекта:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-site.txt
+.\.venv\Scripts\python.exe manage.py migrate
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8090
+```
+
+Откройте http://127.0.0.1:8090/. Сайт сохраняет список и адрес в отдельной базе `.local/site.sqlite` и показывает распознанные строки. Новая покупка сохраняет предыдущую в базе, но экран возврата к предыдущим покупкам ещё не готов. Вход, сравнение магазинов и передача корзины не реализованы. Гостевой черновик доступен только в том браузере, где он создан. Настройки предназначены исключительно для локальной разработки.
+
+Проверка сайта: `.\.venv\Scripts\python.exe manage.py test storefront --pattern="case_*.py"`.
