@@ -126,11 +126,12 @@ class Chat:
             "Это подбор по описанию, марки и фасовки могут отличаться. ВкусВилл показывает общий каталог без проверки наличия по адресу."
         )
         for basket in self.baskets:
-            missing = [need.query for i, need in enumerate(basket.needs) if not basket.at(i)]
+            missing = [need.query for i, need in enumerate(basket.needs) if not basket.at(i) and i not in basket.errors]
             if missing:
-                lines.append(basket.store + " · не подобраны " + ", ".join(missing))
+                lines.append(basket.store + " · не найдены подходящие товары для «" + "», «".join(missing) + "»")
             if basket.errors:
-                lines.append(basket.store + " · " + ", ".join(set(basket.errors.values())))
+                reasons = ", ".join(dict.fromkeys(basket.errors.values()))
+                lines.append(f"{basket.store} · не удалось проверить {len(basket.errors)} поз. ({reasons})")
         return Reply(
             "\n\n".join(lines),
             [
@@ -150,7 +151,7 @@ class Chat:
         for i, n in enumerate(b.needs):
             p = b.at(i)
             lines.append(
-                f"{i + 1}. {n.label()}\n" + (p.describe() if p else b.errors.get(i, "Не найдено"))
+                f"{i + 1}. {n.label()}\n" + (p.describe() if p else self.unavailable(b, i))
             )
         keys = [[self.button("Изменить подбор", "lines"), self.button("К сравнению", "back")]]
         if not b.issue:
@@ -167,19 +168,31 @@ class Chat:
         for i, n in enumerate(a.needs):
             x, y = a.at(i), b.at(i)
             same = bool(x and y and x.ean and x.ean == y.ean)
-            prices = "  /  ".join(rub(p.cost) if p else "—" for p in (x, y))
-            rows.append(f"{i + 1}. {n.label()}\n{prices}" + (" · один штрихкод" if same else ""))
+            prices = []
+            for p, basket in ((x, a), (y, b)):
+                if p is None:
+                    prices.append("Не проверено" if i in basket.errors else "Не найдено")
+                else:
+                    prices.append(rub(p.cost) if p.cost is not None else "Цена не подтверждена")
+            rows.append(f"{i + 1}. {n.label()}\n" + "  /  ".join(prices) + (" · один штрихкод" if same else ""))
             keys.append(self.button(f"{i + 1} · {n.query[:13]}", f"line:{i}"))
         return Reply(
             "\n\n".join(rows),
             [keys[i : i + 2] for i in range(0, len(keys), 2)] + [[self.button("Назад", "back")]],
         )
 
+    @staticmethod
+    def unavailable(basket, i):
+        if i in basket.errors:
+            return f"Не удалось проверить ({basket.errors[i]})"
+        return "Подходящего варианта нет"
+
     def line(self, i):
         lines = [self.baskets[0].needs[i].label()]
         reviewing = bool(self.review)
         if reviewing:
             lines.append("Выберите вариант в каждом магазине. Галочкой отмечен текущий выбор.")
+            lines.append(f"Чтобы уточнить эту строку, отправьте /edit {i + 1} и новый запрос.")
         keys = []
         for j, b in enumerate(self.baskets):
             lines.append("\n" + b.store)
@@ -193,7 +206,7 @@ class Chat:
             if choices:
                 keys.append(choices if reviewing else [self.button(b.store, f"view:{j}"), *choices])
             else:
-                lines.append(b.errors.get(i, "Подходящего варианта нет"))
+                lines.append(self.unavailable(b, i))
         if reviewing:
             if len(self.review) > 1:
                 keys.append([self.button("Следующая позиция", "accept")])

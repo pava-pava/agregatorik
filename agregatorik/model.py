@@ -5,6 +5,7 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from .stores import LENTA, VV, StoreError
@@ -13,6 +14,9 @@ NUM = r"\d+(?:[.,]\d+)?"
 UNITS = r"килограмм(?:а|ов)?|кг|грамм(?:а|ов)?|гр?|миллилитр(?:а|ов)?|мл|литр(?:а|ов)?|л|штук[аи]?|шт|пач(?:ка|ки|ек)|упаков(?:ка|ки|ок)|уп|бутыл(?:ка|ки|ок)"
 AMOUNT = re.compile(rf"(?<![\w.,])({NUM})\s*({UNITS})\b\.?", re.IGNORECASE)
 PACK = re.compile(rf"(?:(\d+)\s*[*хx×]\s*)?({NUM})\s*(кг|мл|шт|гр?|л)\b", re.IGNORECASE)
+QUANTITY_PROMO = re.compile(
+    rf"при покупке от ({NUM}) (кг|г|шт)(?: по (\d{{1,2}})\.(\d{{1,2}}))?(?: только онлайн)?"
+)
 WORDS = {
     "один": 1,
     "одна": 1,
@@ -107,6 +111,7 @@ GENITIVE = {
     "моркови": "морковь",
     "хлеба": "хлеб",
     "сахара": "сахар",
+    "чеснока": "чеснок",
     "риса": "рис",
     "гречки": "гречка",
     "макарон": "макароны",
@@ -146,6 +151,8 @@ def parse(text):
                 q = (q[: match.start()] + q[match.end() :]).strip()
             elif q in DEFAULT_KG:
                 amount, unit = 1000, "г"
+            elif q == "чеснок":
+                amount, unit = 100, "г"
             elif q.startswith("яйц"):
                 amount, unit = 10, "шт"
             else:
@@ -181,6 +188,10 @@ SYN = {
     "бананы": {"банан", "бананы"},
     "яблоко": {"яблоки", "яблоко"},
 }
+SPECIAL_TYPES = {
+    "сахар": (("ванил",), ("кокосов",), ("тростников", "демерар"), ("рафинад", "кусков"), ("пудр",)),
+    "чеснок": (("сушен", "молот", "измельчен", "гранулирован", "порош", "мельниц"), ("маринован",)),
+}
 
 
 def relevant(query, name):
@@ -194,6 +205,12 @@ def relevant(query, name):
         return False
     if wanted[0] in DEFAULT_KG and words[0] not in SYN.get(wanted[0], {wanted[0]}):
         return False
+    if category := next((word for word in wanted if word in SPECIAL_TYPES), None):
+        for prefixes in SPECIAL_TYPES[category]:
+            if any(w.startswith(prefixes) for w in words) and not any(w.startswith(prefixes) for w in wanted):
+                return False
+        if wanted[0] == category and words[0] not in wanted:
+            return False
     if wanted[0] in {"йогурт", "ряженка", "творог", "молоко", "кефир", "сливки", "сметана", "сыр"}:
         extras = {
             "детский",
@@ -224,18 +241,51 @@ class Offer:
     pid: int
     name: str
     count: float
-    cost: int
+    cost: int | None
     amount: int
     unit: str
     stock: float | None
     weighted: bool = False
     ean: str = ""
+    promotion: str = ""
 
     def describe(self):
         scale = 1000 if self.unit in ("г", "мл") else 1
-        rate = round(self.cost * scale / self.amount)
         qty = f"{self.count:g} × " if self.count > 1 and not self.weighted else ""
-        return f"{qty}{self.name[:78]} · {size(self.amount, self.unit)} · {rub(self.cost)} ({rub(rate)}/{LABEL[self.unit]})"
+        if self.cost is None:
+            price = "цена не подтверждена"
+        else:
+            rate = round(self.cost * scale / self.amount)
+            price = f"{rub(self.cost)} ({rub(rate)}/{LABEL[self.unit]})"
+        condition = f" · {self.promotion[:64]}" if self.promotion else ""
+        return f"{qty}{self.name[:78]} · {size(self.amount, self.unit)} · {price}{condition}"
+
+
+def vv_price(price, count, weighted):
+    current = price["current"]
+    condition = " ".join(html.unescape(price.get("discount_info") or "").split())
+    if not condition:
+        if current and price.get("old") and price["old"] > current:
+            return None, "Магазин не указал условия скидки"
+        return current, ""
+    match = QUANTITY_PROMO.fullmatch(norm(condition))
+    if not match:
+        return None, condition
+    threshold, unit, day, month = match.groups()
+    if day:
+        today = datetime.now(timezone(timedelta(hours=3))).date()
+        try:
+            year = today.year + (today.month == 12 and int(month) == 1)
+            if today > today.replace(year=year, month=int(month), day=int(day)):
+                return None, condition
+        except ValueError:
+            return None, condition
+    if weighted != (unit != "шт"):
+        return None, condition
+    minimum = Decimal(threshold.replace(",", "."))
+    if unit == "г":
+        minimum /= 1000
+    return (current if Decimal(str(count)) >= minimum else None), condition
 
 
 def offer(store, need, row):
@@ -298,16 +348,20 @@ def offer(store, need, row):
         amount = per * count
     if (stock is not None and count > stock) or (vv and count > 40):
         return None
+    promotion = ""
+    if vv:
+        price, promotion = vv_price(row["price"], count, weighted)
     return Offer(
         row["id"],
         name,
         count,
-        kopecks(Decimal(str(price)) * Decimal(str(count))),
+        None if price is None else kopecks(Decimal(str(price)) * Decimal(str(count))),
         amount,
         unit,
         stock,
         weighted,
         row.get("ean", ""),
+        promotion,
     )
 
 
@@ -332,7 +386,7 @@ def options(store, need, items, details):
             out.append(candidate)
     if failed and not out:
         raise StoreError("нет данных о фасовке")
-    return sorted(out, key=lambda a: (a.cost, a.amount))[:5]
+    return sorted(out, key=lambda a: (a.cost is None, a.cost or 0, a.amount))[:5]
 
 
 @dataclass
@@ -353,7 +407,7 @@ class Basket:
 
     @property
     def subtotal(self):
-        return sum(p.cost for p in self.selected)
+        return sum(p.cost for p in self.selected if p.cost is not None)
 
     @property
     def quantities(self):
@@ -373,6 +427,8 @@ class Basket:
             for p in self.selected
         ):
             return "превышено доступное количество"
+        if any(p.cost is None for p in self.selected):
+            return "часть цен не подтверждена"
         if self.fees and self.subtotal < self.fees[2]:
             return f"до минимума ещё {rub(self.fees[2] - self.subtotal)}"
         return ""
@@ -386,6 +442,10 @@ class Basket:
     def summary(self):
         label = f"{self.store} · {len(self.selected)}/{len(self.needs)}"
         if self.issue:
+            if not any(p.cost is not None for p in self.selected):
+                return f"{label} · {self.issue}"
+            if any(p.cost is None for p in self.selected):
+                return f"{label} · {self.issue}\nПо известным ценам {rub(self.subtotal)}"
             return f"{label} · {self.issue}\nНайдено на {rub(self.subtotal)}"
         if self.total is None:
             return f"{label} · товары {rub(self.subtotal)}"

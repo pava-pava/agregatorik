@@ -21,7 +21,7 @@ class Market:
                 if "москва" not in self.place.lower():
                     raise StoreError("проверьте московский адрес")
             except (StoreError, KeyError, AttributeError, TypeError) as exc:
-                self.place = "Проверьте адрес"
+                self.sid, self.place = None, ""
                 reason = str(exc) if isinstance(exc, StoreError) else "ошибка адреса магазина"
                 basket.errors = dict.fromkeys(range(len(needs)), reason)
                 basket.choices = [[] for _ in needs]
@@ -38,6 +38,7 @@ class Market:
                 if isinstance(exc, StoreError) and (
                     str(exc).startswith("HTTP") or "соединения" in str(exc)
                 ):
+                    basket.errors.update(dict.fromkeys(range(i + 1, len(needs)), str(exc)))
                     basket.choices.extend([] for _ in needs[i:])
                     break
             basket.choices.append(choices)

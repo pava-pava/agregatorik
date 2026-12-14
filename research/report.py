@@ -84,7 +84,9 @@ def replay():
                 basket = Basket(
                     store, needs, [options(store, n, rows[n.query], get_detail) for n in needs]
                 )
-                totals.append(f"{rub(basket.subtotal)} ({len(basket.selected)}/5)")
+                unpriced = sum(p.cost is None for p in basket.selected)
+                note = f", без подтверждённой цены: {unpriced}" if unpriced else ""
+                totals.append(f"{rub(basket.subtotal)} ({len(basket.selected)}/5{note})")
                 columns.append(
                     [
                         p.describe().replace("|", "/")

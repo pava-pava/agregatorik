@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -101,6 +102,56 @@ class ModelTests(unittest.TestCase):
         card = dict(LROW, priceRegular=125, priceType="card")
         self.assertEqual(offer(LENTA, MILK, card).cost, 25000)
         self.assertEqual(offer(LENTA, MILK, dict(card, priceType="promo")).cost, 19998)
+
+    def test_quantity_promotion_at_weight_threshold(self):
+        row = dict(
+            VROW, id=70502, name="Мандарины мини", unit="кг",
+            price={"current": 317, "old": 345, "discount_info": "При покупке от 0.6 кг"},
+        )
+        below = offer(VV, Need("мандарины мини", 500, "г"), row)
+        exact = offer(VV, Need("мандарины мини", 600, "г"), row)
+        self.assertIsNone(below.cost)
+        self.assertIn("При покупке от 0.6 кг", below.describe())
+        self.assertEqual(exact.cost, 19020)
+        basket = Basket(VV, [Need("мандарины мини", 500, "г")], [[below]], fees=(0, 0, 0))
+        self.assertIsNone(basket.total)
+        self.assertIn("цен не подтверждена", basket.summary())
+
+    def test_package_promotion_and_unknown_requirements(self):
+        row = dict(VROW, price={"current": 65, "old": 77, "discount_info": "При покупке от 2 шт только онлайн"})
+        self.assertIsNone(offer(VV, Need("молоко", 1, "уп"), row).cost)
+        self.assertEqual(offer(VV, Need("молоко", 2, "уп"), row).cost, 13000)
+        row["price"]["discount_info"] = "По карте лояльности"
+        self.assertIsNone(offer(VV, Need("молоко", 2, "уп"), row).cost)
+
+    def test_expired_promotion_does_not_apply(self):
+        row = dict(VROW, price={"current": 65, "old": 77, "discount_info": "При покупке от 2 шт по 16.12"})
+        with patch("agregatorik.model.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 16)
+            self.assertEqual(offer(VV, Need("молоко", 2, "уп"), row).cost, 13000)
+            clock.now.return_value = datetime(2026, 12, 17)
+            self.assertIsNone(offer(VV, Need("молоко", 2, "уп"), row).cost)
+
+    def test_special_product_types_require_explicit_request(self):
+        sugar = dict(VROW, id=50, name="Сахар Dr. Bakers ванильный, 15 г", price={"current": 65})
+        plain = dict(VROW, id=51, name="Сахар-песок, 1 кг", price={"current": 93})
+        self.assertEqual([p.pid for p in options(VV, Need("сахар", 1, "уп"), [sugar, plain], None)], [51])
+        self.assertTrue(relevant("ванильный сахар", sugar["name"]))
+        self.assertFalse(relevant("чеснок", "Чеснок сушёный молотый"))
+        self.assertTrue(relevant("чеснок сушёный", "Чеснок сушёный молотый"))
+        self.assertEqual(parse("чеснок"), [Need("чеснок", 100, "г")])
+
+    def test_milk_alternatives_respect_fat_content_and_volume(self):
+        rows = [
+            dict(VROW, id=50, name="Молоко 2,5%, 1 л", price={"current": 55}),
+            dict(VROW, id=51, name="Молоко 3,2%, 450 мл", price={"current": 55}),
+            dict(VROW, id=52, name="Молоко 3,2%, 1400 г", price={"current": 100}),
+            VROW,
+        ]
+        candidates = options(VV, Need("молоко 3,2%", 1000, "мл"), rows, None)
+        self.assertEqual([(p.pid, p.count, p.amount, p.cost) for p in candidates], [
+            (VROW["id"], 1, 1000, 10500), (51, 3, 1350, 16500),
+        ])
 
     def test_weight_quanta_and_limits(self):
         n = Need("огурцы", 550, "г")
@@ -258,6 +309,10 @@ class BotTests(unittest.TestCase):
         self.c.message("молоко,хлеб,сыр")
         self.v.search.assert_called_once()
         self.assertEqual(len(self.c.baskets[1].choices), 3)
+        self.assertEqual(self.c.baskets[1].errors, dict.fromkeys(range(3), "HTTP 429"))
+        summary = self.click("accept").text
+        self.assertIn("ВкусВилл · не удалось проверить 3 поз. (HTTP 429)", summary)
+        self.assertIn("Лента · не найдены подходящие товары", summary)
 
     def test_approved_change_invalidates_old_keyboard(self):
         old = self.c.version
