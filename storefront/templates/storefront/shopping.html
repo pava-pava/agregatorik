@@ -7,7 +7,7 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=2">
 </head>
 <body>
   <header class="container">
@@ -81,6 +81,7 @@
           </div>
         </dl>
         <p>После подключения магазинов здесь появятся цены. Наличие, стоимость доставки и сборы нужно будет проверить у продавца.</p>
+        <p><a href="{% url 'demo' %}">Посмотреть пример сравнения</a></p>
       </section>
 
       {% if previous %}

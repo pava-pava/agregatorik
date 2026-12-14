@@ -1,0 +1,25 @@
+"""A fixed demonstration; no retailer network access or share links."""
+from agregatorik.model import Basket, Need, Offer
+from agregatorik.stores import LENTA, VV
+
+
+def example():
+    needs = [Need("молоко", 2000, "мл"), Need("яйца", 10, "шт"),
+             Need("бананы", 1000, "г"), Need("творог", 2, "уп"), Need("хлеб", 1, "уп")]
+    def item(pid, name, count, price, amount, unit):
+        return [Offer(pid, name, count, price, amount, unit, None)]
+    lenta = Basket(LENTA, needs, [
+        item(1, "Молоко, 1 л", 2, 24000, 2000, "мл"),
+        item(2, "Яйца, 10 шт", 1, 18000, 10, "шт"),
+        item(3, "Бананы", 1, 20000, 1000, "г"),
+        item(4, "Творог, упаковка", 2, 34000, 2, "уп"),
+        item(5, "Хлеб, упаковка", 1, 28000, 1, "уп"),
+    ])
+    vv = Basket(VV, needs, [
+        item(11, "Молоко, 1 л", 2, 22000, 2000, "мл"),
+        item(12, "Яйца, 10 шт", 1, 17000, 10, "шт"),
+        [],
+        item(14, "Творог, упаковка", 2, 35000, 2, "уп"),
+        item(15, "Хлеб, упаковка", 1, 23000, 1, "уп"),
+    ])
+    return needs, lenta, vv

@@ -2,7 +2,8 @@ import uuid
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
-from agregatorik.model import parse, split_list
+from agregatorik.model import parse, split_list, rub
+from .demo import example
 from .models import Purchase
 
 
@@ -61,3 +62,10 @@ def resume_purchase(request, purchase_id):
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
     request.session["site_purchase"] = purchase.pk
     return redirect("home")
+
+
+@require_GET
+def demo(request):
+    needs, lenta, vv = example()
+    rows = [(need.label(), lenta.at(i), vv.at(i)) for i, need in enumerate(needs)]
+    return render(request, "storefront/demo.html", {"rows": rows, "lenta": lenta, "vv": vv, "lenta_sum": rub(lenta.subtotal), "vv_sum": rub(vv.subtotal)})

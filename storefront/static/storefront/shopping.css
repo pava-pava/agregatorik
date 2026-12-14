@@ -129,3 +129,12 @@ footer { padding-block: 20px; }
   .state { margin-top: var(--space-2xs); }
   .saved-row { flex-wrap: wrap; }
 }
+
+.demo-page { display:block; }
+.demo-content { max-width: 62rem; }
+.demo-summary, .demo-offers { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-md); }
+.demo-summary { margin-block:var(--space-xl); }
+.demo-summary section, .demo-rows article { border-top:1px solid var(--color-ink); padding-block:var(--space-md); }
+.demo-rows article h3 { margin-bottom:var(--space-xs); }
+.demo-content > p { margin-block:var(--space-md); }
+@media (max-width: 40rem) { .demo-summary, .demo-offers { grid-template-columns:1fr; } }

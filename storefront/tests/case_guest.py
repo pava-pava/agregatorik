@@ -45,3 +45,15 @@ class GuestPurchaseTests(TestCase):
         first.refresh_from_db()
         self.assertEqual(first.text, "молоко 3 л")
         self.assertContains(c.get("/"), "Мира 1")
+
+class DemoTests(TestCase):
+    def test_incomplete_basket_not_presented_as_cheaper(self):
+        c = Client()
+        page = c.get("/demo/")
+        self.assertContains(page, "Демонстрационные данные")
+        self.assertContains(page, "1240 ₽")
+        self.assertContains(page, "Найдено на 970 ₽")
+        self.assertContains(page, "Не найдено")
+        self.assertNotContains(page, "Дешевле")
+        self.assertContains(page, "перейти к продавцу нельзя")
+        self.assertEqual(Purchase.objects.count(), 0)
