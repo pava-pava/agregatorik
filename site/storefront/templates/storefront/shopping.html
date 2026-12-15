@@ -7,8 +7,8 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=17">
-  <script defer src="{% static 'storefront/shopping.js' %}?v=10"></script>
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=20">
+  <script defer src="{% static 'storefront/shopping.js' %}?v=12"></script>
 </head>
 <body>
   <header class="container">
@@ -29,7 +29,7 @@
         </div>
         <textarea id="text" name="text" maxlength="4000" rows="5" aria-describedby="list-hint quantities list-error list-line-errors"{% if list_error or list_line_errors %} aria-invalid="true"{% endif %}
           placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ form_text }}</textarea>
-        <p id="quantities">Добавьте каждый продукт с новой строки.</p><button class="add-line" type="button" id="add-line" hidden>+ Добавить продукт</button>
+        <p id="quantities">Добавьте каждый продукт с новой строки.</p><div class="product-input-actions"><button class="add-line" type="button" id="add-line" hidden>+ Добавить продукт</button><button type="button" id="catalog-open">Найти товар</button></div>
         {% if list_error %}<p id="list-error" class="form-error" role="alert">{{ list_error }}</p>{% else %}<span id="list-error" hidden></span>{% endif %}
         {% if list_line_errors %}<ul id="list-line-errors" class="form-errors" aria-label="Ошибки списка" role="alert">{% for item in list_line_errors %}<li>Строка {{ item.line }}: {{ item.message }}</li>{% endfor %}</ul>{% else %}<span id="list-line-errors" hidden></span>{% endif %}
         <div class="field-title">
@@ -154,6 +154,19 @@
     {% if address_book_error %}<p role="alert" class="form-error">{{ address_book_error }}</p>{% endif %}
     <div class="address-book-add"><label>Улица и дом<input form="purchase-editor" name="new_address" maxlength="200" placeholder="Тверская, 13" value="{{ address_form_new }}"></label><label>Название<input form="purchase-editor" name="label" maxlength="40" value="{{ address_form_label }}"></label><div class="address-book-actions"><button form="purchase-editor" formnovalidate type="submit" name="intent" value="save_address" formaction="{% url 'home' %}">Добавить адрес</button><button type="button" id="address-book-close">Закрыть</button></div></div>
     <dialog id="delete-address-confirm" data-dismiss-on-backdrop aria-labelledby="delete-address-title"><h3 id="delete-address-title">Удалить адрес?</h3><p>Удалить «<span id="delete-address-label"></span>» из адресной книги?</p><div class="address-book-actions"><button form="purchase-editor" formnovalidate type="submit" id="delete-address-confirm-submit" name="delete_address" value="" formaction="{% url 'home' %}">Удалить</button><button type="button" id="delete-address-confirm-cancel" autofocus>Отмена</button></div></dialog>
+  </dialog>
+  <dialog id="catalog-dialog" data-dismiss-on-backdrop aria-labelledby="catalog-title" aria-describedby="catalog-note">
+    <div class="catalog-heading"><h2 id="catalog-title">Найти товар</h2><button type="button" id="catalog-close">Закрыть</button></div>
+    <p id="catalog-note">Демонстрационный каталог. Цены вымышлены.</p>
+    <label for="catalog-search">Поиск по названию</label><input id="catalog-search" type="search" autocomplete="off" placeholder="Например, молоко">
+    <div class="catalog-categories" role="group" aria-label="Быстрые категории">{% for key, label in catalog_categories %}<button type="button" data-catalog-category="{{ key }}" aria-pressed="{% if key == 'all' %}true{% else %}false{% endif %}">{{ label }}</button>{% endfor %}</div>
+    <p id="catalog-count" role="status" aria-live="polite"></p>
+    <div id="catalog-results">
+      {% for item in catalog %}<article class="catalog-product" data-catalog-product data-category="{{ item.category }}" data-search="{{ item.name }} {{ item.pack }} {{ item.keywords }}">
+        <span class="catalog-product-image catalog-product-image--{{ item.id }}" aria-hidden="true"></span><div class="catalog-product-info"><h3>{{ item.name }}</h3><p>{{ item.pack }}</p><strong>{{ item.price }}</strong><button type="button" data-add-product="{{ item.name }} {{ item.pack }}" aria-label="Добавить {{ item.name }} {{ item.pack }} в список">Добавить в список</button><span data-product-add-status role="status" aria-live="polite"></span></div>
+      </article>{% endfor %}
+    </div>
+    <p id="catalog-empty" hidden role="status">Товары не найдены. Уточните запрос.</p>
   </dialog>
 
   <footer class="container">Agregatorik. Локальная версия в разработке</footer>

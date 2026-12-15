@@ -1,5 +1,7 @@
 import hashlib
 from django.test import TestCase, Client
+from agregatorik.model import parse
+from storefront.catalog import CATALOG
 from storefront.models import Purchase, PurchaseConflict
 
 
@@ -15,6 +17,21 @@ def post_home(client, address, text, intent=None, follow=False):
 
 
 class GuestPurchaseTests(TestCase):
+    def test_demo_catalog_lines_keep_name_and_packaging_parser_compatible(self):
+        expected = [
+            ('молоко', 930, 'мл'), ('молоко', 1000, 'мл'),
+            ('яйца куриные', 10, 'шт'), ('бананы', 1000, 'г'),
+            ('хлеб пшеничный', 1, 'уп'), ('гречка ядрица', 800, 'г'),
+        ]
+        self.assertEqual(len(CATALOG), 6)
+        for item, want in zip(CATALOG, expected):
+            needs = parse(f"{item['name']} {item['pack']}")
+            self.assertEqual(len(needs), 1)
+            self.assertEqual((needs[0].query, needs[0].amount, needs[0].unit), want)
+        page = Client().get('/')
+        self.assertContains(page, 'data-search="Молоко 930 мл молочное"')
+        self.assertContains(page, 'data-search="Гречка ядрица 800 г бакалея"')
+
     def test_guest_address_book_preserves_list_and_is_session_scoped(self):
         client = Client()
         post_home(client, "Тверская 13", "молоко 1 л")
