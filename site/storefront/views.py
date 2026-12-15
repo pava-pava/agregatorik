@@ -154,7 +154,13 @@ def home(request):
             action = "select_address"
         elif primary_choice:
             action = "set_primary"
-        if action in ("save_address", "select_address", "set_primary"):
+        renamed_address = request.POST.get("rename_address", "")
+        deleted_address = request.POST.get("delete_address", "")
+        if renamed_address:
+            action = "rename_address"
+        elif deleted_address:
+            action = "delete_address"
+        if action in ("save_address", "select_address", "set_primary", "rename_address", "delete_address"):
             address_book = request.session.get("site_addresses", [])
             text = request.POST.get("text", "")[:4000]
             current_address = request.POST.get("address", "")[:200].strip()
@@ -183,9 +189,23 @@ def home(request):
                     primary_address = chosen
                 request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
                 return redirect("home")
+            elif action == "rename_address":
+                for item in address_book:
+                    if item.get("address") == renamed_address:
+                        item["label"] = request.POST.get(f"rename_label_{renamed_address}", "").strip()[:40] or item["address"]
+                        request.session["site_addresses"] = address_book
+                        break
+                request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
+                return redirect("home")
+            elif action == "delete_address":
+                request.session["site_addresses"] = [item for item in address_book if item.get("address") != deleted_address]
+                if request.session.get("site_primary_address") == deleted_address:
+                    request.session["site_primary_address"] = ""
+                request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
+                return redirect("home")
             if action != "set_primary" and current_address:
                 form_text, form_address = text, current_address
-            if action == "save_address" and not address_book_error and not request.session.get("site_primary_address"):
+            if action == "save_address" and not address_book_error and "site_primary_address" not in request.session:
                 request.session["site_primary_address"] = current_address
                 primary_address = current_address
             if address_book_error:

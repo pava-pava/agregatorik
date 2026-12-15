@@ -1,9 +1,24 @@
 const addLine = document.getElementById("add-line");
 const list = document.getElementById("text");
 const addressDialog = document.getElementById("address-book");
+const deleteDialog = document.getElementById("delete-address-confirm");
 document.getElementById("address-book-button")?.addEventListener("click", () => addressDialog?.showModal());
 document.getElementById("address-book-open")?.addEventListener("click", (event) => { if (addressDialog?.showModal) { event.preventDefault(); addressDialog.showModal(); } });
 document.getElementById("address-book-close")?.addEventListener("click", () => addressDialog?.close());
+document.querySelectorAll("[data-delete-address]").forEach((button) => button.addEventListener("click", () => {
+  document.getElementById("delete-address-label").textContent = button.dataset.deleteLabel;
+  document.getElementById("delete-address-confirm-submit").value = button.dataset.deleteAddress;
+  deleteDialog?.showModal();
+}));
+document.getElementById("delete-address-confirm-cancel")?.addEventListener("click", () => deleteDialog?.close());
+document.querySelectorAll(".address-rename input").forEach((input) => input.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  const submit = input.closest(".address-rename")?.querySelector('button[name="rename_address"]');
+  if (submit && input.form) {
+    event.preventDefault();
+    input.form.requestSubmit(submit);
+  }
+}));
 if (addressDialog?.dataset.error === "true") addressDialog.showModal();
 const addressScrollKey = "agregatorik-address-scroll";
 document.getElementById("purchase-editor")?.addEventListener("submit", (event) => {

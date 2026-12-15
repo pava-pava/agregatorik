@@ -38,7 +38,9 @@ class GuestPurchaseTests(TestCase):
         self.assertContains(page, 'action="#result"')
         self.assertContains(page, 'name="select_address"')
         self.assertContains(page, 'name="set_primary"')
-        self.assertEqual(page.content.count(b'formaction="/"'), 3)
+        self.assertContains(page, 'name="rename_address"')
+        self.assertContains(page, 'data-delete-address="Мира, 1"')
+        self.assertContains(page, 'id="delete-address-confirm-cancel" autofocus')
         self.assertContains(page, 'class="brand-home" href="/"')
         comparison = client.get(f'/purchases/{purchase.pk}/comparison/')
         self.assertContains(comparison, 'class="brand-home" href="/"')
@@ -68,6 +70,47 @@ class GuestPurchaseTests(TestCase):
         page = client.post('/', {'intent': 'save_address', 'new_address': 'Мира, 1', 'label': 'Работа', 'address': '', 'text': 'молоко 1 л'})
         self.assertFalse(Purchase.objects.exists())
         self.assertEqual(len(client.session['site_addresses']), 1)
+
+    def test_address_book_rename_delete_keeps_purchase_and_clears_primary(self):
+        client = Client()
+        post_home(client, 'Мира, 1', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        session = client.session
+        session['site_addresses'] = [
+            {'address': 'Мира, 1', 'label': 'Дом'},
+            {'address': 'Ленина, 2', 'label': 'Работа'},
+        ]
+        session['site_primary_address'] = 'Мира, 1'
+        session.save()
+        original = (purchase.address, purchase.text, purchase.revision)
+        data = {'purchase_id': purchase.pk, 'revision': purchase.revision, 'address': purchase.address, 'text': 'несохранённый список'}
+        response = client.post('/', {**data, 'rename_address': 'Мира, 1', 'rename_label_Мира, 1': 'Квартира'})
+        self.assertEqual(response.status_code, 302)
+        page = client.get('/')
+        self.assertContains(page, 'Москва · Квартира')
+        self.assertContains(page, 'несохранённый список')
+        self.assertEqual(client.session['site_addresses'][0]['label'], 'Квартира')
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), original)
+
+        response = client.post('/', {**data, 'text': 'текущий черновик', 'delete_address': 'Мира, 1'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(client.session.get('site_primary_address'), '')
+        page = client.get('/')
+        self.assertContains(page, 'Москва · Адрес')
+        self.assertContains(page, 'текущий черновик')
+        self.assertEqual([item['address'] for item in client.session['site_addresses']], ['Ленина, 2'])
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), original)
+
+        response = client.post('/', {**data, 'intent': 'save_address', 'new_address': 'Садовая, 3', 'label': 'После удаления', 'text': 'список после удаления'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(client.session.get('site_primary_address'), '')
+        self.assertEqual(client.session['site_addresses'][-1]['label'], 'После удаления')
+        client.post('/purchases/new/')
+        new_page = client.get('/')
+        self.assertEqual(new_page.context['form_address'], '')
+        self.assertEqual(client.session.get('site_primary_address'), '')
 
     def test_first_address_on_empty_guest_purchase_uses_prg_without_list_error(self):
         client = Client()

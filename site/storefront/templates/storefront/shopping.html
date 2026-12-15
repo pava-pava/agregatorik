@@ -7,8 +7,8 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=14">
-  <script defer src="{% static 'storefront/shopping.js' %}?v=3"></script>
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=17">
+  <script defer src="{% static 'storefront/shopping.js' %}?v=6"></script>
 </head>
 <body>
   <header class="container">
@@ -148,9 +148,12 @@
   <dialog id="address-book" aria-labelledby="address-book-title" data-error="{% if address_book_error %}true{% else %}false{% endif %}">
     <h2 id="address-book-title">Адреса в Москве</h2>
     {% for item in address_book %}<div class="saved-address"><div class="saved-address-info"><strong>{{ item.label }}</strong><span>{{ item.address }}</span></div>{% if form_address == item.address %}<span class="address-current">Текущий</span>{% endif %}
-      <div class="saved-address-actions">{% if primary_address == item.address %}<span class="address-primary">Основной</span>{% else %}<button form="purchase-editor" formnovalidate type="submit" name="set_primary" value="{{ item.address }}" formaction="{% url 'home' %}">Сделать основным</button>{% endif %}{% if form_address != item.address %}<button form="purchase-editor" formnovalidate type="submit" name="select_address" value="{{ item.address }}" formaction="{% url 'home' %}">Выбрать</button>{% endif %}</div></div>{% empty %}<p>Сохранённых адресов пока нет.</p>{% endfor %}
+      <div class="saved-address-actions">{% if primary_address == item.address %}<span class="address-primary">Основной</span>{% else %}<button form="purchase-editor" formnovalidate type="submit" name="set_primary" value="{{ item.address }}" formaction="{% url 'home' %}">Сделать основным</button>{% endif %}{% if form_address != item.address %}<button form="purchase-editor" formnovalidate type="submit" name="select_address" value="{{ item.address }}" formaction="{% url 'home' %}">Выбрать</button>{% endif %}
+        <details class="address-rename"><summary>Переименовать</summary><label>Название<input form="purchase-editor" name="rename_label_{{ item.address }}" maxlength="40" value="{{ item.label|default:item.address }}"></label><button form="purchase-editor" formnovalidate type="submit" name="rename_address" value="{{ item.address }}" formaction="{% url 'home' %}">Сохранить</button></details><button type="button" data-delete-address="{{ item.address }}" data-delete-label="{{ item.label|default:item.address }}">Удалить</button>
+      </div></div>{% empty %}<p>Сохранённых адресов пока нет.</p>{% endfor %}
     {% if address_book_error %}<p role="alert" class="form-error">{{ address_book_error }}</p>{% endif %}
     <div class="address-book-add"><label>Улица и дом<input form="purchase-editor" name="new_address" maxlength="200" placeholder="Тверская, 13" value="{{ address_form_new }}"></label><label>Название<input form="purchase-editor" name="label" maxlength="40" value="{{ address_form_label }}"></label><div class="address-book-actions"><button form="purchase-editor" formnovalidate type="submit" name="intent" value="save_address" formaction="{% url 'home' %}">Добавить адрес</button><button type="button" id="address-book-close">Закрыть</button></div></div>
+    <dialog id="delete-address-confirm" aria-labelledby="delete-address-title"><h3 id="delete-address-title">Удалить адрес?</h3><p>Удалить «<span id="delete-address-label"></span>» из адресной книги?</p><div class="address-book-actions"><button form="purchase-editor" formnovalidate type="submit" id="delete-address-confirm-submit" name="delete_address" value="" formaction="{% url 'home' %}">Удалить</button><button type="button" id="delete-address-confirm-cancel" autofocus>Отмена</button></div></dialog>
   </dialog>
 
   <footer class="container">Agregatorik. Локальная версия в разработке</footer>
