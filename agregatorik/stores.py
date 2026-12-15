@@ -83,14 +83,26 @@ class Client:
         data = self.call("storefront_resolve_store", address=address)
         for kind in ("super", "hyper", "econom"):
             for hub in data["hubs"]:
-                if hub["format"] == kind:
-                    return hub["aliasId"], data["addressUsed"]
+                if isinstance(hub, dict) and hub.get("format") == kind:
+                    alias_id = hub.get("aliasId")
+                    valid_string = isinstance(alias_id, str) and bool(alias_id.strip())
+                    valid_integer = isinstance(alias_id, int) and not isinstance(alias_id, bool)
+                    if not (valid_string or valid_integer):
+                        raise StoreError("не удалось подтвердить точку магазина")
+                    return alias_id, data["addressUsed"]
         raise StoreError("для этого адреса не найден продуктовый магазин")
 
     def search(self, query, store_id=None):
         if self.store == LENTA:
+            valid_store_id = (
+                type(store_id) is int
+                or isinstance(store_id, str) and bool(store_id.strip())
+            )
+            if not valid_store_id:
+                raise StoreError("не удалось подтвердить точку магазина")
             data = self.call("storefront_products_search", query=query, storeId=store_id, channel="lo")
-            if data.get("storeId") != store_id:
+            response_store_id = data.get("storeId")
+            if type(response_store_id) is not type(store_id) or response_store_id != store_id:
                 raise StoreError("сменился магазин")
         else:
             data = self.call(

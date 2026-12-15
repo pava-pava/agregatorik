@@ -1,4 +1,4 @@
-"""Adapter from saved list text to the shared two-store search service.
+"""Adapters from saved list text to the shared store search service.
 
 This module deliberately has no view, session, database, or logging integration.
 Each call owns a fresh Market so Lenta's resolved store cannot leak across requests.
@@ -15,6 +15,42 @@ from agregatorik.stores import LENTA, VV
 class LiveSearchResult:
     needs: tuple[Need, ...]
     baskets: dict[str, Basket]
+
+
+@dataclass(frozen=True)
+class LiveStoreSearchResult:
+    needs: tuple[Need, ...]
+    basket: Basket
+    resolved_address: str | None = None
+    store_id: str | int | None = None
+
+
+def search_store(text: str, store: str, *, address=None, market_factory=None) -> LiveStoreSearchResult:
+    """Search one network only, creating a new Market for this request.
+
+    The address is passed to the Lenta resolver only. VkusVill uses its public
+    catalog without an address, even when the caller has one available.
+    """
+    if store not in (LENTA, VV):
+        raise ValueError("неизвестная сеть")
+    needs = parse(text)
+    if store == LENTA and (not isinstance(address, str) or not address.strip()):
+        raise ValueError("для поиска в Ленте укажите адрес")
+
+    market = (market_factory or Market)()
+    if store == LENTA:
+        basket = market.search_store(store, needs, address=address.strip())
+    else:
+        basket = market.search_store(store, needs)
+    if not isinstance(basket, Basket) or basket.store != store:
+        raise RuntimeError("Market вернул некорректную корзину сети.")
+    resolved_address = None
+    store_id = None
+    if (store == LENTA and isinstance(market.place, str) and market.place.strip()
+            and market.sid is not None and str(market.sid).strip()):
+        resolved_address = market.place
+        store_id = market.sid
+    return LiveStoreSearchResult(tuple(needs), basket, resolved_address, store_id)
 
 
 def compare_list(text: str, address: str, *, market_factory=None) -> LiveSearchResult:

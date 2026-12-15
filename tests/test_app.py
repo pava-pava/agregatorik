@@ -205,6 +205,49 @@ class ModelTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
+    def test_resolve_accepts_existing_integer_ids_and_rejects_invalid_alias_ids(self):
+        client = Client(LENTA)
+        for alias_id in (1453, 7, "opaque-test-alias"):
+            data = {"hubs": [{"format": "super", "aliasId": alias_id}], "addressUsed": "Москва, Тверская"}
+            with self.subTest(alias_id=alias_id), patch.object(client, "call", return_value=data):
+                self.assertEqual(client.resolve("Тверская"), (alias_id, "Москва, Тверская"))
+
+        missing = object()
+        for alias_id in (missing, None, "", "  ", True, 7.0, {}, [], object()):
+            hub = {"format": "super"}
+            if alias_id is not missing:
+                hub["aliasId"] = alias_id
+            data = {"hubs": [hub], "addressUsed": "Москва, Тверская"}
+            with self.subTest(alias_id=alias_id), patch.object(client, "call", return_value=data):
+                with self.assertRaisesRegex(StoreError, "не удалось подтвердить точку"):
+                    client.resolve("Тверская")
+
+    def test_search_rejects_response_for_a_different_resolved_store_id(self):
+        client = Client(LENTA)
+        for returned_id, requested_id in ((7, 9), ("9", 9), (7, "7"), (True, 1), (7.0, 7)):
+            client.call = Mock(return_value={"storeId": returned_id, "items": [LROW]})
+            with self.subTest(returned_id=returned_id, requested_id=requested_id):
+                with self.assertRaisesRegex(StoreError, "сменился магазин"):
+                    client.search("молоко", requested_id)
+                client.call.assert_called_once_with(
+                    "storefront_products_search", query="молоко", storeId=requested_id, channel="lo"
+                )
+
+        for store_id in (1453, 7, "opaque-test-alias"):
+            client.call = Mock(return_value={"storeId": store_id, "items": [LROW]})
+            with self.subTest(valid_store_id=store_id):
+                self.assertEqual(client.search("молоко", store_id), [LROW])
+                client.call.assert_called_once_with(
+                    "storefront_products_search", query="молоко", storeId=store_id, channel="lo"
+                )
+
+        for invalid_store_id in (None, "", "  ", True, 7.0, {}, []):
+            client.call = Mock()
+            with self.subTest(invalid_store_id=invalid_store_id):
+                with self.assertRaisesRegex(StoreError, "не удалось подтвердить точку"):
+                    client.search("молоко", invalid_store_id)
+                client.call.assert_not_called()
+
     def test_share_hosts_and_shapes(self):
         for name, host, arg in [
             (LENTA, "lenta.com", {"items": [{"id": 7, "quantity": 2}]}),

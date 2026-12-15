@@ -44,6 +44,24 @@ class Market:
             basket.choices.append(choices)
         return basket
 
+    def search_store(self, store, needs, *, address=None):
+        """Public one-store search used by request-scoped callers.
+
+        Lenta needs an explicit address to resolve its store. VkusVill's public
+        catalog is not address-scoped, so callers must omit the address entirely.
+        """
+        if store not in (LENTA, VV):
+            raise ValueError("неизвестная сеть")
+        if store == LENTA:
+            if not isinstance(address, str) or not address.strip():
+                raise ValueError("для поиска в Ленте укажите адрес")
+            address = address.strip()
+        elif address is not None:
+            raise ValueError("для поиска во ВкусВилле адрес не передаётся")
+        else:
+            address = ""
+        return self._shop(store, needs, address)
+
     def compare(self, needs, address):
         with ThreadPoolExecutor(2) as pool:
             return list(pool.map(lambda s: self._shop(s, needs, address), [LENTA, VV]))
