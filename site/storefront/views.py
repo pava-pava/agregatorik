@@ -182,7 +182,7 @@ def home(request):
                     request.session["site_primary_address"] = chosen
                     primary_address = chosen
                 request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
-                return redirect(f"{reverse('home')}#address")
+                return redirect("home")
             if action != "set_primary" and current_address:
                 form_text, form_address = text, current_address
             if action == "save_address" and not address_book_error and not request.session.get("site_primary_address"):
@@ -190,7 +190,7 @@ def home(request):
                 primary_address = current_address
             if address_book_error:
                 request.session["site_address_form"] = [text, current_address, address_book_error, request.POST.get("label", "Дом"), request.POST.get("new_address", "")]
-                return redirect(f"{reverse('home')}#address")
+                return redirect("home")
         posted_id = request.POST.get("purchase_id", "")
         if action in ("resolve_conflict", "discard_conflict"):
             if not posted_id.isdecimal():
@@ -266,7 +266,7 @@ def home(request):
                     sync_lines(purchase)
                 request.session["site_purchase"] = purchase.pk
                 if action in ("save_address", "select_address"):
-                    return redirect(f"{reverse('home')}#address")
+                    return redirect("home")
                 needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
                 if address_error or line_errors or list_error:
                     error = address_error or list_error or "Исправьте отмеченные строки списка."
@@ -298,7 +298,7 @@ def home(request):
                         purchase.refresh_from_db()
             if changed:
                 if action in ("save_address", "select_address"):
-                    return redirect(f"{reverse('home')}#address")
+                    return redirect("home")
                 needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
                 if address_error or line_errors or list_error:
                     error = address_error or list_error or "Исправьте отмеченные строки списка."
