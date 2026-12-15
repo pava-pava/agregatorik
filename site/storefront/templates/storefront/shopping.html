@@ -28,15 +28,18 @@
           <label for="text">Что купить?</label>
           <p id="list-hint">По одному продукту на строку, до 15 позиций</p>
         </div>
-        <textarea id="text" name="text" maxlength="4000" rows="5" required aria-describedby="list-hint quantities"
+        <textarea id="text" name="text" maxlength="4000" rows="5" aria-describedby="list-hint quantities list-error list-line-errors"{% if list_error or list_line_errors %} aria-invalid="true"{% endif %}
           placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ form_text }}</textarea>
         <p id="quantities">Добавьте каждый продукт с новой строки.</p><button class="add-line" type="button" id="add-line" hidden>+ Добавить продукт</button>
+        {% if list_error %}<p id="list-error" class="form-error" role="alert">{{ list_error }}</p>{% else %}<span id="list-error" hidden></span>{% endif %}
+        {% if list_line_errors %}<ul id="list-line-errors" class="form-errors" aria-label="Ошибки списка" role="alert">{% for item in list_line_errors %}<li>Строка {{ item.line }}: {{ item.message }}</li>{% endfor %}</ul>{% else %}<span id="list-line-errors" hidden></span>{% endif %}
         <div class="field-title">
           <label for="address">Адрес доставки</label>
           <p id="address-hint">Москва, улица и дом без номера квартиры</p>
         </div>
-        <input id="address" name="address" maxlength="200" required aria-describedby="address-hint"
+        <input id="address" name="address" maxlength="200" required aria-describedby="address-hint address-error"{% if address_error %} aria-invalid="true"{% endif %}
           value="{{ form_address }}" placeholder="Тверская, 13">
+        {% if address_error %}<p id="address-error" class="form-error" role="alert">{{ address_error }}</p>{% else %}<span id="address-error" hidden></span>{% endif %}
         <div class="actions">
           <button class="submit" type="submit" name="intent" value="compare">Сравнить цены</button>
           <button type="submit">Проверить список</button>

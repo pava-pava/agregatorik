@@ -30,6 +30,97 @@ class GuestPurchaseTests(TestCase):
         self.assertContains(result, "Проверьте название")
         self.assertContains(c.get("/"), "123")
 
+    def test_multiple_line_errors_keep_duplicates_text_and_address(self):
+        c = Client()
+        entered = '123\nмолоко 1 л\nмолоко 1 л\n456'
+        response = post_home(c, 'Тверская 13, подъезд 2', entered, 'compare')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Строка 1:')
+        self.assertContains(response, 'Строка 4:')
+        self.assertContains(response, 'id="text" name="text"')
+        self.assertContains(response, entered)
+        self.assertContains(response, 'value="Тверская 13, подъезд 2"')
+        self.assertEqual(response.context['list_line_errors'][0]['line'], 1)
+        self.assertEqual(response.context['list_line_errors'][1]['line'], 4)
+
+    def test_empty_list_and_more_than_fifteen_have_common_errors(self):
+        c = Client()
+        empty = post_home(c, 'Тверская 13', '', 'compare')
+        self.assertContains(empty, 'Добавьте хотя бы один продукт')
+        self.assertContains(empty, 'value="Тверская 13"')
+        too_many_text = '\n'.join(f'молоко {index} уп' for index in range(1, 17))
+        too_many = post_home(c, 'Тверская 13', too_many_text, 'compare')
+        self.assertContains(too_many, 'не больше 15')
+        self.assertEqual(too_many.context['list_line_errors'], [])
+        self.assertContains(too_many, too_many_text)
+
+    def test_product_limit_counts_comma_and_semicolon_separated_items(self):
+        c = Client()
+        for separator in (', ', '; '):
+            entered = separator.join(f'молоко {index} уп' for index in range(1, 17))
+            response = post_home(c, 'Тверская 13', entered, 'compare')
+            self.assertContains(response, 'не больше 15')
+            self.assertEqual(response.context['list_line_errors'], [])
+
+    def test_invalid_product_inside_multi_product_physical_line_gets_line_number(self):
+        c = Client()
+        response = post_home(c, 'Тверская 13', 'молоко 1 л, 123, яйца 10 шт')
+        self.assertEqual([x['line'] for x in response.context['list_line_errors']], [1])
+        self.assertContains(response, 'Строка 1:')
+        self.assertContains(response, 'aria-invalid="true"')
+        self.assertContains(response, 'aria-describedby="list-hint quantities list-error list-line-errors"')
+        self.assertContains(response, 'id="list-line-errors"')
+
+    def test_address_error_is_associated_only_with_address_field(self):
+        c = Client()
+        response = post_home(c, '', 'молоко 1 л')
+        textarea = response.content.decode().split('<textarea', 1)[1].split('>', 1)[0]
+        address = response.content.decode().split('<input id="address"', 1)[1].split('>', 1)[0]
+        self.assertNotIn('aria-invalid="true"', textarea)
+        self.assertIn('aria-invalid="true"', address)
+        self.assertIn('address-error', address)
+
+    def test_same_invalid_line_is_reported_for_each_occurrence(self):
+        c = Client()
+        entered = '123\n123'
+        response = post_home(c, 'Тверская 13', entered)
+        self.assertContains(response, 'Строка 1:')
+        self.assertContains(response, 'Строка 2:')
+        self.assertEqual([x['line'] for x in response.context['list_line_errors']], [1, 2])
+
+    def test_compare_rejects_empty_or_whitespace_address_and_preserves_input(self):
+        for address in ('', '   '):
+            client = Client()
+            response = post_home(client, address, 'молоко 1 л', 'compare')
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, 'Укажите адрес доставки')
+            self.assertContains(response, 'aria-invalid="true"')
+            self.assertContains(response, 'id="address-error"')
+            self.assertNotContains(response, 'Сравнение корзин')
+            self.assertEqual(response.context['form_address'], address)
+            purchase = Purchase.objects.get(owner=client.session['site_owner'])
+            self.assertEqual(purchase.address, address)
+            denied = client.post('/compare-test/', {'purchase_id': purchase.pk}, follow=True)
+            self.assertNotContains(denied, 'Сравнение корзин')
+
+    def test_resolving_conflict_with_blank_address_keeps_error_and_input(self):
+        client = Client()
+        post_home(client, 'Тверская 13', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        stale = purchase.revision
+        post_home(client, 'Тверская 14', 'яйца 10 шт')
+        client.post('/', {'purchase_id': purchase.pk, 'revision': stale,
+                          'address': '   ', 'text': 'хлеб 1 уп'})
+        draft = PurchaseConflict.objects.get(purchase=purchase)
+        purchase.refresh_from_db()
+        response = client.post('/', {'intent': 'resolve_conflict', 'after_resolve': 'compare',
+                                     'purchase_id': purchase.pk, 'revision': purchase.revision,
+                                     'conflict_id': draft.pk}, follow=True)
+        self.assertContains(response, 'Укажите адрес доставки')
+        self.assertContains(response, 'value="   "')
+        self.assertNotContains(response, 'Сравнение корзин')
+        self.assertEqual(response.context['form_address'], '   ')
+
     def test_new_purchase_keeps_previous(self):
         c = Client()
         post_home(c, "Тверская 13", "молоко")

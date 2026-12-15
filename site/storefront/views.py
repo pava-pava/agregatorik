@@ -57,6 +57,37 @@ def sync_lines(purchase):
         item.save()
 
 
+def validate_purchase_input(address, text):
+    """Validate site form rows without changing the shared bot/Mini App parser."""
+    rows = [(number, product) for number, physical in enumerate(text.splitlines(), 1)
+            for product in split_list(physical)]
+    errors = []
+    list_error = ""
+    address_error = ""
+    if not rows:
+        list_error = "Добавьте хотя бы один продукт в список."
+    elif len(rows) > 15:
+        list_error = "В списке может быть не больше 15 продуктов."
+    else:
+        for number, value in rows:
+            try:
+                parse(value)
+            except ValueError as exc:
+                message = str(exc)
+                if "одно количество" in message:
+                    message = "Укажите одно количество для продукта, например «молоко 1 л»."
+                elif "от 1 до 15" in message:
+                    message = "Уточните название продукта и количество."
+                errors.append({"line": number, "message": message})
+    if not address.strip():
+        address_error = "Укажите адрес доставки."
+    if list_error or errors or address_error:
+        return [], errors, list_error, address_error
+    # Per product validation above handles line errors and split_list gives the
+    # same product boundaries as parse. Parse the entire list only once.
+    return parse(text), [], "", ""
+
+
 
 @require_GET
 def health(request):
@@ -73,13 +104,10 @@ def home(request):
     else:
         purchase = current_purchase(request, current_owner)
     error, needs = "", []
+    line_errors, list_error, address_error = [], "", ""
     if request.method == "GET" and purchase and request.GET.get("saved_invalid") == "1":
-        try:
-            if not purchase.address:
-                raise ValueError("Укажите улицу и дом.")
-            parse(purchase.text)
-        except ValueError as exc:
-            error = str(exc)
+        needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
+        error = list_error or ("Проверьте название и количество в отмеченных строках." if line_errors else "")
     form_text = purchase.text if purchase else ""
     form_address = purchase.address if purchase else ""
     if request.method == "POST":
@@ -118,20 +146,19 @@ def home(request):
                     else:
                         purchase.refresh_from_db()
             if changed:
-                try:
-                    if not purchase.address:
-                        raise ValueError("Укажите улицу и дом.")
-                    needs = parse(purchase.text)
-                    if request.POST.get("after_resolve") == "compare":
-                        return redirect("purchase_comparison", purchase_id=purchase.pk)
-                except ValueError as exc:
+                needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
+                if address_error or line_errors or list_error:
+                    error = address_error or list_error or "Исправьте отмеченные строки списка."
+                if request.POST.get("after_resolve") == "compare" and not error:
+                    return redirect("purchase_comparison", purchase_id=purchase.pk)
+                if error:
                     return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&saved_invalid=1#result")
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#result")
             # The draft row is deliberately retained. The next GET shows the
             # latest saved values and this draft so the user can confirm again.
             return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={draft.pk}#conflicts")
 
-        form_address = request.POST.get("address", "").strip()[:200]
+        form_address = request.POST.get("address", "")[:200]
         form_text = request.POST.get("text", "")[:4000]
         target = None
         if posted_id:
@@ -153,14 +180,11 @@ def home(request):
                     purchase = Purchase.objects.create(owner=current_owner, address=form_address, text=form_text, revision=1)
                     sync_lines(purchase)
                 request.session["site_purchase"] = purchase.pk
-                try:
-                    if not purchase.address:
-                        raise ValueError("Укажите улицу и дом.")
-                    needs = parse(purchase.text)
-                    if action == "compare":
-                        return redirect("purchase_comparison", purchase_id=purchase.pk)
-                except ValueError as exc:
-                    error = str(exc)
+                needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
+                if address_error or line_errors or list_error:
+                    error = address_error or list_error or "Исправьте отмеченные строки списка."
+                if action == "compare" and not error:
+                    return redirect("purchase_comparison", purchase_id=purchase.pk)
         else:
             purchase = target
             request.session["site_purchase"] = purchase.pk
@@ -186,14 +210,11 @@ def home(request):
                     else:
                         purchase.refresh_from_db()
             if changed:
-                try:
-                    if not purchase.address:
-                        raise ValueError("Укажите улицу и дом.")
-                    needs = parse(purchase.text)
-                    if action == "compare":
-                        return redirect("purchase_comparison", purchase_id=purchase.pk)
-                except ValueError as exc:
-                    error = str(exc)
+                needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
+                if address_error or line_errors or list_error:
+                    error = address_error or list_error or "Исправьте отмеченные строки списка."
+                if action == "compare" and not error:
+                    return redirect("purchase_comparison", purchase_id=purchase.pk)
             else:
                 purchase.refresh_from_db()
                 # Persist each conflict independently: concurrent requests with the
@@ -229,7 +250,7 @@ def home(request):
         draft.version_moved = draft.base_revision is None or draft.base_revision != purchase.revision
     sample_needs, sample_lenta, sample_vv = example()
     sample = {"lenta_sum": rub(sample_lenta.subtotal), "vv_sum": rub(sample_vv.subtotal), "lenta_count": len(sample_lenta.selected), "vv_count": len(sample_vv.selected), "count": len(sample_needs)}
-    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": form_address, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id})
+    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": form_address, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error})
 
 
 @require_POST
@@ -255,7 +276,7 @@ def demo(request):
 def purchase_comparison(request, purchase_id):
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
     request.session["site_purchase"] = purchase.pk
-    if not purchase.address:
+    if not purchase.address.strip():
         request.session["demo_error"] = "Сначала сохраните адрес."
         return redirect("home")
     try:
@@ -513,7 +534,7 @@ def compare_test(request):
         purchase = get_object_or_404(Purchase, pk=int(posted_id), owner=current_owner)
     else:
         purchase = current_purchase(request, current_owner)
-    if purchase is None or not purchase.address:
+    if purchase is None or not purchase.address.strip():
         request.session["demo_error"] = "Сначала сохраните список и адрес."
         return redirect("home")
     try:
