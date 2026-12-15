@@ -1,5 +1,5 @@
 """A fixed demonstration; no retailer network access or share links."""
-from agregatorik.model import Basket, Need, Offer
+from agregatorik.model import Basket, Need, Offer, rub
 from agregatorik.stores import LENTA, VV
 
 DEMO_OFFER_METADATA = {
@@ -7,6 +7,20 @@ DEMO_OFFER_METADATA = {
     (VV, 11, "Молоко, 1 л"): {"brand": "Вымышленная тестовая марка «Утро»", "packaging": "1 л"},
     (LENTA, 2, "Яйца, 10 шт"): {"brand": "Вымышленная тестовая марка «Десяток»", "packaging": "10 шт"},
     (VV, 12, "Яйца, 10 шт"): {"brand": "Вымышленная тестовая марка «Десяток»", "packaging": "10 шт"},
+}
+DEMO_BANANA_CHOICES = {
+    "banana-a": {
+        "name": "Бананы «Южные»",
+        "packaging": "1 кг",
+        "cost": 24500,
+        "pid": 90101,
+    },
+    "banana-b": {
+        "name": "Бананы «Солнечные»",
+        "packaging": "1 кг",
+        "cost": 27500,
+        "pid": 90102,
+    },
 }
 
 

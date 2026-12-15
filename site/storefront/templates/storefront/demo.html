@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Сравнение корзин | Agregatorik</title>
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=14">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=15">
   <script src="{% static 'storefront/comparison.js' %}?v=5" defer></script>
 </head>
 <body>
   <header class="container"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span><span class="city">Москва</span></header>
-  <main class="container demo-page"><div class="demo-content"{% if updated_line %} data-updated-line="product-{{ updated_line }}"{% endif %}{% if restore_focus %} data-restore-focus="{{ issues_only|yesno:'issues-filter,comparison-title' }}"{% endif %}>
+  <main class="container demo-page"><div class="demo-content"{% if focus_target %} data-updated-line="{{ focus_target }}"{% elif focus_product %} data-updated-line="product-{{ focus_product }}"{% elif updated_line %} data-updated-line="product-{{ updated_line }}"{% endif %}{% if restore_focus %} data-restore-focus="{{ issues_only|yesno:'issues-filter,comparison-title' }}"{% endif %}>
     <a class="demo-back" href="{% url 'home' %}">К моему списку</a>
     <h1 id="comparison-title" tabindex="-1">Сравнение корзин</h1>
     <p class="lead">Демонстрационные данные. Товары и цены вымышлены.</p>
@@ -33,7 +33,7 @@
         <th id="store-vv" scope="col"><span class="store-name">ВкусВилл</span><span class="store-count">{{ vv.coverage_label }}</span><span class="store-total">{{ vv.sum_label }}</span><span class="store-detail">{{ vv.known_label }}. Только найденные товары</span></th>
       </tr></thead>
       {% for row in rows %}<tbody class="product-group" data-unresolved="{{ row.unresolved|yesno:'true,false' }}"{% if issues_only and not row.unresolved %} hidden{% endif %}>
-        <tr class="product-heading"><th id="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %}"{% if updated_line == row.line_id %} tabindex="-1"{% endif %} colspan="2" scope="rowgroup">{{ row.label }}{% if row.unresolved %}<span class="issue-label">Требует внимания</span>{% endif %}{% if purchase and row.line_id %}<a class="edit-request" href="?edit_line={{ row.line_id }}#edit-{{ row.line_id }}">Изменить запрос</a>{% if edit_line == row.line_id %}<div id="edit-{{ row.line_id }}" class="comparison-edit"><form method="post" action="{% url 'change_line' purchase.pk row.line_id %}">
+        <tr class="product-heading"><th id="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %}"{% if row.focus or updated_line == row.line_id and row.line_id %} tabindex="-1"{% endif %} colspan="2" scope="rowgroup">{{ row.label }}{% if row.unresolved %}<span class="issue-label">Требует внимания</span>{% endif %}{% if purchase and row.line_id %}<a class="edit-request" href="?edit_line={{ row.line_id }}#edit-{{ row.line_id }}">Изменить запрос</a>{% if edit_line == row.line_id %}<div id="edit-{{ row.line_id }}" class="comparison-edit"><form method="post" action="{% url 'change_line' purchase.pk row.line_id %}">
           {% csrf_token %}<input type="hidden" name="snapshot" value="{{ snapshot }}"><input type="hidden" name="revision" value="{{ purchase.revision }}"><input type="hidden" name="return_to" value="comparison">
           <label for="comparison-line-{{ row.line_id }}">Изменить «{{ row.label }}»</label><input id="comparison-line-{{ row.line_id }}" name="line_text" value="{{ line_feedback.value }}" maxlength="4000" required autofocus>
           {% if line_feedback.error %}<p role="alert" class="form-error">{{ line_feedback.error }}</p>{% endif %}
@@ -41,8 +41,34 @@
         </form></div>{% endif %}{% endif %}</th></tr>
         <tr class="product-offers">
           <td headers="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %} store-lenta"><span class="mobile-store" aria-hidden="true">Лента</span>{% with offer=row.left %}{% if offer.name %}{% include "storefront/_offer_card.html" with offer=offer %}{% if offer.sale_count %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}{% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}</td>
-          <td headers="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %} store-vv"><span class="mobile-store" aria-hidden="true">ВкусВилл</span>{% with offer=row.right %}{% if offer.name %}{% include "storefront/_offer_card.html" with offer=offer %}{% if offer.sale_count %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}{% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}
-            {% if purchase and row.line_id and row.alternative %}<form method="post" action="{% url 'choose_test_offer' purchase.pk %}" class="test-offer-choice">{% csrf_token %}<input type="hidden" name="line_id" value="{{ row.line_id }}"><input type="hidden" name="store" value="vv"><input type="hidden" name="offer_key" value="{{ row.alternative.key }}"><input type="hidden" name="revision" value="{{ offer_revision }}"><button type="submit">Выбрать тестовое предложение «Хлеб»</button><small>Вымышленный товар, цена 260 ₽. Выбор изменит только корзину ВкусВилла.</small></form>{% endif %}</td>
+          <td headers="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %} store-vv"><span class="mobile-store" aria-hidden="true">ВкусВилл</span>{% with offer=row.right %}{% if offer.name %}{% include "storefront/_offer_card.html" with offer=offer %}{% if offer.sale_count and not row.demo_banana %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}{% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}
+            {% if purchase and row.line_id and row.alternative %}<form method="post" action="{% url 'choose_test_offer' purchase.pk %}" class="test-offer-choice">{% csrf_token %}<input type="hidden" name="line_id" value="{{ row.line_id }}"><input type="hidden" name="store" value="vv"><input type="hidden" name="offer_key" value="{{ row.alternative.key }}"><input type="hidden" name="revision" value="{{ offer_revision }}"><button type="submit">Выбрать тестовое предложение «Хлеб»</button><small>Вымышленный товар, цена 260 ₽. Выбор изменит только корзину ВкусВилла.</small></form>{% endif %}
+            {% if row.demo_banana %}
+              {% if row.banana_choice_open %}
+                <form method="post" action="{% url 'choose_demo_banana' %}" class="demo-banana-choice">
+                  {% csrf_token %}
+                  <fieldset class="demo-banana-options">
+                    <legend>Выберите один из двух вымышленных вариантов</legend>
+                    {% for option in demo_banana_options %}
+                      <label class="demo-banana-option">
+                        <input type="radio" name="offer_key" value="{{ option.key }}" required>
+                        <span class="demo-banana-name">{{ option.name }}</span>
+                        <span class="demo-banana-pack">Фасовка: {{ option.packaging }}</span>
+                        <strong class="demo-banana-price">Сумма позиции: {{ option.price }}</strong>
+                      </label>
+                    {% endfor %}
+                  </fieldset>
+                  <div class="demo-banana-actions">
+                    <button type="submit">Подтвердить выбор</button>
+                    <a href="{% url 'demo' %}?focus=banana-action#banana-choose-action">Отменить</a>
+                  </div>
+                </form>
+              {% elif row.banana_selected %}
+                <p class="demo-banana-status" role="status" aria-live="polite">Корзина ВкусВилл обновлена. Подобраны 5 из 5 позиций.</p>
+              {% else %}
+                <a id="banana-choose-action" class="demo-banana-link" href="{% url 'demo' %}?choose=bananas#product-3">Выбрать тестовую замену</a>
+              {% endif %}
+            {% endif %}</td>
         </tr>
       </tbody>{% endfor %}
     </table>

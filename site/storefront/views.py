@@ -10,8 +10,8 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
-from agregatorik.model import parse, split_list, rub
-from .demo import DEMO_OFFER_METADATA, example, for_list
+from agregatorik.model import Basket, Offer, parse, split_list, rub
+from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
 
 
@@ -269,7 +269,61 @@ def resume_purchase(request, purchase_id):
 
 @require_GET
 def demo(request):
-    return render_demo(request, *example(), offer_metadata=DEMO_OFFER_METADATA)
+    needs, lenta, vv = example()
+    choice_key = request.session.get("demo_banana_choice")
+    selected_choice = DEMO_BANANA_CHOICES.get(choice_key)
+    banana_index = next((
+        index for index, need in enumerate(needs)
+        if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г"
+    ), None)
+    if selected_choice is not None and banana_index is not None:
+        vv_choices = [list(row) for row in vv.choices]
+        vv_choices[banana_index] = [Offer(
+            selected_choice["pid"], selected_choice["name"], 1,
+            selected_choice["cost"], needs[banana_index].amount,
+            needs[banana_index].unit, None,
+        )]
+        vv_errors = {index: error for index, error in vv.errors.items() if index != banana_index}
+        vv_picks = dict(vv.picks)
+        vv_picks[banana_index] = 0
+        vv = Basket(vv.store, needs, vv_choices, errors=vv_errors, fees=vv.fees, picks=vv_picks)
+    else:
+        selected_choice = None
+
+    show_banana_choices = request.GET.get("choose") == "bananas" and selected_choice is None
+    focus_target = "banana-choose-action" if request.GET.get("focus") == "banana-action" else ""
+    focus_product = "3" if (
+        show_banana_choices
+        or request.GET.get("banana_selected") == "1"
+        or request.GET.get("focus") == "3"
+    ) else ""
+    banana_options = [
+        {"key": key, **option, "price": rub(option["cost"])}
+        for key, option in DEMO_BANANA_CHOICES.items()
+    ] if banana_index is not None else []
+    demo_offer_metadata = dict(DEMO_OFFER_METADATA)
+    if selected_choice is not None:
+        demo_offer_metadata[("ВкусВилл", selected_choice["pid"], selected_choice["name"])] = {
+            "packaging": selected_choice["packaging"],
+        }
+    return render_demo(
+        request, needs, lenta, vv,
+        offer_metadata=demo_offer_metadata,
+        demo_banana_options=banana_options,
+        demo_banana_choice_open=show_banana_choices,
+        demo_banana_selected=selected_choice,
+        focus_product=focus_product,
+        focus_target=focus_target,
+    )
+
+
+@require_POST
+def choose_demo_banana(request):
+    choice_key = request.POST.get("offer_key", "")
+    if choice_key not in DEMO_BANANA_CHOICES:
+        return HttpResponse("Выберите один из предложенных вариантов.", status=400)
+    request.session["demo_banana_choice"] = choice_key
+    return redirect(f"{reverse('demo')}?banana_selected=1#product-3")
 
 
 @require_GET
@@ -370,7 +424,9 @@ def refresh_comparison(request, purchase_id):
 def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 edit_line="", line_feedback=None, snapshot="", edit_available=False,
                 updated_line="", alternative_rows=None, offer_revision=None, updated_kind="",
-                issues_only=False, restore_focus=False, offer_metadata=None):
+                issues_only=False, restore_focus=False, offer_metadata=None,
+                demo_banana_options=None, demo_banana_choice_open=False,
+                demo_banana_selected=None, focus_product="", focus_target=""):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -433,8 +489,19 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         left, right = details(lenta, i), details(vv, i)
         line_id = line_ids[i] if line_ids and i < len(line_ids) else ""
         options = (alternative_rows or {}).get((i, "vv"))
+        banana_demo_row = (
+            purchase is None
+            and bool(demo_banana_options)
+            and need.query.casefold() == "бананы"
+            and need.amount == 1000
+            and need.unit == "г"
+        )
         rows.append({"id": i + 1, "line_id": line_id, "label": need.label(), "left": left, "right": right,
                      "alternative": options,
+                     "demo_banana": banana_demo_row,
+                     "banana_choice_open": banana_demo_row and demo_banana_choice_open,
+                     "banana_selected": banana_demo_row and bool(demo_banana_selected),
+                     "focus": str(i + 1) == str(focus_product),
                      "unresolved": left["unresolved"] or right["unresolved"]})
     rows.sort(key=lambda row: not row["unresolved"])
     unresolved_count = sum(row["unresolved"] for row in rows)
@@ -510,7 +577,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         line = purchase.lines.get(pk=edit_line)
         line_feedback.setdefault("value", line.text)
     generated_at = timezone.localtime(timezone.now()) if purchase is not None else None
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus})
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target})
 
 
 @require_POST

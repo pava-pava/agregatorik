@@ -200,6 +200,19 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .offer-card-facts dt { font-size: var(--text-sm); color: var(--color-muted); }
 .offer-card-facts dd { grid-column: auto; margin: 0; color: var(--color-ink); overflow-wrap: anywhere; }
 .offer-difference { color: var(--color-muted); }
+.demo-banana-link { display: inline-block; margin-top: var(--space-sm); }
+.demo-banana-choice { margin-top: var(--space-md); padding: var(--space-md); border: 1px solid var(--color-rule); background: var(--color-paper-3); }
+.demo-banana-options { min-width: 0; margin: 0; padding: 0; border: 0; }
+.demo-banana-options legend { margin-bottom: var(--space-xs); font-weight: 700; }
+.demo-banana-option { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-2xs) var(--space-sm); align-items: start; margin-top: var(--space-xs); padding: var(--space-sm); border: 1px solid var(--color-rule); background: var(--color-paper-2); cursor: pointer; }
+.product-offers .demo-banana-option input[type="radio"] { grid-row: 1 / span 3; width: 20px; min-height: 20px; margin: 2px 0 0; padding: 0; }
+.product-offers .demo-banana-option span { grid-column: 2; margin: 0; overflow-wrap: anywhere; }
+.demo-banana-name { font-weight: 700; }
+.demo-banana-pack { color: var(--color-muted); font-size: var(--text-sm); }
+.product-offers .demo-banana-option .demo-banana-price { grid-column: 2; color: var(--color-ink); font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+.demo-banana-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); margin-top: var(--space-md); }
+.demo-banana-actions a { overflow-wrap: anywhere; }
+.demo-banana-status { margin-top: var(--space-sm); padding: var(--space-sm); background: var(--color-paper-3); color: var(--color-ink); }
 .basket-composition { margin-block: var(--space-xl); padding: var(--space-lg); background: var(--color-paper-2); border: 1px solid var(--color-rule); border-radius: var(--radius-card); }
 .basket-composition > p { margin-block: var(--space-xs) var(--space-md); }
 .basket-composition-store { margin-top: var(--space-sm); border: 1px solid var(--color-rule); background: var(--color-paper-3); }
