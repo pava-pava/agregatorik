@@ -342,9 +342,17 @@ class DemoTests(TestCase):
         page = Client().get('/demo/')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, '<section class="basket-composition" id="basket-composition"', html=False)
-        self.assertContains(page, '<details class="basket-composition-store">', count=2, html=False)
+        self.assertContains(page, '<details class="basket-composition-store" name="basket-composition">', count=2, html=False)
+        self.assertContains(page, 'id="basket-action-left"', html=False)
+        self.assertContains(page, 'id="basket-action-right"', html=False)
+        self.assertContains(page, '<strong>Выбрать корзину</strong>', html=False)
+        self.assertContains(page, '<strong>Посмотреть корзину</strong>', html=False)
+        self.assertContains(page, 'name="basket-composition"', count=2, html=False)
+        self.assertContains(page, 'осталось подобрать 1')
+        self.assertContains(page, 'href="#basket-action-left" data-composition-return', html=False)
+        self.assertContains(page, 'href="#basket-action-right" data-composition-return', html=False)
         self.assertContains(page, 'Лента · 5/5')
-        self.assertContains(page, 'ВкусВилл · 4/5')
+        self.assertContains(page, 'ВкусВилл · осталось подобрать 1')
         self.assertContains(page, 'По известным ценам: <strong>1240 ₽</strong>')
         self.assertContains(page, 'По известным ценам: <strong>970 ₽</strong>')
         self.assertContains(page, 'бананы · 1 кг')
@@ -356,6 +364,22 @@ class DemoTests(TestCase):
         self.assertContains(page, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
         self.assertContains(page, 'только тестовые данные, без покупки и перехода к продавцу')
         self.assertNotContains(page, 'Купить')
+
+    def test_selected_but_problematic_complete_basket_invites_review_without_zero_missing_count(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+
+        need = Need('яблоки', 1000, 'г')
+        short = Basket('Лента', [need], [[Offer(901, 'Яблоки тестовые', 1, 20000, 500, 'г', None)]])
+        complete = Basket('ВкусВилл', [need], [[Offer(902, 'Яблоки тестовые', 1, 25000, 1000, 'г', None)]])
+        with patch('storefront.views.example', return_value=([need], short, complete)):
+            page = Client().get('/demo/')
+
+        self.assertEqual(page.context['basket_reviews'][0]['remaining'], 0)
+        self.assertTrue(page.context['basket_reviews'][0]['has_issues'])
+        self.assertContains(page, '<strong>Посмотреть состав</strong>', html=False)
+        self.assertNotContains(page, 'осталось подобрать 0')
+        self.assertContains(page, 'Недостаточное количество для запроса')
 
     def test_demo_banana_choice_stays_unmodified_until_explicit_confirmation(self):
         client = Client()
@@ -419,6 +443,7 @@ class DemoTests(TestCase):
                 self.assertTrue(banana['focus'])
                 self.assertContains(result, 'Корзина ВкусВилл обновлена. Подобраны 5 из 5 позиций.')
                 self.assertContains(result, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
+                self.assertContains(result, '<summary id="basket-action-right"', html=False)
                 self.assertContains(result, 'data-updated-line="product-3"', html=False)
                 self.assertContains(result, 'id="product-3" tabindex="-1"', html=False)
                 self.assertEqual(Purchase.objects.count(), 0)
@@ -438,8 +463,14 @@ class DemoTests(TestCase):
         page = client.get(f'/purchases/{purchase.pk}/comparison/')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, '<section class="basket-composition" id="basket-composition"', html=False)
-        self.assertContains(page, 'Лента · 2/2')
-        self.assertContains(page, 'ВкусВилл · 1/2')
+        self.assertContains(page, 'id="basket-action-left"', html=False)
+        self.assertContains(page, 'id="basket-action-right"', html=False)
+        self.assertContains(page, 'Лента · 2/2 подобрано')
+        self.assertContains(page, 'ВкусВилл · осталось подобрать 1')
+        self.assertContains(page, '<strong>Выбрать корзину</strong>', html=False)
+        self.assertContains(page, '<strong>Посмотреть корзину</strong>', html=False)
+        self.assertContains(page, 'href="#basket-action-left" data-composition-return', html=False)
+        self.assertContains(page, 'href="#basket-action-right" data-composition-return', html=False)
         self.assertContains(page, 'Тестовая позиция')
         self.assertContains(page, 'яйца · 10 шт')
         self.assertContains(page, 'Марка</dt><dd>Не указана в тестовых данных')

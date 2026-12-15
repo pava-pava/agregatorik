@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync('site/storefront/static/storefront/comparison.js', 'utf8');
 function harness(response, { editing = false } = {}) {
   const listeners = {};
+  const compositionListeners = {};
   const button = { disabled: false, textContent: 'Обновить', getAttribute: () => 'true', setAttribute() {} };
   const status = { hidden: true, textContent: '' };
   const form = {
@@ -20,6 +21,17 @@ function harness(response, { editing = false } = {}) {
   const groups = [{ dataset: { unresolved: 'true' }, hidden: false }, { dataset: { unresolved: 'false' }, hidden: false }];
   const filterButton = { getAttribute: () => 'true', setAttribute() {}, addEventListener() {} };
   const filterStatus = { textContent: '' };
+  const compositionDetails = { open: true };
+  const compositionTarget = {
+    focused: false, scrolled: false,
+    focus() { this.focused = true; },
+    scrollIntoView() { this.scrolled = true; }
+  };
+  const compositionLink = {
+    hash: '#basket-action-right',
+    closest: selector => selector === '.basket-composition-store' ? compositionDetails : null,
+    addEventListener(name, fn) { compositionListeners[name] = fn; }
+  };
   const elements = {
     '.demo-content': { dataset: {} }, '.refresh-comparison': form, '#refresh-status': status,
     '#issues-filter': filterButton, '.comparison-filter': filter, '#filter-status': filterStatus,
@@ -32,8 +44,8 @@ function harness(response, { editing = false } = {}) {
   const history = [];
   const document = {
     querySelector: key => elements[key] || null,
-    querySelectorAll: key => key === '.product-group' ? groups : [],
-    getElementById: () => null,
+    querySelectorAll: key => key === '.product-group' ? groups : key === '[data-composition-return]' ? [compositionLink] : [],
+    getElementById: id => id === 'basket-action-right' ? compositionTarget : null,
     open() {}, write: html => written.push(html), close() {}
   };
   const fetchCalls = [];
@@ -49,10 +61,11 @@ function harness(response, { editing = false } = {}) {
       } };
     } },
     fetch: async (url, options) => { fetchCalls.push({ url, options }); return response; },
+    requestAnimationFrame: callback => callback(),
     console
   };
   vm.runInNewContext(source, context);
-  return { listeners, button, status, form, table, summary, filter, composition, generated, groups, written, history, fetchCalls, parsedHtml };
+  return { listeners, compositionListeners, compositionDetails, compositionTarget, button, status, form, table, summary, filter, composition, generated, groups, written, history, fetchCalls, parsedHtml };
 }
 
 test('failed refresh keeps old comparison visible and offers retry', async () => {
@@ -94,6 +107,17 @@ test('refresh is blocked while an edit form could contain unsaved text', async (
   await h.listeners.submit({ preventDefault() {} });
   assert.equal(h.fetchCalls.length, 0);
   assert.match(h.status.textContent, /сохраните изменения или отмените редактирование/);
+});
+
+test('returning from a basket closes it and restores focus without fragment navigation', () => {
+  const h = harness({ ok: true, status: 200 });
+  let prevented = false;
+  h.compositionListeners.click({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(h.compositionDetails.open, false);
+  assert.equal(h.compositionTarget.scrolled, true);
+  assert.equal(h.compositionTarget.focused, true);
+  assert.equal(h.history.length, 0);
 });
 
 test('unexpected URL, content type, or document keeps the old screen', async (t) => {

@@ -558,8 +558,11 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             })
         return {
             "store": store,
+            "side": side,
             "selected": summary_data["selected"],
             "total": len(needs),
+            "remaining": max(0, len(needs) - summary_data["selected"]),
+            "has_issues": any(row[side].get("unresolved") for row in rows),
             "known_count": summary_data["known"],
             "known_sum": summary_data["sum"],
             "products": products,

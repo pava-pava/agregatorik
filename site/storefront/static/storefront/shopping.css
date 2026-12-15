@@ -216,7 +216,9 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .basket-composition { margin-block: var(--space-xl); padding: var(--space-lg); background: var(--color-paper-2); border: 1px solid var(--color-rule); border-radius: var(--radius-card); }
 .basket-composition > p { margin-block: var(--space-xs) var(--space-md); }
 .basket-composition-store { margin-top: var(--space-sm); border: 1px solid var(--color-rule); background: var(--color-paper-3); }
-.basket-composition-store summary { min-height: 48px; padding: var(--space-sm) var(--space-md); color: var(--color-accent); font-weight: 700; cursor: pointer; }
+.basket-composition-store summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm); min-height: 48px; padding: var(--space-sm) var(--space-md); color: var(--color-accent); font-weight: 700; cursor: pointer; }
+.basket-composition-store summary strong { color: var(--color-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.basket-composition-store summary span { color: var(--color-muted); font-size: var(--text-sm); font-weight: 500; }
 .basket-composition-store summary:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
 .basket-composition-body { padding: 10px var(--space-md) var(--space-md); overflow-wrap: anywhere; }
 .basket-composition-body h3 { margin-block: var(--space-md) var(--space-xs); font-size: var(--text-md); }
@@ -234,6 +236,7 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .basket-composition-list .composition-unknown, .basket-composition-list .composition-problem { color: var(--color-error); font-size: var(--text-sm); }
 .basket-composition-list.missing-list li span + span { color: var(--color-error); }
 .basket-composition-costs { margin-block: var(--space-md) 0; padding-top: var(--space-sm); border-top: 1px solid var(--color-rule); }
+.basket-composition-return { display: inline-block; margin-top: var(--space-md); font-weight: 700; }
 @media (max-width: 40rem) {
   .basket-composition-list:not(.missing-list) li { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-2xs); }
   .basket-composition-list .composition-price { grid-column: 1; grid-row: auto; justify-self: start; }

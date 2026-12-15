@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Сравнение корзин | Agregatorik</title>
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=15">
-  <script src="{% static 'storefront/comparison.js' %}?v=5" defer></script>
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=16">
+  <script src="{% static 'storefront/comparison.js' %}?v=6" defer></script>
 </head>
 <body>
   <header class="container"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span><span class="city">Москва</span></header>
@@ -75,14 +75,18 @@
     <section class="basket-composition" id="basket-composition" aria-labelledby="basket-composition-title">
       <h2 id="basket-composition-title">Состав тестовых корзин</h2>
       <p>Откройте корзину, чтобы посмотреть позиции. Это только тестовые данные, без покупки и перехода к продавцу.</p>
-      {% for review in basket_reviews %}<details class="basket-composition-store">
-        <summary>{{ review.store }} · {{ review.selected }}/{{ review.total }}</summary>
+      {% for review in basket_reviews %}<details class="basket-composition-store" name="basket-composition">
+        <summary id="basket-action-{{ review.side }}">
+          <strong>{% if review.remaining %}Посмотреть корзину{% elif review.has_issues %}Посмотреть состав{% else %}Выбрать корзину{% endif %}</strong>
+          <span>{{ review.store }} · {% if review.remaining %}осталось подобрать {{ review.remaining }}{% else %}{{ review.selected }}/{{ review.total }} подобрано{% endif %}</span>
+        </summary>
         <div class="basket-composition-body">
           <p>Известно цен: {{ review.known_count }}.</p>
           {% if review.known_count %}<p>По известным ценам: <strong>{{ review.known_sum }}</strong></p>{% else %}<p>Сумму товаров посчитать нельзя: нет известных цен.</p>{% endif %}
           {% if review.products %}<h3>Подобранные позиции</h3><ul class="basket-composition-list">{% for product in review.products %}<li><span class="composition-request">{{ product.label }}</span>{% if product.price %}<strong class="composition-price">{{ product.price }}</strong>{% else %}<span class="composition-unknown">Цена не подтверждена</span>{% endif %}{% if product.problem %}<small class="composition-problem">{{ product.problem }}</small>{% endif %}</li>{% endfor %}</ul>{% endif %}
           {% if review.missing %}<h3>Не найдены или не проверены</h3><ul class="basket-composition-list missing-list">{% for item in review.missing %}<li><span>{{ item.label }}</span><span>{{ item.reason }}</span></li>{% endfor %}</ul>{% else %}<p>Все позиции списка подобраны.</p>{% endif %}
           <p class="basket-composition-costs">Доставка, сборы и минимум неизвестны и в сумму не включены.</p>
+          <a class="basket-composition-return" href="#basket-action-{{ review.side }}" data-composition-return>К сравнению</a>
         </div>
       </details>{% endfor %}
     </section>

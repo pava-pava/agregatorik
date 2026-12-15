@@ -66,6 +66,18 @@
     });
   }
 
+  document.querySelectorAll('[data-composition-return]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      const details = link.closest('.basket-composition-store');
+      const target = document.getElementById(link.hash.slice(1));
+      if (!details || !target) return;
+      event.preventDefault();
+      details.open = false;
+      target.scrollIntoView({ block: 'center' });
+      requestAnimationFrame(() => target.focus({ preventScroll: true }));
+    });
+  });
+
   const control = document.querySelector('.comparison-filter');
   const button = document.querySelector('#issues-filter');
   const status = document.querySelector('#filter-status');
