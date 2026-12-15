@@ -6,6 +6,7 @@ urlpatterns = [
     path("compare-test/", views.compare_test, name="compare_test"),
     path("demo/", views.demo, name="demo"),
     path("demo/bananas/choose/", views.choose_demo_banana, name="choose_demo_banana"),
+    path("demo/offers/choose/", views.choose_demo_test_offer, name="choose_demo_test_offer"),
     path("demo/fees/", views.delivery_fees, name="demo_delivery_fees"),
     path("purchases/<int:purchase_id>/comparison/", views.purchase_comparison, name="purchase_comparison"),
     path("purchases/<int:purchase_id>/comparison/fees/", views.delivery_fees, name="purchase_delivery_fees"),

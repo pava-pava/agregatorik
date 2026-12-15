@@ -273,14 +273,14 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .basket-composition-list:not(.missing-list) li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-md); }
 .basket-composition-list.missing-list li { display: block; }
 .basket-composition-list li span { display: block; }
-.basket-composition-list li span + span { margin-top: var(--space-2xs); color: var(--color-muted); font-size: var(--text-sm); }
+.basket-composition-list li > span + span { margin-top: var(--space-2xs); color: var(--color-muted); font-size: var(--text-sm); }
 .composition-request { font-weight: 600; }
 .basket-composition-list .composition-actual { margin-top: var(--space-2xs); color: var(--color-muted); font-size: var(--text-sm); }
 .basket-composition-list .composition-price { grid-column: 2; grid-row: 1; display: block; margin: 0; color: var(--color-ink); font-size: var(--text-lg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .basket-composition-list .composition-actual { grid-column: 1 / -1; }
 .basket-composition-list .composition-problem, .basket-composition-list .composition-unknown { grid-column: 1 / -1; }
 .basket-composition-list .composition-unknown, .basket-composition-list .composition-problem { color: var(--color-error); font-size: var(--text-sm); }
-.basket-composition-list.missing-list li span + span { color: var(--color-error); }
+.basket-composition-list.missing-list li > span + span { color: var(--color-error); }
 .basket-composition-costs { margin-block: var(--space-md) 0; padding-top: var(--space-sm); border-top: 1px solid var(--color-rule); }
 .delivery-fees-form { margin-top: var(--space-md); padding: var(--space-sm); border: 1px solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); }
 .delivery-fees-form h3 { margin-block: 0 var(--space-xs); }

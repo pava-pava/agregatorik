@@ -474,7 +474,10 @@ class DemoTests(TestCase):
         self.assertEqual(page.context['basket_reviews'][0]['fees']['signature'], left['signature'])
         self.assertTrue(page.context['basket_reviews'][0]['fees']['saved'])
         self.assertContains(page, 'Расчётный итог:')
-        self.assertContains(page, 'value="0"', count=3)
+        self.assertEqual(page.context['basket_reviews'][0]['fees']['values'], ['0', '0', '0'])
+        self.assertContains(page, 'id="fee-delivery-left" name="fee"', html=False)
+        self.assertContains(page, 'id="fee-charges-left" name="fee"', html=False)
+        self.assertContains(page, 'id="fee-minimum-left" name="fee"', html=False)
         self.assertEqual(client.session['delivery_fees:demo:lenta']['fees'], [0, 0, 0])
         self.assertNotIn('delivery_fees:demo:vv', client.session)
 
@@ -547,65 +550,104 @@ class DemoTests(TestCase):
         self.assertEqual(initial.context['lenta']['selected'], 5)
         self.assertEqual(initial.context['vv']['selected'], 4)
         self.assertEqual(initial.context['common_count'], 4)
-        self.assertContains(initial, 'Выбрать тестовую замену')
+        self.assertContains(initial, 'Заменить на аналог', count=20)
+        self.assertContains(initial, 'data-store="vv" data-position="2"', count=2)
 
         picker = client.get('/demo/?choose=bananas#product-3')
         self.assertEqual(picker.context['lenta']['sum'], '1240 ₽')
         self.assertEqual(picker.context['vv']['sum'], '970 ₽')
         self.assertEqual(picker.context['unresolved_count'], 1)
-        self.assertContains(picker, '<input type="radio" name="offer_key"', count=2, html=False)
+        banana = next(row for row in picker.context['rows'] if row['position'] == 2)
+        self.assertEqual(len(banana['right_demo_substitute_options']), 2)
+        self.assertTrue(banana['right_demo_substitute_open'])
+        self.assertFalse(banana['left_demo_substitute_open'])
+        self.assertContains(picker, '<details class="substitute-entry" data-demo-substitute data-store="vv" data-position="2" open>', count=2, html=False)
         self.assertContains(picker, 'Бананы «Южные»')
         self.assertContains(picker, 'Бананы «Солнечные»')
-        self.assertContains(picker, 'Фасовка: 1 кг')
-        self.assertContains(picker, 'Сумма позиции: 245 ₽')
-        self.assertContains(picker, 'Сумма позиции: 275 ₽')
-        self.assertContains(picker, 'Подтвердить выбор')
+        self.assertContains(picker, '1 кг')
+        self.assertContains(picker, '245 ₽')
+        self.assertContains(picker, '275 ₽')
+        self.assertContains(picker, 'Подтвердить замену')
 
     def test_demo_banana_cancel_returns_to_original_row_and_basket(self):
         client = Client()
         picker = client.get('/demo/?choose=bananas#product-3')
-        self.assertContains(picker, '?focus=banana-action#banana-choose-action', html=False)
-        cancelled = client.get('/demo/?focus=banana-action#banana-choose-action')
-        self.assertEqual(cancelled.context['focus_target'], 'banana-choose-action')
+        self.assertContains(picker, 'data-demo-substitute', html=False)
+        cancelled = client.get('/demo/#product-3')
         self.assertEqual(cancelled.context['lenta']['sum'], '1240 ₽')
         self.assertEqual(cancelled.context['vv']['sum'], '970 ₽')
         self.assertEqual(cancelled.context['unresolved_count'], 1)
-        self.assertContains(cancelled, 'id="banana-choose-action"', html=False)
         self.assertContains(cancelled, 'Не найдено')
-        self.assertNotContains(cancelled, 'Подтвердить выбор')
+        self.assertNotContains(cancelled, 'checked')
         self.assertFalse(client.session.get('demo_banana_choice'))
 
-    def test_demo_banana_confirmation_recalculates_only_vv_and_dependent_summary(self):
-        for key, price, vv_sum in (('banana-a', '245 ₽', '1215 ₽'),
-                                   ('banana-b', '275 ₽', '1245 ₽')):
-            with self.subTest(key=key):
-                client = Client()
-                picker = client.get('/demo/?choose=bananas#product-3')
-                self.assertEqual(picker.context['lenta']['sum'], '1240 ₽')
-                response = client.post('/demo/bananas/choose/', {'offer_key': key})
-                self.assertEqual(response.status_code, 302)
-                self.assertTrue(response['Location'].endswith('?banana_selected=1#product-3'))
-                result = client.get(response['Location'].split('#', 1)[0])
-                self.assertEqual(result.status_code, 200)
-                self.assertEqual(result.context['lenta']['sum'], '1240 ₽')
-                self.assertEqual(result.context['lenta']['selected'], 5)
-                self.assertEqual(result.context['vv']['sum'], vv_sum)
-                self.assertEqual(result.context['vv']['selected'], 5)
-                self.assertEqual(result.context['common_count'], 5)
-                self.assertEqual(result.context['common_lenta'], '1240 ₽')
-                self.assertEqual(result.context['common_vv'], vv_sum)
-                self.assertEqual(result.context['unresolved_count'], 0)
-                self.assertFalse(result.context['issues_only'])
-                banana = next(row for row in result.context['rows'] if row['label'] == 'бананы · 1 кг')
-                self.assertEqual(banana['right']['price'], price)
-                self.assertTrue(banana['focus'])
-                self.assertContains(result, 'Корзина ВкусВилл обновлена. Подобраны 5 из 5 позиций.')
-                self.assertContains(result, 'Доставка, сборы и минимум неизвестны.')
-                self.assertContains(result, '<summary id="basket-action-right"', html=False)
-                self.assertContains(result, 'id="product-3" tabindex="-1" aria-describedby="store-lenta store-vv comparison-cost-scope"', html=False)
-                self.assertContains(result, 'data-updated-line="product-3"', html=False)
-                self.assertContains(result, 'id="product-3" tabindex="-1"', html=False)
-                self.assertEqual(Purchase.objects.count(), 0)
+    def test_demo_substitutions_keep_multiple_choices_and_invalidate_only_the_changed_store_fees(self):
+        client = Client()
+        initial = client.get('/demo/')
+        left_sig = initial.context['basket_reviews'][0]['fees']['signature']
+        right_sig = initial.context['basket_reviews'][1]['fees']['signature']
+        client.post('/demo/fees/', {'store': 'lenta', 'signature': left_sig, 'fee': ['0', '0', '0']})
+        client.post('/demo/fees/', {'store': 'vv', 'signature': right_sig, 'fee': ['0', '0', '0']})
+        page = client.get('/demo/')
+        left_sig = page.context['basket_reviews'][0]['fees']['signature']
+        first_row = next(row for row in page.context['rows'] if row['position'] == 0)
+        left_offer = first_row['left_demo_substitute_options'][1]
+        response = client.post('/demo/offers/choose/', {
+            'store': 'lenta', 'position': '0', 'offer_key': left_offer['key'], 'signature': left_sig,
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response['Location'].endswith('?offer_selected=0&offer_store=lenta#product-1'))
+        page = client.get(response['Location'].split('#', 1)[0])
+        self.assertEqual(page.context['lenta']['sum'], '1220 ₽')
+        self.assertTrue(page.context['basket_reviews'][0]['fees']['stale'])
+        self.assertTrue(page.context['basket_reviews'][1]['fees']['saved'])
+        left_sig = page.context['basket_reviews'][0]['fees']['signature']
+        second_row = next(row for row in page.context['rows'] if row['position'] == 1)
+        second = second_row['left_demo_substitute_options'][0]
+        client.post('/demo/offers/choose/', {
+            'store': 'lenta', 'position': '1', 'offer_key': second['key'], 'signature': left_sig,
+        })
+        page = client.get('/demo/')
+        self.assertEqual(page.context['lenta']['sum'], '1290 ₽')
+        self.assertEqual(len(client.session['demo_offer_choices']['lenta']), 2)
+        right_sig = page.context['basket_reviews'][1]['fees']['signature']
+        banana_response = client.post('/demo/offers/choose/', {
+            'store': 'vv', 'position': '2', 'offer_key': 'banana-a', 'signature': right_sig,
+        })
+        self.assertEqual(banana_response.status_code, 302)
+        page = client.get('/demo/')
+        self.assertEqual(page.context['vv']['sum'], '1215 ₽')
+        self.assertEqual(page.context['lenta']['sum'], '1290 ₽')
+        self.assertTrue(page.context['basket_reviews'][1]['fees']['stale'])
+        self.assertEqual(Purchase.objects.count(), 0)
+
+    def test_demo_legacy_banana_choice_migrates_without_changing_fee_signature(self):
+        from storefront.demo import example
+        from storefront.views import _fee_signature
+        client = Client()
+        session = client.session
+        session['demo_banana_choice'] = 'banana-b'
+        session.save()
+        page = client.get('/demo/')
+        self.assertEqual(page.context['vv']['sum'], '1245 ₽')
+        needs, _, _ = example()
+        expected = _fee_signature('Демонстрационный адрес', ';'.join(need.label() for need in needs), {'demo': 'banana-b'})
+        self.assertEqual(page.context['basket_reviews'][1]['fees']['signature'], expected)
+
+    def test_demo_lenta_banana_offer_price_matches_the_applied_choice(self):
+        client = Client()
+        page = client.get('/demo/')
+        banana = next(row for row in page.context['rows'] if row['position'] == 2)
+        candidate = banana['left_demo_substitute_options'][0]
+        response = client.post('/demo/offers/choose/', {
+            'store': 'lenta', 'position': '2', 'offer_key': candidate['key'],
+            'signature': page.context['basket_reviews'][0]['fees']['signature'],
+        })
+        self.assertEqual(response.status_code, 302)
+        page = client.get(response['Location'].split('#', 1)[0])
+        applied = next(row for row in page.context['rows'] if row['position'] == 2)
+        self.assertEqual(applied['left']['price'], candidate['price'])
+        self.assertEqual(applied['left']['name'], candidate['name'])
 
     def test_demo_banana_confirmation_rejects_unknown_candidate(self):
         client = Client()

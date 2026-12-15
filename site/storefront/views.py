@@ -45,8 +45,7 @@ def delivery_fees(request, purchase_id=None):
         demo_needs, _, _ = example()
         address, text = "Демонстрационный адрес", ";".join(need.label() for need in demo_needs)
         store = request.POST.get("store", "")
-        choice = request.session.get("demo_banana_choice", "") if store == "vv" else ""
-        choices = {"demo": choice}
+        choices = _demo_fee_choices(_demo_offer_choices(request, demo_needs), store, demo_needs)
         destination = reverse("demo")
     else:
         purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
@@ -109,12 +108,56 @@ def _test_substitute_options(need, position, store="vv", bread_eligible=False):
     keys = ("banana-a", "banana-b") if store == "vv" and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" else ("test-sub-0", "test-sub-1")
     result = []
     if store == "vv" and bread_eligible and need.query.casefold() == "хлеб" and need.amount == 1 and need.unit == "уп":
-        option = _test_substitute(need, "test-bread", position, "vv")
+        option = _test_substitute(need, "test-bread", position, store)
         result.append({"key": "test-bread", **option, "price": rub(option["cost"])})
     for key in keys:
-        option = _test_substitute(need, key, position, "vv")
+        option = _test_substitute(need, key, position, store)
         result.append({"key": key, **option, "price": rub(option["cost"])})
     return result
+
+
+def _demo_offer_choices(request, needs):
+    saved = request.session.get("demo_offer_choices", {})
+    choices = {store: dict(saved.get(store, {})) for store in ("lenta", "vv")} if isinstance(saved, dict) else {"lenta": {}, "vv": {}}
+    banana_pos = next((i for i, need in enumerate(needs) if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г"), None)
+    legacy_key = request.session.get("demo_banana_choice", "")
+    if banana_pos is not None and legacy_key in DEMO_BANANA_CHOICES:
+        choices["vv"].setdefault(str(banana_pos), legacy_key)
+    cleaned = {store: {} for store in ("lenta", "vv")}
+    for store in cleaned:
+        for position, key in choices[store].items():
+            if str(position).isdecimal() and int(position) < len(needs):
+                pos = int(position)
+                eligible = {item["key"] for item in _test_substitute_options(needs[pos], pos, store, pos == len(needs) - 1)}
+                if key in eligible:
+                    cleaned[store][str(pos)] = key
+    if cleaned != saved:
+        request.session["demo_offer_choices"] = cleaned
+    return cleaned
+
+
+def _demo_fee_choices(choices, store, needs):
+    banana_pos = next((i for i, need in enumerate(needs) if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г"), None)
+    banana_key = choices.get("vv", {}).get(str(banana_pos), "") if banana_pos is not None else ""
+    result = {"demo": banana_key if store == "vv" else ""}
+    result.update({position: key for position, key in choices.get(store, {}).items()
+                   if not (store == "vv" and banana_pos is not None and position == str(banana_pos))})
+    return result
+
+
+def _apply_demo_offer_choices(basket, needs, store, choices):
+    rows = [list(row) for row in basket.choices]
+    picks = dict(basket.picks)
+    errors = dict(basket.errors)
+    for position, key in choices.get(store, {}).items():
+        pos = int(position)
+        option = _test_substitute(needs[pos], key, pos, store)
+        if not option:
+            continue
+        rows[pos] = [Offer(91000 + pos, option["name"], 1, option["cost"], needs[pos].amount, needs[pos].unit, None)]
+        picks[pos] = 0
+        errors.pop(pos, None)
+    return Basket(basket.store, needs, rows, errors=errors, fees=basket.fees, picks=picks)
 
 
 def current_purchase(request, current_owner):
@@ -452,51 +495,34 @@ def resume_purchase(request, purchase_id):
 @require_GET
 def demo(request):
     needs, lenta, vv = example()
-    choice_key = request.session.get("demo_banana_choice")
-    selected_choice = DEMO_BANANA_CHOICES.get(choice_key)
-    banana_index = next((
-        index for index, need in enumerate(needs)
-        if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г"
-    ), None)
-    if selected_choice is not None and banana_index is not None:
-        vv_choices = [list(row) for row in vv.choices]
-        vv_choices[banana_index] = [Offer(
-            selected_choice["pid"], selected_choice["name"], 1,
-            selected_choice["cost"], needs[banana_index].amount,
-            needs[banana_index].unit, None,
-        )]
-        vv_errors = {index: error for index, error in vv.errors.items() if index != banana_index}
-        vv_picks = dict(vv.picks)
-        vv_picks[banana_index] = 0
-        vv = Basket(vv.store, needs, vv_choices, errors=vv_errors, fees=vv.fees, picks=vv_picks)
-    else:
-        selected_choice = None
-
-    show_banana_choices = request.GET.get("choose") == "bananas" and selected_choice is None
-    focus_target = "banana-choose-action" if request.GET.get("focus") == "banana-action" else ""
-    focus_product = "3" if (
-        show_banana_choices
-        or request.GET.get("banana_selected") == "1"
-        or request.GET.get("focus") == "3"
-    ) else ""
-    banana_options = [
-        {"key": key, **option, "price": rub(option["cost"])}
-        for key, option in DEMO_BANANA_CHOICES.items()
-    ] if banana_index is not None else []
+    choices = _demo_offer_choices(request, needs)
+    lenta = _apply_demo_offer_choices(lenta, needs, "lenta", choices)
+    vv = _apply_demo_offer_choices(vv, needs, "vv", choices)
+    active_store = request.GET.get("substitute_store", "")
+    active_position = request.GET.get("substitute_position", "")
+    banana_pos = next((i for i, need in enumerate(needs) if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г"), None)
+    if request.GET.get("choose") == "bananas" and banana_pos is not None:
+        active_store, active_position = "vv", str(banana_pos)
+    updated_position = request.GET.get("offer_selected", "")
+    if active_store not in ("lenta", "vv") or not active_position.isdecimal() or int(active_position) >= len(needs):
+        active_store, active_position = "", ""
+    focus_product = str(int(updated_position) + 1) if updated_position.isdecimal() and int(updated_position) < len(needs) else ""
+    if request.GET.get("focus") == "3":
+        focus_product = "3"
+    elif request.GET.get("choose") == "bananas" and banana_pos is not None:
+        focus_product = str(banana_pos + 1)
+    substitute_position = int(active_position) if active_position else (int(updated_position) if updated_position.isdecimal() and int(updated_position) < len(needs) else -1)
     demo_offer_metadata = dict(DEMO_OFFER_METADATA)
-    if selected_choice is not None:
-        demo_offer_metadata[("ВкусВилл", selected_choice["pid"], selected_choice["name"])] = {
-            "packaging": selected_choice["packaging"],
-        }
+    options = {pos: {store: _test_substitute_options(need, pos, store, pos == len(needs) - 1) for store in ("lenta", "vv")} for pos, need in enumerate(needs)}
+    selected_options = {store: choices[store] for store in ("lenta", "vv")}
     return render_demo(
         request, needs, lenta, vv,
         offer_metadata=demo_offer_metadata,
-        demo_banana_options=banana_options,
-        demo_banana_choice_open=show_banana_choices,
-        demo_banana_selected=selected_choice,
         focus_product=focus_product,
-        focus_target=focus_target,
-        demo_banana_key=choice_key or "",
+        substitute_line=str(substitute_position) if substitute_position >= 0 else "",
+        substitute_store=active_store,
+        demo_substitute_options=options,
+        demo_offer_choices=selected_options,
     )
 
 
@@ -506,7 +532,34 @@ def choose_demo_banana(request):
     if choice_key not in DEMO_BANANA_CHOICES:
         return HttpResponse("Выберите один из предложенных вариантов.", status=400)
     request.session["demo_banana_choice"] = choice_key
-    return redirect(f"{reverse('demo')}?banana_selected=1#product-3")
+    needs, _, _ = example()
+    choices = _demo_offer_choices(request, needs)
+    banana_pos = next(i for i, need in enumerate(needs) if need.query.casefold() == "бананы")
+    choices["vv"][str(banana_pos)] = choice_key
+    request.session["demo_offer_choices"] = choices
+    return redirect(f"{reverse('demo')}?offer_selected={banana_pos}#product-{banana_pos + 1}")
+
+
+@require_POST
+def choose_demo_test_offer(request):
+    needs, _, _ = example()
+    store, position = request.POST.get("store", ""), request.POST.get("position", "")
+    offer_key = request.POST.get("offer_key", "")
+    if store not in ("lenta", "vv") or not position.isdecimal() or int(position) >= len(needs):
+        return HttpResponse(status=400)
+    pos = int(position)
+    eligible = {option["key"] for option in _test_substitute_options(needs[pos], pos, store, pos == len(needs) - 1)}
+    if offer_key not in eligible:
+        return HttpResponse(status=400)
+    choices = _demo_offer_choices(request, needs)
+    current_signature = _fee_signature("Демонстрационный адрес", ";".join(need.label() for need in needs), _demo_fee_choices(choices, store, needs))
+    if request.POST.get("signature") != current_signature:
+        return HttpResponse("Состав тестовой корзины изменился. Откройте её заново.", status=409)
+    choices[store][position] = offer_key
+    request.session["demo_offer_choices"] = choices
+    if store == "vv" and needs[pos].query.casefold() == "бананы":
+        request.session["demo_banana_choice"] = offer_key
+    return redirect(f"{reverse('demo')}?offer_selected={pos}&offer_store={store}#product-{pos + 1}")
 
 
 @require_GET
@@ -627,7 +680,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 issues_only=False, restore_focus=False, offer_metadata=None,
                 demo_banana_options=None, demo_banana_choice_open=False,
                 demo_banana_selected=None, focus_product="", focus_target="",
-                substitute_line="", substitute_store="", choice_options=None, demo_banana_key=""):
+                substitute_line="", substitute_store="", choice_options=None, demo_banana_key="",
+                demo_substitute_options=None, demo_offer_choices=None):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -701,6 +755,9 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             and need.amount == 1000
             and need.unit == "г"
         )
+        position = i
+        left_selected_key = (demo_offer_choices or {}).get("lenta", {}).get(str(position), "")
+        right_selected_key = (demo_offer_choices or {}).get("vv", {}).get(str(position), "")
         rows.append({"id": i + 1, "line_id": line_id, "label": need.label(), "left": left, "right": right,
                      "alternative": options, "left_alternative": left_options,
                      "substitute_open": bool(line_id and line_id == substitute_line),
@@ -708,6 +765,14 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                      "substitute_options": _test_substitute_options(needs[i], i, "vv", i == len(needs) - 1),
                      "left_substitute_options": _test_substitute_options(needs[i], i, "lenta"),
                      "demo_banana": banana_demo_row,
+                     "position": position,
+                     "demo_substitute": purchase is None,
+                     "left_demo_substitute_open": purchase is None and str(position) == str(substitute_line) and substitute_store == "lenta",
+                     "right_demo_substitute_open": purchase is None and str(position) == str(substitute_line) and substitute_store == "vv",
+                     "left_demo_substitute_options": (demo_substitute_options or {}).get(position, {}).get("lenta", []),
+                     "right_demo_substitute_options": (demo_substitute_options or {}).get(position, {}).get("vv", []),
+                     "left_demo_selected_key": left_selected_key,
+                     "right_demo_selected_key": right_selected_key,
                      "banana_choice_open": banana_demo_row and demo_banana_choice_open,
                      "banana_selected": banana_demo_row and bool(demo_banana_selected),
                      "focus": str(i + 1) == str(focus_product),
@@ -751,10 +816,23 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         products, missing = [], []
         for row in rows:
             offer_details = row[side]
+            store_key = "lenta" if side == "left" else "vv"
+            position = row["id"] - 1
+            demo_selected_key = (demo_offer_choices or {}).get(store_key, {}).get(str(position), "")
+            demo_action = {
+                "demo_substitute": purchase is None,
+                "substitute_store": store_key,
+                "position": position,
+                "substitute_options": (demo_substitute_options or {}).get(position, {}).get(store_key, []),
+                "selected_key": demo_selected_key,
+                "demo_substitute_open": purchase is None and str(position) == str(substitute_line) and substitute_store == store_key,
+                "substitute_signature": fee_reviews[side]["signature"],
+            }
             if not offer_details.get("name"):
                 missing.append({
                     "label": row["label"],
                     "reason": offer_details["problem"] or "Предложение не найдено",
+                    **demo_action,
                 })
                 continue
             problem = offer_details.get("problem", "")
@@ -772,6 +850,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "offer_name": selected_option["name"] if selected_option else "",
                 "price": offer_details.get("price"),
                 "problem": problem,
+                **demo_action,
             })
         return {
             "store": store,
@@ -792,11 +871,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     fee_open_side = request.GET.get("fees_saved", request.GET.get("fees_error", ""))
     fee_error_side = request.GET.get("fees_error", "")
     fee_reviews = {}
+    demo_offer_choices = demo_offer_choices or (_demo_offer_choices(request, needs) if purchase is None else {})
     for store_key, side, basket in (("lenta", "left", lenta), ("vv", "right", vv)):
         if purchase is None:
             signature_text = ";".join(need.label() for need in needs)
             signature_address = "Демонстрационный адрес"
-            signature_choices = {"demo": demo_banana_key if store_key == "vv" else ""}
+            signature_choices = _demo_fee_choices(demo_offer_choices, store_key, needs)
         else:
             signature_text, signature_address = purchase.text, purchase.address
             signature_choices = {line_id: opts[store_key] for line_id, opts in (choice_options or {}).items() if opts.get(store_key)}
@@ -823,6 +903,10 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             "shortage": rub(short) if active and short else None,
             "product_sum": f"За товары {summary(basket)['sum']}" if summary(basket)["sum"] else "Сумма товаров неизвестна",
         }
+    if purchase is None:
+        for row in rows:
+            row["left_demo_signature"] = fee_reviews["left"]["signature"]
+            row["right_demo_signature"] = fee_reviews["right"]["signature"]
     basket_reviews = [
         composition(lenta.store, lenta_summary, "left"),
         composition(vv.store, vv_summary, "right"),
@@ -835,7 +919,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     generated_at = timezone.localtime(timezone.now()) if purchase is not None else None
     if fee_open_side in ("left", "right"):
         focus_target = f"fees-result-{fee_open_side}"
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "announce_result": bool(updated_line or restore_focus or demo_banana_selected or fee_open_side), "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target, "substitute_line": substitute_line, "substitute_store": substitute_store})
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "announce_result": bool(updated_line or restore_focus or demo_banana_selected or fee_open_side or (purchase is None and focus_product)), "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target, "substitute_line": substitute_line, "substitute_store": substitute_store})
 
 
 @require_POST

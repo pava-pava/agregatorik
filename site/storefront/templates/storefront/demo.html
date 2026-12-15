@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Сравнение корзин | Agregatorik</title>
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=21">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=22">
   <script src="{% static 'storefront/comparison.js' %}?v=7" defer></script>
 </head>
 <body>
@@ -40,35 +40,8 @@
           <button type="submit" name="action" value="save">Сохранить и пересчитать</button> <a href="{% url 'purchase_comparison' purchase.pk %}">Отменить редактирование</a>
         </form></div>{% endif %}{% endif %}</th></tr>
         <tr class="product-offers">
-          <td headers="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %} store-lenta"><span class="mobile-store" aria-hidden="true">Лента</span>{% with offer=row.left %}{% if offer.name %}{% include "storefront/_offer_card.html" with offer=offer %}{% if offer.sale_count %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}{% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}{% include "storefront/_substitute_action.html" with store="lenta" substitute_options=row.left_substitute_options %}</td>
-          <td headers="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %} store-vv"><span class="mobile-store" aria-hidden="true">ВкусВилл</span>{% with offer=row.right %}{% if offer.name %}{% include "storefront/_offer_card.html" with offer=offer %}{% if offer.sale_count and not row.demo_banana %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}{% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}
-
-            {% include "storefront/_substitute_action.html" with store="vv" substitute_options=row.substitute_options %}{% if row.alternative and not row.alternative.selected %}<form method="post" action="{% url 'choose_test_offer' purchase.pk %}" class="test-offer-choice">{% csrf_token %}<input type="hidden" name="line_id" value="{{ row.line_id }}"><input type="hidden" name="store" value="vv"><input type="hidden" name="offer_key" value="{{ row.alternative.key }}"><input type="hidden" name="revision" value="{{ offer_revision }}"><button type="submit">Выбрать тестовое предложение</button><small>Вымышленный товар, цена {{ row.alternative.price }}.</small></form>{% elif row.alternative.selected %}<p role="status">Выбор тестового предложения сохранён</p>{% endif %}{% if row.demo_banana %}
-              {% if row.banana_choice_open %}
-                <form method="post" action="{% url 'choose_demo_banana' %}" class="demo-banana-choice">
-                  {% csrf_token %}
-                  <fieldset class="demo-banana-options">
-                    <legend>Выберите один из двух вымышленных вариантов</legend>
-                    {% for option in demo_banana_options %}
-                      <label class="demo-banana-option">
-                        <input type="radio" name="offer_key" value="{{ option.key }}" required>
-                        <span class="demo-banana-name">{{ option.name }}</span>
-                        <span class="demo-banana-pack">Фасовка: {{ option.packaging }}</span>
-                        <strong class="demo-banana-price">Сумма позиции: {{ option.price }}</strong>
-                      </label>
-                    {% endfor %}
-                  </fieldset>
-                  <div class="demo-banana-actions">
-                    <button type="submit">Подтвердить выбор</button>
-                    <a href="{% url 'demo' %}?focus=banana-action#banana-choose-action">Отменить</a>
-                  </div>
-                </form>
-              {% elif row.banana_selected %}
-                <p class="demo-banana-status" role="status" aria-live="polite">Корзина ВкусВилл обновлена. Подобраны 5 из 5 позиций.</p>
-              {% else %}
-                <a id="banana-choose-action" class="demo-banana-link" href="{% url 'demo' %}?choose=bananas#product-3">Выбрать тестовую замену</a>
-              {% endif %}
-            {% endif %}</td>
+          <td headers="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %} store-lenta"><span class="mobile-store" aria-hidden="true">Лента</span>{% with offer=row.left %}{% if offer.name %}{% include "storefront/_offer_card.html" with offer=offer %}{% if offer.sale_count %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}{% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}{% include "storefront/_substitute_action.html" with store="lenta" substitute_options=row.left_substitute_options demo_substitute=row.demo_substitute demo_substitute_open=row.left_demo_substitute_open position=row.position selected_key=row.left_demo_selected_key substitute_signature=row.left_demo_signature %}</td>
+          <td headers="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %} store-vv"><span class="mobile-store" aria-hidden="true">ВкусВилл</span>{% with offer=row.right %}{% if offer.name %}{% include "storefront/_offer_card.html" with offer=offer %}{% if offer.sale_count %}<small>Упаковок: {{ offer.sale_count }}</small>{% endif %}{% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}{% endif %}{% if offer.problem %}<strong class="missing">{{ offer.problem }}</strong>{% endif %}{% endwith %}{% include "storefront/_substitute_action.html" with store="vv" substitute_options=row.right_substitute_options demo_substitute=row.demo_substitute demo_substitute_open=row.right_demo_substitute_open position=row.position selected_key=row.right_demo_selected_key substitute_signature=row.right_demo_signature %}{% if purchase and row.alternative and not row.alternative.selected %}<form method="post" action="{% url 'choose_test_offer' purchase.pk %}" class="test-offer-choice">{% csrf_token %}<input type="hidden" name="line_id" value="{{ row.line_id }}"><input type="hidden" name="store" value="vv"><input type="hidden" name="offer_key" value="{{ row.alternative.key }}"><input type="hidden" name="revision" value="{{ offer_revision }}"><button type="submit">Выбрать тестовое предложение</button><small>Вымышленный товар, цена {{ row.alternative.price }}.</small></form>{% elif purchase and row.alternative.selected %}<p role="status">Выбор тестового предложения сохранён</p>{% endif %}</td>
         </tr>
       </tbody>{% endfor %}
     </table>
@@ -83,8 +56,8 @@
         <div class="basket-composition-body">
           <p>Известно цен: {{ review.known_count }}.</p>
           {% if review.known_count %}<p>По известным ценам: <strong>{{ review.known_sum }}</strong></p>{% else %}<p>Сумму товаров посчитать нельзя: нет известных цен.</p>{% endif %}
-          {% if review.products %}<h3>Подобранные позиции</h3><ul class="basket-composition-list">{% for product in review.products %}<li><span class="composition-request">{{ product.offer_name|default:product.label }}</span>{% if product.price %}<strong class="composition-price">{{ product.price }}</strong>{% else %}<span class="composition-unknown">Цена не подтверждена</span>{% endif %}{% if product.problem %}<small class="composition-problem">{{ product.problem }}</small>{% endif %}{% if purchase and product.line_id %}{% include "storefront/_substitute_action.html" with row=product store=product.substitute_store substitute_options=product.substitute_options composition=True %}{% endif %}</li>{% endfor %}</ul>{% endif %}
-          {% if review.missing %}<h3>Не найдены или не проверены</h3><ul class="basket-composition-list missing-list">{% for item in review.missing %}<li><span>{{ item.label }}</span><span>{{ item.reason }}</span></li>{% endfor %}</ul>{% else %}<p>Все позиции списка подобраны.</p>{% endif %}
+          {% if review.products %}<h3>Подобранные позиции</h3><ul class="basket-composition-list">{% for product in review.products %}<li><span class="composition-request">{{ product.offer_name|default:product.label }}</span>{% if product.price %}<strong class="composition-price">{{ product.price }}</strong>{% else %}<span class="composition-unknown">Цена не подтверждена</span>{% endif %}{% if product.problem %}<small class="composition-problem">{{ product.problem }}</small>{% endif %}{% if purchase and product.line_id or not purchase %}{% include "storefront/_substitute_action.html" with row=product store=product.substitute_store substitute_options=product.substitute_options composition=True demo_substitute=product.demo_substitute demo_substitute_open=product.demo_substitute_open position=product.position selected_key=product.selected_key substitute_signature=product.substitute_signature %}{% endif %}</li>{% endfor %}</ul>{% endif %}
+          {% if review.missing %}<h3>Не найдены или не проверены</h3><ul class="basket-composition-list missing-list">{% for item in review.missing %}<li><span>{{ item.label }}</span><span>{{ item.reason }}</span>{% if not purchase %}{% include "storefront/_substitute_action.html" with row=item store=item.substitute_store substitute_options=item.substitute_options composition=True demo_substitute=item.demo_substitute demo_substitute_open=item.demo_substitute_open position=item.position selected_key=item.selected_key substitute_signature=item.substitute_signature %}{% endif %}</li>{% endfor %}</ul>{% else %}<p>Все позиции списка подобраны.</p>{% endif %}
           <form class="delivery-fees-form" method="post" action="{% if purchase %}{% url 'purchase_delivery_fees' purchase.pk %}{% else %}{% url 'demo_delivery_fees' %}{% endif %}">
             {% csrf_token %}<input type="hidden" name="store" value="{% if review.side == 'left' %}lenta{% else %}vv{% endif %}"><input type="hidden" name="signature" value="{{ review.fees.signature }}">{% if purchase %}<input type="hidden" name="revision" value="{{ purchase.revision }}">{% endif %}
             <h3>Доставка и сборы</h3><p>Пустое поле означает «Не знаю». Укажите 0, если сумма равна нулю. Минимум считается по товарам.</p>
