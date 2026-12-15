@@ -25,10 +25,10 @@
       <span id="filter-status" role="status" aria-live="polite"></span>
     </div>
     <table class="compare-table" id="comparison-products">
-      <caption>Сравнение товаров и сумм двух магазинов</caption>
+      <caption>Сопоставление товаров</caption>
       <thead><tr>
-        <th id="store-lenta" scope="col"><span class="store-name">Лента</span><span class="store-count">Подобрано {{ lenta.selected }} из {{ rows|length }}</span><span class="store-total">{% if lenta.sum %}{{ lenta.sum }}{% else %}Нет цен{% endif %}</span><span class="store-detail">Известно цен: {{ lenta.known }}. Только найденные товары</span></th>
-        <th id="store-vv" scope="col"><span class="store-name">ВкусВилл</span><span class="store-count">Подобрано {{ vv.selected }} из {{ rows|length }}</span><span class="store-total">{% if vv.sum %}{{ vv.sum }}{% else %}Нет цен{% endif %}</span><span class="store-detail">Известно цен: {{ vv.known }}. Только найденные товары</span></th>
+        <th id="store-lenta" scope="col"><span class="store-name">Лента</span><span class="store-count">{{ lenta.coverage_label }}</span><span class="store-total">{{ lenta.sum_label }}</span><span class="store-detail">{{ lenta.known_label }}. Только найденные товары</span></th>
+        <th id="store-vv" scope="col"><span class="store-name">ВкусВилл</span><span class="store-count">{{ vv.coverage_label }}</span><span class="store-total">{{ vv.sum_label }}</span><span class="store-detail">{{ vv.known_label }}. Только найденные товары</span></th>
       </tr></thead>
       {% for row in rows %}<tbody class="product-group" data-unresolved="{{ row.unresolved|yesno:'true,false' }}">
         <tr class="product-heading"><th id="product-{% if row.line_id %}{{ row.line_id }}{% else %}{{ row.id }}{% endif %}"{% if updated_line == row.line_id %} tabindex="-1"{% endif %} colspan="2" scope="rowgroup">{{ row.label }}{% if row.unresolved %}<span class="issue-label">Требует внимания</span>{% endif %}{% if purchase and row.line_id %}<a class="edit-request" href="?edit_line={{ row.line_id }}#edit-{{ row.line_id }}">Изменить запрос</a>{% if edit_line == row.line_id %}<div id="edit-{{ row.line_id }}" class="comparison-edit"><form method="post" action="{% url 'change_line' purchase.pk row.line_id %}">

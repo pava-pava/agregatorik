@@ -410,8 +410,27 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         selected = [basket.at(i) for i in range(len(needs))
                     if i not in basket.errors and basket.at(i) is not None]
         prices = [offer.cost for offer in selected if offer.cost is not None]
+        failures = sum(i in basket.errors for i in range(len(needs)))
+        total_failure = bool(needs) and failures == len(needs)
+        partial_failure = bool(failures and not total_failure)
+        total = rub(sum(prices)) if prices else None
+        if total_failure:
+            coverage_label, sum_label = "Не удалось проверить", "Сумма неизвестна"
+        elif partial_failure:
+            coverage_label = f"Подобрано {len(selected)} из {len(needs)} · неполная проверка"
+            sum_label = f"Найденные товары: {total}" if total is not None else "Сумма неизвестна"
+        elif not selected:
+            coverage_label, sum_label = f"Подобрано 0 из {len(needs)}", "Товары не найдены"
+        elif total is None:
+            coverage_label, sum_label = f"Подобрано {len(selected)} из {len(needs)}", "Нет известных цен"
+        else:
+            coverage_label, sum_label = f"Подобрано {len(selected)} из {len(needs)}", total
         return {"selected": len(selected), "known": len(prices),
-                "sum": rub(sum(prices)) if prices else None}
+                "sum": total,
+                "failed": total_failure,
+                "coverage_label": coverage_label,
+                "sum_label": sum_label,
+                "known_label": f"Известно цен: {len(prices)}"}
     common = [(lenta.at(i), vv.at(i)) for i in range(len(needs))
               if i not in lenta.errors and i not in vv.errors
               and lenta.at(i) is not None and vv.at(i) is not None

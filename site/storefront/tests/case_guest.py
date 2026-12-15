@@ -465,8 +465,63 @@ class DemoTests(TestCase):
         self.assertContains(page, 'Недостаточно товара')
         self.assertContains(page, 'Не удалось проверить предложение')
         self.assertEqual(page.context['vv']['sum'], None)
-        self.assertContains(page, 'Нет цен')
+        self.assertContains(page, 'неполная проверка')
         self.assertEqual(page.context['unresolved_count'], 3)
+
+    def test_full_store_failure_is_explicit_and_other_store_stays_visible(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+        needs = [Need('молоко', 1, 'уп'), Need('хлеб', 1, 'уп')]
+        failed = Basket('Лента', needs, [[], []], errors={0: 'timeout', 1: 'unavailable'})
+        healthy = Basket('ВкусВилл', needs, [[Offer(11, 'Товар 1', 1, 15000, 1, 'уп', None)],
+                                               [Offer(12, 'Товар 2', 1, 23000, 1, 'уп', None)]])
+        with patch('storefront.views.example', return_value=(needs, failed, healthy)):
+            page = self.client.get('/demo/')
+        self.assertTrue(page.context['lenta']['failed'])
+        self.assertIsNone(page.context['lenta']['sum'])
+        self.assertEqual(page.context['vv']['sum'], '380 ₽')
+        self.assertContains(page, 'Не удалось проверить')
+        self.assertContains(page, '380 ₽')
+        lenta_header = page.content.decode().split('id="store-lenta"', 1)[1].split('</th>', 1)[0]
+        self.assertEqual(lenta_header.count('Не удалось проверить'), 1)
+        self.assertIn('Сумма неизвестна', lenta_header)
+        self.assertNotIn('0 ₽', lenta_header)
+        self.assertNotIn('Победитель', page.content.decode())
+
+    def test_partial_store_failure_is_distinct_from_missing_and_keeps_other_prices(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+        needs = [Need('молоко', 1, 'уп'), Need('хлеб', 1, 'уп'), Need('яйца', 1, 'уп')]
+        left = Basket('Лента', needs, [[Offer(1, 'Молоко', 1, 12000, 1, 'уп', None)], [], []])
+        right = Basket('ВкусВилл', needs, [[], [], []], errors={1: 'HTTP 429'})
+        with patch('storefront.views.example', return_value=(needs, left, right)):
+            page = self.client.get('/demo/')
+        self.assertIn('неполная проверка', page.context['vv']['coverage_label'])
+        self.assertEqual(page.context['lenta']['sum'], '120 ₽')
+        self.assertContains(page, 'Не удалось проверить предложение')
+        self.assertContains(page, 'Не найдено')
+        self.assertContains(page, 'неполная проверка')
+        self.assertContains(page, '120 ₽')
+        vv_header = page.content.decode().split('id="store-vv"', 1)[1].split('</th>', 1)[0]
+        self.assertEqual(vv_header.count('неполная проверка'), 1)
+
+    def test_empty_result_without_failure_and_zero_price_are_not_collapsed(self):
+        from unittest.mock import patch
+        from agregatorik.model import Basket, Need, Offer
+        needs = [Need('молоко', 1, 'уп'), Need('хлеб', 1, 'уп')]
+        empty = Basket('Лента', needs, [[], []])
+        zero = Basket('ВкусВилл', needs, [[Offer(11, 'Бесплатный тестовый товар', 1, 0, 1, 'уп', None)], []])
+        with patch('storefront.views.example', return_value=(needs, empty, zero)):
+            page = self.client.get('/demo/')
+        self.assertEqual(page.context['lenta']['sum_label'], 'Товары не найдены')
+        self.assertFalse(page.context['lenta']['failed'])
+        self.assertIsNone(page.context['lenta']['sum'])
+        self.assertEqual(page.context['vv']['sum'], '0 ₽')
+        self.assertContains(page, 'Товары не найдены')
+        self.assertContains(page, '0 ₽')
+        vv_header = page.content.decode().split('id="store-vv"', 1)[1].split('</th>', 1)[0]
+        self.assertEqual(vv_header.count('0 ₽'), 1)
+        self.assertNotContains(page, 'Не удалось проверить')
 
 class LineEditingTests(TestCase):
     def setUp(self):
