@@ -16,6 +16,7 @@ function harness(response, { editing = false } = {}) {
   };
   const hideable = () => ({ hidden: false, setAttribute(name) { if (name === 'hidden') this.hidden = true; } });
   const table = hideable(), summary = hideable(), filter = hideable();
+  const generated = { textContent: 'Тестовое сравнение сформировано 15.12.2026, 14:25:00 (МСК).' };
   const groups = [{ dataset: { unresolved: 'true' }, hidden: false }, { dataset: { unresolved: 'false' }, hidden: false }];
   const filterButton = { getAttribute: () => 'true', setAttribute() {}, addEventListener() {} };
   const filterStatus = { textContent: '' };
@@ -23,6 +24,7 @@ function harness(response, { editing = false } = {}) {
     '.demo-content': { dataset: {} }, '.refresh-comparison': form, '#refresh-status': status,
     '#issues-filter': filterButton, '.comparison-filter': filter, '#filter-status': filterStatus,
     '.common-summary': summary, '.compare-table': table,
+    '.comparison-generated': generated,
     '.comparison-edit': editing ? {} : null
   };
   const written = [];
@@ -49,7 +51,7 @@ function harness(response, { editing = false } = {}) {
     console
   };
   vm.runInNewContext(source, context);
-  return { listeners, button, status, form, table, summary, filter, groups, written, history, fetchCalls, parsedHtml };
+  return { listeners, button, status, form, table, summary, filter, generated, groups, written, history, fetchCalls, parsedHtml };
 }
 
 test('failed refresh keeps old comparison visible and offers retry', async () => {
@@ -62,6 +64,7 @@ test('failed refresh keeps old comparison visible and offers retry', async () =>
   assert.equal(h.written.length, 0);
   assert.equal(h.history.length, 0);
   assert.equal(h.form.elements.issues_only.value, '1');
+  assert.equal(h.generated.textContent, 'Тестовое сравнение сформировано 15.12.2026, 14:25:00 (МСК).');
 });
 
 test('stale revision hides old comparison instead of presenting it as current', async () => {
@@ -74,10 +77,11 @@ test('stale revision hides old comparison instead of presenting it as current', 
 });
 
 test('successful refresh installs the single checked response', async () => {
-  const fresh = '<main class="demo-content"><h1 id="comparison-title"></h1><table id="comparison-products"></table><section class="common-summary"></section><form class="refresh-comparison"></form></main>';
+  const fresh = '<main class="demo-content"><h1 id="comparison-title"></h1><p class="comparison-generated">Тестовое сравнение сформировано 15.12.2026, 14:25:08 (МСК).</p><table id="comparison-products"></table><section class="common-summary"></section><form class="refresh-comparison"></form></main>';
   const h = harness({ ok: true, status: 200, url: 'http://localhost/purchases/5/comparison/?refresh_revision=4&issues_only=1&return_focus=1', headers: { get: () => 'text/html; charset=utf-8' }, text: async () => fresh });
   await h.listeners.submit({ preventDefault() {} });
   assert.deepEqual(h.written, [fresh]);
+  assert.match(h.written[0], /Тестовое сравнение сформировано 15\.12\.2026, 14:25:08 \(МСК\)\./);
   assert.equal(h.history[0][2], 'http://localhost/purchases/5/comparison/?refresh_revision=4&issues_only=1&return_focus=1');
   assert.equal(h.fetchCalls[0].options.credentials, 'same-origin');
   assert.equal(h.fetchCalls[0].options.headers['X-Requested-With'], 'fetch');
@@ -91,7 +95,7 @@ test('refresh is blocked while an edit form could contain unsaved text', async (
 });
 
 test('unexpected URL, content type, or document keeps the old screen', async (t) => {
-  const validHtml = '<main class="demo-content"><h1 id="comparison-title"></h1><table id="comparison-products"></table><section class="common-summary"></section><form class="refresh-comparison"></form></main>';
+  const validHtml = '<main class="demo-content"><h1 id="comparison-title"></h1><p class="comparison-generated">Тестовое сравнение сформировано 15.12.2026, 14:25:08 (МСК).</p><table id="comparison-products"></table><section class="common-summary"></section><form class="refresh-comparison"></form></main>';
   const cases = [
     ['redirected to another path', 'http://localhost/home/', 'text/html', validHtml],
     ['returned non-HTML', 'http://localhost/purchases/5/comparison/', 'application/json', validHtml],

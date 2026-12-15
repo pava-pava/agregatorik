@@ -48,6 +48,7 @@
             || !refreshedDocument.querySelector('#comparison-title')
             || !refreshedDocument.querySelector('#comparison-products')
             || !refreshedDocument.querySelector('.common-summary')
+            || !refreshedDocument.querySelector('.comparison-generated')
             || !refreshedDocument.querySelector('.refresh-comparison')) {
           throw new Error('Incomplete comparison document');
         }

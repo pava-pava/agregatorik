@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Сравнение корзин | Agregatorik</title>
   <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=12">
-  <script src="{% static 'storefront/comparison.js' %}?v=3" defer></script>
+  <script src="{% static 'storefront/comparison.js' %}?v=4" defer></script>
 </head>
 <body>
   <header class="container"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span><span class="city">Москва</span></header>
@@ -14,6 +14,7 @@
     <h1 id="comparison-title" tabindex="-1">Сравнение корзин</h1>
     <p class="lead">Демонстрационные данные. Товары и цены вымышлены.</p>
     <div class="demo-explanation">Наличие по адресу не проверено. Доставка, сборы и минимум неизвестны. Тестовые предложения вымышлены.</div>
+    {% if purchase %}<p class="comparison-generated">Тестовое сравнение сформировано {{ generated_at|date:"d.m.Y, H:i:s" }} (МСК).</p>{% endif %}
     {% if purchase %}{% if edit_line %}<p role="status">Сначала сохраните правку или отмените её, чтобы обновить сравнение.</p>{% else %}<form method="post" action="{% url 'refresh_comparison' purchase.pk %}" data-comparison-url="{% url 'purchase_comparison' purchase.pk %}" class="refresh-comparison">{% csrf_token %}<input type="hidden" name="revision" value="{{ purchase.revision }}"><input type="hidden" name="issues_only" value="{% if issues_only %}1{% else %}0{% endif %}"><button type="submit" id="refresh-comparison-button">Обновить тестовое сравнение</button><small>Проверяются только локальные тестовые данные. Выбор товаров не изменится.</small></form><p id="refresh-status" role="status" aria-live="polite" hidden></p>{% endif %}{% endif %}
     {% if updated_line %}<p class="comparison-updated" role="status" aria-live="polite">{% if updated_kind == 'offer' %}Выбор тестового предложения сохранён. Сравнение обновлено.{% else %}Тестовое сравнение обновлено после изменения списка.{% endif %}</p>{% endif %}
     {% if purchase and not edit_available %}<p role="status">Позиции списка не удалось связать с отдельными строками; редактирование отключено.</p>{% endif %}

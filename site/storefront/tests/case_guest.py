@@ -749,7 +749,7 @@ class ComparisonRefreshTests(TestCase):
     def test_refresh_is_owner_and_revision_scoped_and_restores_filter(self):
         page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
         self.assertContains(page, 'Обновить тестовое сравнение')
-        self.assertContains(page, 'comparison.js?v=3')
+        self.assertContains(page, 'comparison.js?v=4')
         self.assertContains(page, f'data-comparison-url="/purchases/{self.purchase.pk}/comparison/"')
         response = self.client.post(self.url, {'revision': self.purchase.revision, 'issues_only': '1'})
         self.assertEqual(response.status_code, 302)
@@ -790,6 +790,28 @@ class ComparisonRefreshTests(TestCase):
         self.assertContains(page, 'Сначала сохраните правку или отмените её')
         self.assertContains(page, 'Отменить редактирование')
         self.assertContains(page, f'href="/purchases/{self.purchase.pk}/comparison/"')
+
+    def test_comparison_timestamp_uses_moscow_time_and_refresh_gets_a_new_time(self):
+        from datetime import datetime, timezone as datetime_timezone
+        from unittest.mock import patch
+
+        initial = datetime(2026, 12, 15, 12, 0, 1, tzinfo=datetime_timezone.utc)
+        regenerated = datetime(2026, 12, 15, 12, 7, 8, tzinfo=datetime_timezone.utc)
+        with patch('storefront.views.timezone.now', return_value=initial):
+            page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        self.assertContains(page, 'Тестовое сравнение сформировано 15.12.2026, 15:00:01 (МСК).')
+
+        response = self.client.post(self.url, {'revision': self.purchase.revision})
+        self.assertEqual(response.status_code, 302)
+        with patch('storefront.views.timezone.now', return_value=regenerated):
+            refreshed = self.client.get(response['Location'])
+        self.assertContains(refreshed, 'Тестовое сравнение сформировано 15.12.2026, 15:07:08 (МСК).')
+        self.assertNotContains(refreshed, '15:00:01 (МСК)')
+
+    def test_static_demo_does_not_claim_a_generation_time(self):
+        page = self.client.get('/demo/')
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'Тестовое сравнение сформировано')
 
     def test_refresh_preserves_an_explicit_test_offer_selection(self):
         from storefront.models import PurchaseOfferChoice
