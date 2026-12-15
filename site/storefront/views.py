@@ -468,13 +468,55 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
               and lenta.at(i).cost is not None and vv.at(i).cost is not None]
     common_lenta = rub(sum(left.cost for left, _ in common)) if common else None
     common_vv = rub(sum(right.cost for _, right in common)) if common else None
+
+    def composition(store, summary_data, side):
+        products, missing = [], []
+        for row in rows:
+            offer_details = row[side]
+            if not offer_details.get("name"):
+                missing.append({
+                    "label": row["label"],
+                    "reason": offer_details["problem"] or "Предложение не найдено",
+                })
+                continue
+            actual = None
+            if offer_details.get("difference") and offer_details["difference"] != "Количество совпадает с запросом":
+                actual = f"{offer_details['actual']} · {offer_details['difference']}"
+            elif offer_details.get("amount_unknown"):
+                actual = "Фактическое количество неизвестно"
+            elif offer_details.get("quantity_problem"):
+                actual = f"{offer_details['actual']} · Количество нельзя сопоставить с запросом"
+            problem = offer_details.get("problem", "")
+            if problem == "Цена не подтверждена":
+                problem = ""
+            products.append({
+                "label": row["label"],
+                "actual": actual,
+                "price": offer_details.get("price"),
+                "problem": problem,
+            })
+        return {
+            "store": store,
+            "selected": summary_data["selected"],
+            "total": len(needs),
+            "known_count": summary_data["known"],
+            "known_sum": summary_data["sum"],
+            "products": products,
+            "missing": missing,
+        }
+
+    lenta_summary, vv_summary = summary(lenta), summary(vv)
+    basket_reviews = [
+        composition(lenta.store, lenta_summary, "left"),
+        composition(vv.store, vv_summary, "right"),
+    ]
     if line_feedback is None:
         line_feedback = {}
     if edit_line:
         line = purchase.lines.get(pk=edit_line)
         line_feedback.setdefault("value", line.text)
     generated_at = timezone.localtime(timezone.now()) if purchase is not None else None
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": summary(lenta), "vv": summary(vv), "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus})
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus})
 
 
 @require_POST

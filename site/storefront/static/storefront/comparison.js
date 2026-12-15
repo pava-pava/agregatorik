@@ -30,6 +30,7 @@
           document.querySelector('.common-summary')?.setAttribute('hidden', '');
           document.querySelector('.compare-table')?.setAttribute('hidden', '');
           document.querySelector('.comparison-filter')?.setAttribute('hidden', '');
+          document.querySelector('.basket-composition')?.setAttribute('hidden', '');
           refreshForm.hidden = true;
           refreshStatus.textContent = 'Список или адрес изменился. Предыдущие результаты скрыты; откройте список и сравните его снова.';
           return;
@@ -49,6 +50,7 @@
             || !refreshedDocument.querySelector('#comparison-products')
             || !refreshedDocument.querySelector('.common-summary')
             || !refreshedDocument.querySelector('.comparison-generated')
+            || !refreshedDocument.querySelector('.basket-composition')
             || !refreshedDocument.querySelector('.refresh-comparison')) {
           throw new Error('Incomplete comparison document');
         }

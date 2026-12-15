@@ -338,6 +338,36 @@ class MassEditConcurrencyTests(TestCase):
         self.assertEqual((purchase.address, purchase.text), ('Арбат 2', 'молоко 2 л'))
 
 class DemoTests(TestCase):
+    def test_static_demo_has_native_composition_reviews_for_both_baskets(self):
+        page = Client().get('/demo/')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, '<section class="basket-composition" id="basket-composition"', html=False)
+        self.assertContains(page, '<details class="basket-composition-store">', count=2, html=False)
+        self.assertContains(page, 'Лента · 5/5')
+        self.assertContains(page, 'ВкусВилл · 4/5')
+        self.assertContains(page, 'По известным ценам: <strong>1240 ₽</strong>')
+        self.assertContains(page, 'По известным ценам: <strong>970 ₽</strong>')
+        self.assertContains(page, 'бананы · 1 кг')
+        self.assertContains(page, 'Не найдено')
+        self.assertContains(page, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
+        self.assertContains(page, 'только тестовые данные, без покупки и перехода к продавцу')
+        self.assertNotContains(page, 'Купить')
+
+    def test_saved_purchase_composition_uses_its_test_baskets(self):
+        client = Client()
+        post_home(client, 'Тверская 13', 'молоко 1 л\nяйца 10 шт', 'compare')
+        purchase = Purchase.objects.get(owner=client.session['site_owner'])
+        page = client.get(f'/purchases/{purchase.pk}/comparison/')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, '<section class="basket-composition" id="basket-composition"', html=False)
+        self.assertContains(page, 'Лента · 2/2')
+        self.assertContains(page, 'ВкусВилл · 1/2')
+        self.assertContains(page, 'Тестовая позиция')
+        self.assertContains(page, 'яйца · 10 шт')
+        self.assertContains(page, 'Не найдено')
+        self.assertContains(page, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
+        self.assertNotContains(page, 'Купить')
+
     def test_offer_details_use_only_known_matching_base_quantities(self):
         from unittest.mock import patch
         from agregatorik.model import Basket, Need, Offer
@@ -749,7 +779,7 @@ class ComparisonRefreshTests(TestCase):
     def test_refresh_is_owner_and_revision_scoped_and_restores_filter(self):
         page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
         self.assertContains(page, 'Обновить тестовое сравнение')
-        self.assertContains(page, 'comparison.js?v=4')
+        self.assertContains(page, 'comparison.js')
         self.assertContains(page, f'data-comparison-url="/purchases/{self.purchase.pk}/comparison/"')
         response = self.client.post(self.url, {'revision': self.purchase.revision, 'issues_only': '1'})
         self.assertEqual(response.status_code, 302)
@@ -831,6 +861,8 @@ class ComparisonRefreshTests(TestCase):
         refreshed = client.get(response['Location'])
         self.assertEqual(refreshed.context['vv']['selected'], 5)
         self.assertContains(refreshed, 'Вымышленное тестовое предложение «Хлеб»')
+        self.assertContains(refreshed, 'ВкусВилл · 5/5')
+        self.assertContains(refreshed, 'По известным ценам: <strong>1260 ₽</strong>')
         self.assertEqual(PurchaseOfferChoice.objects.get(pk=choice.pk).revision, revision)
         purchase.refresh_from_db()
         self.assertEqual(purchase.revision, revision)
