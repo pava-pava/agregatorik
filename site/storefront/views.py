@@ -11,7 +11,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import parse, split_list, rub
-from .demo import example, for_list
+from .demo import DEMO_OFFER_METADATA, example, for_list
 from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
 
 
@@ -269,7 +269,7 @@ def resume_purchase(request, purchase_id):
 
 @require_GET
 def demo(request):
-    return render_demo(request, *example())
+    return render_demo(request, *example(), offer_metadata=DEMO_OFFER_METADATA)
 
 
 @require_GET
@@ -370,7 +370,7 @@ def refresh_comparison(request, purchase_id):
 def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 edit_line="", line_feedback=None, snapshot="", edit_available=False,
                 updated_line="", alternative_rows=None, offer_revision=None, updated_kind="",
-                issues_only=False, restore_focus=False):
+                issues_only=False, restore_focus=False, offer_metadata=None):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -412,6 +412,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             return {"problem": "Не удалось проверить предложение", "unresolved": True}
         if offer is None:
             return {"problem": "Не найдено", "unresolved": True}
+        metadata = (offer_metadata or {}).get((basket.store, offer.pid, offer.name), {})
         problems = []
         if offer.cost is None:
             problems.append("Цена не подтверждена")
@@ -422,7 +423,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             problems.append("Недостаточное количество для запроса")
         elif offer_details["quantity_problem"]:
             problems.append("Количество нельзя сопоставить с запросом")
-        return {"name": offer.name, **offer_details,
+        return {"name": offer.name, "brand": metadata.get("brand"),
+                "packaging": metadata.get("packaging"), **offer_details,
                 "price": rub(offer.cost) if offer.cost is not None else None,
                 "problem": ". ".join(problems), "unresolved": bool(problems)}
 
@@ -479,19 +481,11 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                     "reason": offer_details["problem"] or "Предложение не найдено",
                 })
                 continue
-            actual = None
-            if offer_details.get("difference") and offer_details["difference"] != "Количество совпадает с запросом":
-                actual = f"{offer_details['actual']} · {offer_details['difference']}"
-            elif offer_details.get("amount_unknown"):
-                actual = "Фактическое количество неизвестно"
-            elif offer_details.get("quantity_problem"):
-                actual = f"{offer_details['actual']} · Количество нельзя сопоставить с запросом"
             problem = offer_details.get("problem", "")
             if problem == "Цена не подтверждена":
                 problem = ""
             products.append({
                 "label": row["label"],
-                "actual": actual,
                 "price": offer_details.get("price"),
                 "problem": problem,
             })

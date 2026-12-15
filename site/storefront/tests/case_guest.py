@@ -349,6 +349,10 @@ class DemoTests(TestCase):
         self.assertContains(page, 'По известным ценам: <strong>970 ₽</strong>')
         self.assertContains(page, 'бананы · 1 кг')
         self.assertContains(page, 'Не найдено')
+        self.assertContains(page, 'Вымышленная тестовая марка «Утро»')
+        self.assertContains(page, 'Вымышленная тестовая марка «Десяток»')
+        self.assertContains(page, 'Фасовка</dt><dd>1 л')
+        self.assertContains(page, 'Фасовка</dt><dd>10 шт')
         self.assertContains(page, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
         self.assertContains(page, 'только тестовые данные, без покупки и перехода к продавцу')
         self.assertNotContains(page, 'Купить')
@@ -364,6 +368,9 @@ class DemoTests(TestCase):
         self.assertContains(page, 'ВкусВилл · 1/2')
         self.assertContains(page, 'Тестовая позиция')
         self.assertContains(page, 'яйца · 10 шт')
+        self.assertContains(page, 'Марка</dt><dd>Не указана в тестовых данных')
+        self.assertContains(page, 'Фасовка</dt><dd>Не указана в тестовых данных')
+        self.assertNotContains(page, 'Вымышленная тестовая марка')
         self.assertContains(page, 'Не найдено')
         self.assertContains(page, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
         self.assertNotContains(page, 'Купить')
@@ -391,8 +398,12 @@ class DemoTests(TestCase):
         self.assertIsNone(rows[2]['rate'], 'упаковки нельзя автоматически считать поштучно')
         self.assertEqual(rows[3]['difference'], 'На 200 г меньше запроса')
         self.assertEqual(rows[4]['difference'], 'На 4 шт больше запроса')
-        self.assertContains(page, 'Сумма за строку</span><strong>240 ₽')
-        self.assertContains(page, 'Фактическое количество: 2 л')
+        self.assertContains(page, 'class="offer-card"')
+        self.assertContains(page, 'Марка')
+        self.assertContains(page, 'Не указана в тестовых данных')
+        self.assertContains(page, 'Сумма позиции</dt><dd>240 ₽')
+        self.assertNotContains(page, 'Фактическое количество')
+        self.assertNotContains(page, 'Удельная цена')
 
     def test_unknown_or_incompatible_amount_is_not_used_for_rate_or_difference(self):
         from unittest.mock import patch
@@ -414,7 +425,9 @@ class DemoTests(TestCase):
         self.assertTrue(rows[2]['amount_unknown'])
         self.assertIsNone(rows[2]['rate'])
         self.assertIsNone(rows[2]['difference'])
-        self.assertContains(page, 'Фактическое количество: неизвестно')
+        self.assertContains(page, 'Количество нельзя сопоставить с запросом')
+        self.assertNotContains(page, 'Фактическое количество')
+        self.assertNotContains(page, 'Удельная цена')
 
     def test_short_quantity_is_unresolved_sorted_first_and_included_in_filter(self):
         from unittest.mock import patch
@@ -444,7 +457,7 @@ class DemoTests(TestCase):
         from unittest.mock import patch
         from agregatorik.model import Basket, Need, Offer
         needs = [Need('бананы', 500, 'г')]
-        left = Basket('Лента', needs, [[Offer(1, 'Бананы весовые', .75, 15000,
+        left = Basket('Лента', needs, [[Offer(9002, 'Бананы весовые', .75, 15000,
                                                750, 'г', None, weighted=True)]])
         right = Basket('ВкусВилл', needs, [[]])
         with patch('storefront.views.example', return_value=(needs, left, right)):
@@ -453,7 +466,9 @@ class DemoTests(TestCase):
         self.assertIsNone(offer['sale_count'])
         self.assertEqual(offer['actual'], '750 г')
         self.assertEqual(offer['rate'], '200 ₽/кг')
-        self.assertContains(page, 'Фактическое количество: 750 г')
+        self.assertContains(page, 'Фасовка</dt><dd>Не указана в тестовых данных')
+        self.assertNotContains(page, 'Фактическое количество')
+        self.assertNotContains(page, 'Удельная цена')
         self.assertNotContains(page, 'Упаковок: 0,75')
 
     def test_incomplete_basket_not_presented_as_cheaper(self):

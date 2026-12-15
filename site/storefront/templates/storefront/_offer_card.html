@@ -1,0 +1,14 @@
+<details class="offer-card">
+  <summary class="offer-card-summary">
+    <span class="offer-card-photo" role="img" aria-label="Фото не предоставлено">Фото нет</span>
+    <span class="offer-card-title">{{ offer.name }}</span>
+    <strong class="offer-card-price{% if not offer.price %} offer-card-price-unknown{% endif %}">{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</strong>
+  </summary>
+  <div class="offer-card-details">
+    <dl class="offer-card-facts">
+      <div><dt>Марка</dt><dd>{{ offer.brand|default:"Не указана в тестовых данных" }}</dd></div>
+      <div><dt>Фасовка</dt><dd>{{ offer.packaging|default:"Не указана в тестовых данных" }}</dd></div>
+      <div><dt>Сумма позиции</dt><dd>{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</dd></div>
+    </dl>
+  </div>
+</details>

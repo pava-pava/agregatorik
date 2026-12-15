@@ -2,6 +2,13 @@
 from agregatorik.model import Basket, Need, Offer
 from agregatorik.stores import LENTA, VV
 
+DEMO_OFFER_METADATA = {
+    (LENTA, 1, "Молоко, 1 л"): {"brand": "Вымышленная тестовая марка «Утро»", "packaging": "1 л"},
+    (VV, 11, "Молоко, 1 л"): {"brand": "Вымышленная тестовая марка «Утро»", "packaging": "1 л"},
+    (LENTA, 2, "Яйца, 10 шт"): {"brand": "Вымышленная тестовая марка «Десяток»", "packaging": "10 шт"},
+    (VV, 12, "Яйца, 10 шт"): {"brand": "Вымышленная тестовая марка «Десяток»", "packaging": "10 шт"},
+}
+
 
 def example():
     needs = [Need("молоко", 2000, "мл"), Need("яйца", 10, "шт"),
