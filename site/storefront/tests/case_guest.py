@@ -15,6 +15,57 @@ def post_home(client, address, text, intent=None, follow=False):
 
 
 class GuestPurchaseTests(TestCase):
+    def test_guest_address_book_preserves_list_and_is_session_scoped(self):
+        client = Client()
+        post_home(client, "Тверская 13", "молоко 1 л")
+        purchase = Purchase.objects.get()
+        def action(data):
+            purchase.refresh_from_db()
+            return client.post('/', {**data, 'purchase_id': purchase.pk, 'revision': purchase.revision})
+        action({'intent': 'save_address', 'new_address': 'Мира, 1', 'label': 'Дом', 'address': 'Тверская 13', 'text': 'яйца 10 шт'})
+        purchase.refresh_from_db()
+        action({'intent': 'save_address', 'new_address': 'Ленина, 2', 'label': 'Работа', 'address': 'Мира, 1', 'text': 'яйца 10 шт'})
+        purchase.refresh_from_db()
+        response = action({'select_address': 'Мира, 1', 'address': 'Ленина, 2', 'text': 'яйца 10 шт'})
+        self.assertEqual(response.status_code, 302)
+        page = client.get('/')
+        self.assertContains(page, 'Мира, 1')
+        self.assertContains(page, 'value="Мира, 1" placeholder="Тверская, 13"')
+        self.assertContains(page, 'яйца 10 шт')
+        self.assertContains(page, 'Сделать основным')
+        purchase.refresh_from_db()
+        old_revision, old_text, old_address = purchase.revision, purchase.text, purchase.address
+        action({'set_primary': 'Ленина, 2', 'address': 'Мира, 1', 'text': 'черновой список'})
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.revision, purchase.text, purchase.address), (old_revision, old_text, old_address))
+        page = client.get('/')
+        self.assertContains(page, 'черновой список')
+        self.assertContains(page, 'Основной')
+        post_home(client, '', 'новый список')
+        page = client.get('/')
+        self.assertContains(page, 'Ленина, 2')
+        other = Client().get('/')
+        self.assertNotContains(other, 'Мира, 1')
+
+    def test_address_book_rejects_empty_and_duplicate_without_creating_purchase(self):
+        client = Client()
+        client.post('/', {'intent': 'save_address', 'new_address': '', 'label': 'Дом', 'address': '', 'text': 'молоко 1 л'})
+        self.assertFalse(Purchase.objects.exists())
+        session = client.session
+        session['site_addresses'] = [{'address': 'Мира, 1', 'label': 'Дом'}]
+        session.save()
+        page = client.post('/', {'intent': 'save_address', 'new_address': 'Мира, 1', 'label': 'Работа', 'address': '', 'text': 'молоко 1 л'})
+        self.assertFalse(Purchase.objects.exists())
+        self.assertEqual(len(client.session['site_addresses']), 1)
+
+    def test_first_address_on_empty_guest_purchase_uses_prg_without_list_error(self):
+        client = Client()
+        response = client.post('/', {'intent': 'save_address', 'new_address': 'Тверская, 13', 'label': 'Дом', 'address': '', 'text': ''})
+        self.assertEqual(response.status_code, 302)
+        page = client.get(response['Location'])
+        self.assertContains(page, 'Тверская, 13')
+        self.assertNotContains(page, 'Добавьте хотя бы один продукт')
+
     def test_saves_and_restores_guest_purchase(self):
         c = Client()
         result = post_home(c, "Тверская 13", "молоко 2 л\nяйца 10 шт")

@@ -7,20 +7,20 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=8">
-  <script defer src="{% static 'storefront/shopping.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=10">
+  <script defer src="{% static 'storefront/shopping.js' %}?v=1"></script>
 </head>
 <body>
   <header class="container">
     <img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt="">
     <span class="brand">Agregatorik</span>
-    <a class="city" href="#address">Москва · Адрес</a><a href="#saved-title" class="header-lists">Мои списки</a>
+    <a class="city" href="#address-book" id="address-book-open">Москва · Адрес</a><a href="#saved-title" class="header-lists">Мои списки</a>
   </header>
 
   <main class="container">
     <div class="home-heading"><h1>Сравните стоимость продуктов<br>в Ленте и ВкусВилле</h1></div>
     <div class="editor">
-      <form method="post" class="input-section" action="#result">
+      <form method="post" class="input-section" id="purchase-editor" action="#result">
         {% csrf_token %}
         <input type="hidden" name="purchase_id" value="{{ purchase.pk|default_if_none:'' }}">
         <input type="hidden" name="revision" value="{{ purchase.revision|default_if_none:'' }}">
@@ -39,6 +39,7 @@
         </div>
         <input id="address" name="address" maxlength="200" required aria-describedby="address-hint address-error"{% if address_error %} aria-invalid="true"{% endif %}
           value="{{ form_address }}" placeholder="Тверская, 13">
+        <button type="button" id="address-book-button" aria-controls="address-book">Сохранённые адреса</button>
         {% if address_error %}<p id="address-error" class="form-error" role="alert">{{ address_error }}</p>{% else %}<span id="address-error" hidden></span>{% endif %}
         <div class="actions">
           <button class="submit" type="submit" name="intent" value="compare">Сравнить цены</button>
@@ -145,6 +146,13 @@
       {% else %}<p>Здесь появятся предыдущие покупки.</p>{% endif %}
     </section>
   </main>
+  <dialog id="address-book" aria-labelledby="address-book-title" data-error="{% if address_book_error %}true{% else %}false{% endif %}">
+    <h2 id="address-book-title">Адреса в Москве</h2>
+    {% for item in address_book %}<div class="saved-address"><div class="saved-address-info"><strong>{{ item.label }}</strong><span>{{ item.address }}</span></div>{% if form_address == item.address %}<span class="address-current">Текущий</span>{% endif %}
+      <div class="saved-address-actions">{% if primary_address == item.address %}<span class="address-primary">Основной</span>{% else %}<button form="purchase-editor" formnovalidate type="submit" name="set_primary" value="{{ item.address }}">Сделать основным</button>{% endif %}{% if form_address != item.address %}<button form="purchase-editor" formnovalidate type="submit" name="select_address" value="{{ item.address }}">Выбрать</button>{% endif %}</div></div>{% empty %}<p>Сохранённых адресов пока нет.</p>{% endfor %}
+    {% if address_book_error %}<p role="alert" class="form-error">{{ address_book_error }}</p>{% endif %}
+    <div class="address-book-add"><label>Улица и дом<input form="purchase-editor" name="new_address" maxlength="200" placeholder="Тверская, 13" value="{{ address_form_new }}"></label><label>Название<input form="purchase-editor" name="label" maxlength="40" value="{{ address_form_label }}"></label><div class="address-book-actions"><button form="purchase-editor" formnovalidate type="submit" name="intent" value="save_address" formaction="/">Добавить адрес</button><button type="button" id="address-book-close">Закрыть</button></div></div>
+  </dialog>
 
   <footer class="container">Agregatorik. Локальная версия в разработке</footer>
 </body>

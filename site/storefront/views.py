@@ -139,8 +139,58 @@ def home(request):
         error = list_error or ("Проверьте название и количество в отмеченных строках." if line_errors else "")
     form_text = purchase.text if purchase else ""
     form_address = purchase.address if purchase else ""
+    address_book = request.session.get("site_addresses", [])
+    address_book_error = ""
+    address_form_label = "Дом"
+    address_form_new = ""
+    if request.method == "GET" and "site_address_form" in request.session:
+        form_text, form_address, address_book_error, address_form_label, address_form_new = request.session.pop("site_address_form")
+    primary_address = request.session.get("site_primary_address", "")
     if request.method == "POST":
         action = request.POST.get("intent", "")
+        selected_address = request.POST.get("select_address", "")
+        primary_choice = request.POST.get("set_primary", "")
+        if selected_address:
+            action = "select_address"
+        elif primary_choice:
+            action = "set_primary"
+        if action in ("save_address", "select_address", "set_primary"):
+            address_book = request.session.get("site_addresses", [])
+            text = request.POST.get("text", "")[:4000]
+            current_address = request.POST.get("address", "")[:200].strip()
+            if action == "save_address":
+                new_address = request.POST.get("new_address", "")[:200].strip()
+                label = request.POST.get("label", "")[:40].strip() or "Адрес"
+                duplicate = any(x.get("address", "").casefold() == new_address.casefold() for x in address_book)
+                if not new_address:
+                    address_book_error = "Укажите улицу и дом, чтобы сохранить адрес."
+                elif len(address_book) >= 10:
+                    address_book_error = "В адресной книге можно сохранить не больше 10 адресов."
+                elif duplicate:
+                    address_book_error = "Этот адрес уже сохранён."
+                else:
+                    address_book.append({"address": new_address, "label": label})
+                    request.session["site_addresses"] = address_book
+                    current_address = new_address
+            elif action == "select_address":
+                chosen = selected_address or request.POST.get("chosen_address", "")
+                if any(x.get("address") == chosen for x in address_book):
+                    current_address = chosen
+            elif action == "set_primary":
+                chosen = primary_choice or request.POST.get("chosen_address", "")
+                if any(x.get("address") == chosen for x in address_book):
+                    request.session["site_primary_address"] = chosen
+                    primary_address = chosen
+                request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
+                return redirect("home")
+            if action != "set_primary" and current_address:
+                form_text, form_address = text, current_address
+            if action == "save_address" and not address_book_error and not request.session.get("site_primary_address"):
+                request.session["site_primary_address"] = current_address
+                primary_address = current_address
+            if address_book_error:
+                request.session["site_address_form"] = [text, current_address, address_book_error, request.POST.get("label", "Дом"), request.POST.get("new_address", "")]
+                return redirect("home")
         posted_id = request.POST.get("purchase_id", "")
         if action in ("resolve_conflict", "discard_conflict"):
             if not posted_id.isdecimal():
@@ -189,6 +239,12 @@ def home(request):
 
         form_address = request.POST.get("address", "")[:200]
         form_text = request.POST.get("text", "")[:4000]
+        if action in ("select_address", "save_address"):
+            form_address = current_address
+            form_text = request.POST.get("text", "")[:4000]
+        elif action == "set_primary":
+            form_address = request.POST.get("address", "")[:200]
+            form_text = request.POST.get("text", "")[:4000]
         target = None
         if posted_id:
             if not posted_id.isdecimal():
@@ -209,6 +265,8 @@ def home(request):
                     purchase = Purchase.objects.create(owner=current_owner, address=form_address, text=form_text, revision=1)
                     sync_lines(purchase)
                 request.session["site_purchase"] = purchase.pk
+                if action in ("save_address", "select_address"):
+                    return redirect("home")
                 needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
                 if address_error or line_errors or list_error:
                     error = address_error or list_error or "Исправьте отмеченные строки списка."
@@ -239,6 +297,8 @@ def home(request):
                     else:
                         purchase.refresh_from_db()
             if changed:
+                if action in ("save_address", "select_address"):
+                    return redirect("home")
                 needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
                 if address_error or line_errors or list_error:
                     error = address_error or list_error or "Исправьте отмеченные строки списка."
@@ -279,7 +339,7 @@ def home(request):
         draft.version_moved = draft.base_revision is None or draft.base_revision != purchase.revision
     sample_needs, sample_lenta, sample_vv = example()
     sample = {"lenta_sum": rub(sample_lenta.subtotal), "vv_sum": rub(sample_vv.subtotal), "lenta_count": len(sample_lenta.selected), "vv_count": len(sample_vv.selected), "count": len(sample_needs)}
-    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": form_address, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error})
+    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": form_address or primary_address, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new})
 
 
 @require_POST
