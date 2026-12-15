@@ -11,6 +11,25 @@ document.querySelectorAll("[data-delete-address]").forEach((button) => button.ad
   deleteDialog?.showModal();
 }));
 document.getElementById("delete-address-confirm-cancel")?.addEventListener("click", () => deleteDialog?.close());
+const outside = (event, dialog) => {
+  const rect = dialog.getBoundingClientRect();
+  return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+};
+document.querySelectorAll("dialog[data-dismiss-on-backdrop]").forEach((dialog) => {
+  let pressedOutside = false;
+  dialog.addEventListener("pointerdown", (event) => {
+    pressedOutside = event.isPrimary && (event.pointerType !== "mouse" || event.button === 0) && outside(event, dialog);
+  });
+  dialog.addEventListener("pointercancel", () => { pressedOutside = false; });
+  dialog.addEventListener("click", (event) => {
+    const dismiss = pressedOutside && event.detail > 0 && event.target === dialog && outside(event, dialog);
+    pressedOutside = false;
+    if (!dismiss) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dialog.close();
+  });
+});
 document.querySelectorAll(".address-rename input").forEach((input) => input.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.isComposing) return;
   const submit = input.closest(".address-rename")?.querySelector('button[name="rename_address"]');
