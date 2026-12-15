@@ -160,7 +160,7 @@ def home(request):
             current_address = request.POST.get("address", "")[:200].strip()
             if action == "save_address":
                 new_address = request.POST.get("new_address", "")[:200].strip()
-                label = request.POST.get("label", "")[:40].strip() or "Адрес"
+                label = request.POST.get("label", "")[:40].strip() or new_address or "Адрес"
                 duplicate = any(x.get("address", "").casefold() == new_address.casefold() for x in address_book)
                 if not new_address:
                     address_book_error = "Укажите улицу и дом, чтобы сохранить адрес."
@@ -339,7 +339,13 @@ def home(request):
         draft.version_moved = draft.base_revision is None or draft.base_revision != purchase.revision
     sample_needs, sample_lenta, sample_vv = example()
     sample = {"lenta_sum": rub(sample_lenta.subtotal), "vv_sum": rub(sample_vv.subtotal), "lenta_count": len(sample_lenta.selected), "vv_count": len(sample_vv.selected), "count": len(sample_needs)}
-    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": form_address or primary_address, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new})
+    effective_address = form_address or primary_address
+    saved_address = next((item for item in address_book if item.get("address", "").casefold() == effective_address.strip().casefold()), None)
+    address_label = saved_address.get("label", "").strip() if saved_address else ""
+    if saved_address and (not address_label or address_label.casefold() == "адрес"):
+        address_label = effective_address
+    address_label = address_label or "Адрес"
+    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": effective_address, "header_address_label": address_label, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new})
 
 
 @require_POST

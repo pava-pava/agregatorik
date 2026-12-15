@@ -15,7 +15,7 @@ header, footer, .field-title, .actions, .saved-row {
 header { padding-block: 20px; }
 header img { border-radius: var(--radius-card); }
 .brand { font: bold var(--text-xl)/1.2 var(--font-display); letter-spacing: var(--tracking-display); }
-.city { margin-inline-start: auto; font-weight: 600; }
+.city { margin-inline-start: auto; min-width: 0; max-width: min(45vw, 14rem); overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
 dialog#address-book { box-sizing: border-box; width: min(30rem, calc(100vw - 2rem)); max-width: none; max-height: calc(100vh - 2rem); overflow: auto; border: 1px solid var(--color-line, #d8ddcf); border-radius: var(--radius-card); padding: var(--space-lg); color: var(--color-ink, #193c32); background: #faf9f2; box-shadow: 0 16px 48px #13251f33; }
 dialog#address-book::backdrop { background: #13251f66; }
 .saved-address { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); min-width: 0; padding-block: var(--space-sm); border-bottom: 1px solid #d8ddcf; }

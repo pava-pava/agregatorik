@@ -7,14 +7,14 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=10">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=11">
   <script defer src="{% static 'storefront/shopping.js' %}?v=1"></script>
 </head>
 <body>
   <header class="container">
     <img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt="">
     <span class="brand">Agregatorik</span>
-    <a class="city" href="#address-book" id="address-book-open">Москва · Адрес</a><a href="#saved-title" class="header-lists">Мои списки</a>
+    <a class="city" href="#address-book" id="address-book-open" title="Москва · {{ header_address_label }}">Москва · {{ header_address_label }}</a><a href="#saved-title" class="header-lists">Мои списки</a>
   </header>
 
   <main class="container">
