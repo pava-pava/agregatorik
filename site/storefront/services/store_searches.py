@@ -1,0 +1,299 @@
+"""Owner- and revision-scoped storage for independent store search results.
+
+Each purchase/store slot stores a sanitized product result and its request token.
+Addresses, list text, links, credentials, and raw error messages are not stored.
+"""
+
+from dataclasses import asdict, dataclass
+import uuid
+
+from agregatorik.model import Basket, Need, Offer, parse
+from django.db import transaction
+from django.db.models import F
+from django.utils import timezone
+
+from storefront.models import Purchase, PurchaseStoreSearch
+
+
+class StaleStoreSearch(Exception):
+    """The purchase changed while a search request was being registered."""
+
+
+@dataclass(frozen=True)
+class StoreSearchTicket:
+    purchase_id: int
+    revision: int
+    store: str
+    request_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class StoreSearchSnapshot:
+    ticket: StoreSearchTicket
+    basket: Basket
+    refresh_status: str
+    request_id: uuid.UUID
+    last_success_at: object
+    failure_code: str
+
+    @property
+    def is_stale(self) -> bool:
+        return self.refresh_status != "ready" or self.request_id != self.ticket.request_id
+
+
+@dataclass(frozen=True)
+class StoreSearchStatus:
+    ticket: StoreSearchTicket
+    status: str
+    last_success_at: object | None
+    failure_code: str
+
+
+def begin_store_search(*, owner_id, purchase_id, store) -> StoreSearchTicket:
+    """Register the latest request for one store without changing purchase revision."""
+    if store not in {"lenta", "vv"}:
+        raise ValueError("неизвестная сеть")
+
+    request_id = uuid.uuid4()
+    with transaction.atomic():
+        purchase = Purchase.objects.filter(pk=purchase_id, owner=owner_id).first()
+        if purchase is None:
+            raise Purchase.DoesNotExist
+
+        slot, created = PurchaseStoreSearch.objects.get_or_create(
+            purchase_id=purchase.pk,
+            store=store,
+            defaults={
+                "request_id": request_id,
+                "revision": purchase.revision,
+                "status": "pending",
+            },
+        )
+        if not created:
+            changed = PurchaseStoreSearch.objects.filter(
+                pk=slot.pk,
+                request_id=slot.request_id,
+                purchase__owner=owner_id,
+                purchase__revision=purchase.revision,
+            ).update(
+                request_id=request_id,
+                revision=purchase.revision,
+                status="pending",
+                failure_code="",
+                started_at=timezone.now(),
+                finished_at=None,
+            )
+            if changed != 1:
+                raise StaleStoreSearch
+
+        current_revision = Purchase.objects.filter(
+            pk=purchase.pk, owner=owner_id
+        ).values_list("revision", flat=True).first()
+        if current_revision != purchase.revision:
+            PurchaseStoreSearch.objects.filter(
+                purchase_id=purchase.pk,
+                store=store,
+                request_id=request_id,
+                revision=purchase.revision,
+                status="pending",
+            ).delete()
+            raise StaleStoreSearch
+
+    return StoreSearchTicket(purchase.pk, purchase.revision, store, request_id)
+
+
+def _error_code(message) -> str:
+    text = str(message).casefold()
+    if "429" in text:
+        return "rate_limited"
+    if text.startswith("http "):
+        return "http_error"
+    if "соедин" in text or "тайм-аут" in text or "timeout" in text or "сбой" in text:
+        return "unavailable"
+    return "search_error"
+
+
+_ERROR_MESSAGES = {
+    "rate_limited": "Сервис ограничил частоту запросов.",
+    "http_error": "Сервис вернул ошибку.",
+    "unavailable": "Не удалось связаться с сервисом.",
+    "search_error": "Не удалось проверить эту позицию.",
+}
+_OFFER_FIELDS = {
+    "pid", "name", "count", "cost", "amount", "unit", "stock",
+    "weighted", "ean", "promotion",
+}
+
+
+def _encode_basket(basket: Basket) -> dict:
+    choices = []
+    for row in basket.choices:
+        if not isinstance(row, (list, tuple)) or any(not isinstance(offer, Offer) for offer in row):
+            raise ValueError("корзина содержит некорректный результат")
+        choices.append([asdict(offer) for offer in row])
+    errors = {}
+    for index, message in basket.errors.items():
+        if type(index) is not int or index < 0 or index >= len(choices):
+            raise ValueError("корзина содержит некорректный индекс ошибки")
+        errors[str(index)] = _error_code(message)
+    return {"choices": choices, "errors": errors}
+
+
+def _is_full_failure(basket: Basket) -> bool:
+    """Market reports a total network refusal as errors for every empty row."""
+    size = len(basket.needs)
+    return (
+        size > 0
+        and len(basket.choices) == size
+        and all(not row for row in basket.choices)
+        and set(basket.errors) == set(range(size))
+    )
+
+
+def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
+    if not isinstance(payload, dict) or set(payload) != {"choices", "errors"}:
+        return None
+    choices_payload = payload["choices"]
+    errors_payload = payload["errors"]
+    if not isinstance(choices_payload, list) or len(choices_payload) != len(needs):
+        return None
+    if not isinstance(errors_payload, dict):
+        return None
+    choices = []
+    for row in choices_payload:
+        if not isinstance(row, list):
+            return None
+        decoded_row = []
+        for item in row:
+            if not isinstance(item, dict) or set(item) != _OFFER_FIELDS:
+                return None
+            try:
+                decoded_row.append(Offer(**item))
+            except (TypeError, ValueError):
+                return None
+        choices.append(decoded_row)
+    errors = {}
+    for raw_index, code in errors_payload.items():
+        if not isinstance(raw_index, str) or not raw_index.isdecimal() or code not in _ERROR_MESSAGES:
+            return None
+        index = int(raw_index)
+        if str(index) != raw_index or index >= len(needs):
+            return None
+        errors[index] = _ERROR_MESSAGES[code]
+    return Basket(store, needs, choices, errors=errors)
+
+
+def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:
+    """Persist one response only while its owner, revision and request ID match.
+
+    True means the response was stored for the current token at transaction commit;
+    it does not promise future freshness. Readers must use read_store_search, which
+    checks the current owner, revision and request ID in the same database read.
+    """
+    if not isinstance(ticket, StoreSearchTicket):
+        raise TypeError("нужен выданный сервером ticket поиска")
+    if type(failed) is not bool:
+        raise ValueError("failed должен быть bool")
+    if failed and basket is not None or not failed and not isinstance(basket, Basket):
+        raise ValueError("для успешного ответа нужна Basket, для сбоя Basket не передаётся")
+    if isinstance(basket, Basket) and basket.store != ticket.store:
+        return False
+    status = "failed" if failed or isinstance(basket, Basket) and _is_full_failure(basket) else "ready"
+    failure_code = ""
+    if status == "failed":
+        if isinstance(basket, Basket):
+            codes = {_error_code(message) for message in basket.errors.values()}
+            failure_code = codes.pop() if len(codes) == 1 else "network_error"
+        else:
+            failure_code = "unavailable"
+    with transaction.atomic():
+        purchase = Purchase.objects.filter(
+            pk=ticket.purchase_id,
+            owner=owner_id,
+            revision=ticket.revision,
+        ).values("text").first()
+        if purchase is None:
+            return False
+        payload = None
+        if isinstance(basket, Basket):
+            try:
+                needs = parse(purchase["text"])
+            except ValueError:
+                return False
+            if basket.store != ticket.store or basket.needs != needs or len(basket.choices) != len(needs):
+                return False
+            if status == "ready":
+                payload = _encode_basket(basket)
+        updates = {"status": status, "failure_code": failure_code, "finished_at": timezone.now()}
+        if status == "ready":
+            updates.update(
+                last_success_request_id=ticket.request_id,
+                last_success_revision=ticket.revision,
+                last_success_payload=payload,
+                last_success_at=timezone.now(),
+            )
+        accepted = PurchaseStoreSearch.objects.filter(
+            purchase_id=ticket.purchase_id,
+            purchase__owner=owner_id,
+            purchase__revision=ticket.revision,
+            store=ticket.store,
+            request_id=ticket.request_id,
+            revision=ticket.revision,
+            status="pending",
+        ).update(**updates)
+    return accepted == 1
+
+
+def read_store_search(*, owner_id, purchase_id, store) -> StoreSearchSnapshot | None:
+    """Read only a completed result still current for this owner and purchase.
+
+    This is a point-in-time database check. A caller that delays applying the
+    snapshot must re-read or revalidate its ticket before presenting it.
+    """
+    if store not in {"lenta", "vv"}:
+        raise ValueError("неизвестная сеть")
+    slot = PurchaseStoreSearch.objects.filter(
+        purchase_id=purchase_id,
+        purchase__owner=owner_id,
+        purchase__revision=F("revision"),
+        last_success_revision=F("revision"),
+        store=store,
+        last_success_payload__isnull=False,
+        last_success_request_id__isnull=False,
+    ).select_related("purchase").first()
+    if slot is None:
+        return None
+    try:
+        needs = parse(slot.purchase.text)
+    except ValueError:
+        return None
+    basket = _decode_basket(store, needs, slot.last_success_payload)
+    if basket is None:
+        return None
+    ticket = StoreSearchTicket(
+        slot.purchase_id, slot.last_success_revision, slot.store, slot.last_success_request_id
+    )
+    return StoreSearchSnapshot(
+        ticket, basket, slot.status, slot.request_id, slot.last_success_at, slot.failure_code
+    )
+
+
+def read_store_search_status(*, owner_id, purchase_id, store) -> StoreSearchStatus | None:
+    """Read current request status, even before a network has succeeded once."""
+    if store not in {"lenta", "vv"}:
+        raise ValueError("неизвестная сеть")
+    slot = PurchaseStoreSearch.objects.filter(
+        purchase_id=purchase_id,
+        purchase__owner=owner_id,
+        purchase__revision=F("revision"),
+        store=store,
+    ).first()
+    if slot is None:
+        return None
+    ticket = StoreSearchTicket(slot.purchase_id, slot.revision, slot.store, slot.request_id)
+    last_success_at = (
+        slot.last_success_at
+        if slot.last_success_revision == slot.revision
+        else None
+    )
+    return StoreSearchStatus(ticket, slot.status, last_success_at, slot.failure_code)

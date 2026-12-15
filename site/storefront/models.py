@@ -43,3 +43,28 @@ class PurchaseOfferChoice(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["line", "store"], name="unique_line_store_offer_choice")]
+
+
+class PurchaseStoreSearch(models.Model):
+    STORE_CHOICES = [("lenta", "Лента"), ("vv", "ВкусВилл")]
+    STATUS_CHOICES = [
+        ("pending", "Выполняется"),
+        ("ready", "Результат принят"),
+        ("failed", "Сбой"),
+    ]
+
+    purchase = models.ForeignKey(Purchase, related_name="store_searches", on_delete=models.CASCADE)
+    store = models.CharField(max_length=8, choices=STORE_CHOICES)
+    request_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    revision = models.PositiveBigIntegerField()
+    status = models.CharField(max_length=8, choices=STATUS_CHOICES, default="pending")
+    failure_code = models.CharField(max_length=20, blank=True)
+    last_success_request_id = models.UUIDField(null=True, blank=True)
+    last_success_revision = models.PositiveBigIntegerField(null=True, blank=True)
+    last_success_payload = models.JSONField(null=True, blank=True)
+    last_success_at = models.DateTimeField(null=True, blank=True)
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["purchase", "store"], name="unique_purchase_store_search")]
