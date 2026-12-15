@@ -5,6 +5,7 @@ class Purchase(models.Model):
     owner = models.UUIDField(db_index=True)
     address = models.CharField(max_length=200, blank=True)
     text = models.TextField(blank=True)
+    revision = models.PositiveBigIntegerField(default=0)
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -19,3 +20,15 @@ class PurchaseLine(models.Model):
 
     class Meta:
         ordering = ["position", "id"]
+
+
+class PurchaseConflict(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    purchase = models.ForeignKey(Purchase, related_name="conflicts", on_delete=models.CASCADE)
+    address = models.CharField(max_length=200, blank=True)
+    text = models.TextField(blank=True)
+    base_revision = models.PositiveBigIntegerField(null=True, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created", "id"]

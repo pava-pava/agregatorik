@@ -193,6 +193,15 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .comparison-edit .form-error { margin: 0; }
 .comparison-updated { margin-block: var(--space-md); padding: var(--space-sm) var(--space-md); background: var(--color-paper-3); font-weight: 600; }
 .product-heading th:focus { outline: 3px solid var(--color-focus); outline-offset: 3px; }
+.purchase-conflicts { margin-block: var(--space-lg); }
+.purchase-conflicts > p { color: var(--color-muted); }
+.purchase-conflict { margin-block: var(--space-md); padding: var(--space-lg); border: 2px solid var(--color-error); background: var(--color-paper-2); }
+.purchase-conflict h3 { font-size: var(--text-lg); }
+.purchase-conflict dl { margin-block: var(--space-md); }
+.purchase-conflict dl div { margin-block: var(--space-sm); }
+.purchase-conflict dd { margin-inline-start: 0; overflow-wrap: anywhere; }
+.purchase-conflict pre { margin: 0; white-space: pre-wrap; font: inherit; }
+.conflict-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 @media (max-width: 50rem) { .home-heading { grid-column: auto; } .header-lists { font-size: var(--text-sm); } .city { font-size: var(--text-sm); } main > .saved-purchases { grid-column: auto; } }
 .add-line { margin-top: var(--space-xs); border: 0; padding-inline: 0; background: transparent; color: var(--color-accent); }
 .add-line[hidden] { display: none; }

@@ -1,10 +1,23 @@
+import hashlib
 from django.test import TestCase, Client
-from storefront.models import Purchase
+from storefront.models import Purchase, PurchaseConflict
+
+
+def post_home(client, address, text, intent=None, follow=False):
+    selected = client.session.get('site_purchase')
+    purchase = Purchase.objects.filter(pk=selected).first() if selected is not None else None
+    data = {'address': address, 'text': text,
+            'purchase_id': str(purchase.pk) if purchase else '',
+            'revision': str(purchase.revision) if purchase else ''}
+    if intent is not None:
+        data['intent'] = intent
+    return client.post('/', data, follow=follow)
+
 
 class GuestPurchaseTests(TestCase):
     def test_saves_and_restores_guest_purchase(self):
         c = Client()
-        result = c.post("/", {"address": "Тверская 13", "text": "молоко 2 л\nяйца 10 шт"})
+        result = post_home(c, "Тверская 13", "молоко 2 л\nяйца 10 шт")
         self.assertContains(result, "Распознали продукты")
         page = c.get("/")
         self.assertContains(page, "Тверская 13")
@@ -13,13 +26,13 @@ class GuestPurchaseTests(TestCase):
 
     def test_invalid_input_is_preserved(self):
         c = Client()
-        result = c.post("/", {"address": "Тверская 13", "text": "123"})
+        result = post_home(c, "Тверская 13", "123")
         self.assertContains(result, "Проверьте название")
         self.assertContains(c.get("/"), "123")
 
     def test_new_purchase_keeps_previous(self):
         c = Client()
-        c.post("/", {"address": "Тверская 13", "text": "молоко"})
+        post_home(c, "Тверская 13", "молоко")
         c.post("/purchases/new/")
         self.assertEqual(Purchase.objects.count(), 2)
         self.assertEqual(c.get("/").context["purchase"].address, "")
@@ -29,10 +42,10 @@ class GuestPurchaseTests(TestCase):
 
     def test_resume_isolated_and_stays_selected_when_edited(self):
         c = Client()
-        c.post("/", {"address": "Тверская 13", "text": "молоко 2 л\nяйца"})
+        post_home(c, "Тверская 13", "молоко 2 л\nяйца")
         first = Purchase.objects.get()
         c.post("/purchases/new/")
-        c.post("/", {"address": "Мира 1", "text": "хлеб"})
+        post_home(c, "Мира 1", "хлеб")
         page = c.get("/")
         self.assertContains(page, "Недавние списки")
         self.assertContains(page, "Тверская 13")
@@ -41,10 +54,197 @@ class GuestPurchaseTests(TestCase):
         self.assertEqual(c.get(f"/purchases/{first.pk}/resume/").status_code, 405)
         c.post(f"/purchases/{first.pk}/resume/")
         self.assertContains(c.get("/"), "молоко 2 л")
-        c.post("/", {"address": "Тверская 13", "text": "молоко 3 л"})
+        post_home(c, "Тверская 13", "молоко 3 л")
         first.refresh_from_db()
         self.assertEqual(first.text, "молоко 3 л")
         self.assertContains(c.get("/"), "Мира 1")
+
+
+class MassEditConcurrencyTests(TestCase):
+    def test_address_only_change_invalidates_an_older_list_form(self):
+        client = Client()
+        post_home(client, 'Волхонка 1', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        stale_revision = purchase.revision
+        post_home(client, 'Волхонка 2', 'молоко 1 л')
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.revision, stale_revision + 1)
+
+        stale_tab = client.post('/', {
+            'purchase_id': str(purchase.pk), 'revision': str(stale_revision),
+            'address': 'Волхонка 1', 'text': 'яйца 10 шт',
+        }, follow=True)
+        self.assertContains(stale_tab, 'Черновик этой вкладки сохранён отдельно')
+        self.assertContains(stale_tab, 'Волхонка 1')
+        self.assertContains(stale_tab, 'яйца 10 шт')
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Волхонка 2', 'молоко 1 л'))
+
+    def test_two_tabs_keep_both_drafts_and_require_explicit_resolution(self):
+        client = Client()
+        post_home(client, 'Садовая 1', 'молоко 1 л')
+        first_tab = client.get('/')
+        second_tab = client.get('/')
+        purchase = Purchase.objects.get()
+        self.assertEqual(first_tab.context['purchase'].revision, second_tab.context['purchase'].revision)
+        old_fields = {'purchase_id': str(purchase.pk), 'revision': str(purchase.revision)}
+
+        first = client.post('/', {**old_fields, 'address': 'Садовая 2', 'text': 'молоко 2 л'})
+        self.assertEqual(first.status_code, 200)
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), ('Садовая 2', 'молоко 2 л', 2))
+
+        second = client.post('/', {**old_fields, 'address': 'Садовая 3', 'text': 'яйца 10 шт'}, follow=True)
+        self.assertContains(second, 'Черновик этой вкладки сохранён отдельно')
+        self.assertContains(second, 'яйца 10 шт')
+        self.assertContains(second, 'Садовая 2')
+        self.assertContains(second, 'молоко 2 л')
+
+        third = client.post('/', {**old_fields, 'address': 'Садовая 4', 'text': 'хлеб'}, follow=True)
+        self.assertContains(third, 'хлеб')
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), ('Садовая 2', 'молоко 2 л', 2))
+        drafts = list(PurchaseConflict.objects.filter(purchase=purchase))
+        self.assertEqual(len(drafts), 2)
+        self.assertNotEqual(drafts[0].pk, drafts[1].pk)
+        self.assertEqual({draft.address for draft in drafts}, {'Садовая 3', 'Садовая 4'})
+
+        # A current tab can save normally without clearing either conflict.
+        post_home(client, 'Садовая 5', 'молоко 5 л')
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Садовая 5', 'молоко 5 л'))
+        self.assertEqual(PurchaseConflict.objects.filter(purchase=purchase).count(), 2)
+
+        # A normal GET still lists both durable, separately stored drafts.
+        restored = client.get(f'/?purchase_id={purchase.pk}')
+        self.assertContains(restored, 'яйца 10 шт')
+        self.assertContains(restored, 'хлеб')
+        self.assertContains(restored, 'молоко 5 л')
+
+        # Replacing saved data is explicit and still uses the latest revision.
+        draft = drafts[0]
+        resolved = client.post('/', {
+            'intent': 'resolve_conflict', 'purchase_id': str(purchase.pk),
+            'revision': str(purchase.revision), 'conflict_id': str(draft.pk),
+        })
+        self.assertEqual(resolved.status_code, 302)
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), (draft.address, draft.text, 4))
+        self.assertFalse(PurchaseConflict.objects.filter(pk=draft.pk).exists())
+        self.assertTrue(PurchaseConflict.objects.filter(pk=drafts[1].pk).exists())
+        discarded = client.post('/', {
+            'intent': 'discard_conflict', 'purchase_id': str(purchase.pk),
+            'conflict_id': str(drafts[1].pk),
+        })
+        self.assertEqual(discarded.status_code, 302)
+        self.assertFalse(PurchaseConflict.objects.filter(pk=drafts[1].pk).exists())
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), (draft.address, draft.text))
+
+    def test_individual_line_edit_invalidates_open_bulk_form(self):
+        client = Client()
+        post_home(client, 'Мира 1', 'молоко 1 л\nяйца 10 шт')
+        purchase = Purchase.objects.get()
+        revision = purchase.revision
+        first = purchase.lines.first()
+        client.post(f'/purchases/{purchase.pk}/lines/{first.pk}/', {
+            'snapshot': hashlib.sha256(purchase.text.encode()).hexdigest(),
+            'revision': revision, 'line_text': 'молоко 2 л', 'action': 'save',
+        })
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.revision, revision + 1)
+
+        stale = client.post('/', {
+            'purchase_id': str(purchase.pk), 'revision': revision,
+            'address': 'Мира 9', 'text': 'сохранённый черновик из вкладки',
+        }, follow=True)
+        self.assertContains(stale, 'сохранённый черновик из вкладки')
+        self.assertContains(stale, 'Мира 9')
+        self.assertContains(stale, 'сохранённый черновик из вкладки')
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Мира 1', 'молоко 2 л\nяйца 10 шт'))
+
+    def test_missing_purchase_id_or_revision_cannot_bypass_version_check(self):
+        client = Client()
+        post_home(client, 'Тверская 13', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        original = (purchase.address, purchase.text, purchase.revision)
+        missing_revision = client.post('/', {
+            'purchase_id': str(purchase.pk), 'address': 'Потерянный адрес', 'text': 'потерянный черновик',
+        }, follow=True)
+        self.assertContains(missing_revision, 'потерянный черновик')
+        self.assertEqual(PurchaseConflict.objects.filter(purchase=purchase).count(), 1)
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), original)
+
+        missing_id = client.post('/', {
+            'revision': str(purchase.revision), 'address': 'Другой адрес', 'text': 'другой черновик',
+        }, follow=True)
+        self.assertContains(missing_id, 'другой черновик')
+        self.assertEqual(PurchaseConflict.objects.filter(purchase=purchase).count(), 2)
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), original)
+
+    def test_conflict_remains_available_when_resolution_itself_goes_stale(self):
+        client = Client()
+        post_home(client, 'Покровка 1', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        stale_revision = purchase.revision
+        post_home(client, 'Покровка 2', 'молоко 2 л')
+        stale_response = client.post('/', {
+            'purchase_id': str(purchase.pk), 'revision': stale_revision,
+            'address': 'Покровка 3', 'text': 'яйца 10 шт',
+        }, follow=True)
+        draft = PurchaseConflict.objects.get(purchase=purchase)
+        self.assertContains(stale_response, str(draft.pk))
+
+        purchase.refresh_from_db()
+        opened_revision = purchase.revision
+        post_home(client, 'Покровка 4', 'молоко 4 л')
+        failed_resolution = client.post('/', {
+            'intent': 'resolve_conflict', 'purchase_id': str(purchase.pk),
+            'revision': opened_revision, 'conflict_id': str(draft.pk),
+        }, follow=True)
+        self.assertContains(failed_resolution, 'изменилась после создания черновика')
+        self.assertContains(failed_resolution, 'яйца 10 шт')
+        self.assertContains(failed_resolution, 'Проверьте текущие значения выше перед подтверждением')
+        self.assertTrue(PurchaseConflict.objects.filter(pk=draft.pk).exists())
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Покровка 4', 'молоко 4 л'))
+
+        resolved = client.post('/', {
+            'intent': 'resolve_conflict', 'purchase_id': str(purchase.pk),
+            'revision': str(purchase.revision), 'conflict_id': str(draft.pk),
+        })
+        self.assertEqual(resolved.status_code, 302)
+        self.assertFalse(PurchaseConflict.objects.filter(pk=draft.pk).exists())
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Покровка 3', 'яйца 10 шт'))
+
+    def test_conflict_draft_cannot_be_resolved_or_discarded_by_another_owner(self):
+        owner_client = Client()
+        post_home(owner_client, 'Арбат 1', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        old_revision = purchase.revision
+        post_home(owner_client, 'Арбат 2', 'молоко 2 л')
+        owner_client.post('/', {
+            'purchase_id': str(purchase.pk), 'revision': old_revision,
+            'address': 'Чужой черновик', 'text': 'яйца 10 шт',
+        })
+        draft = PurchaseConflict.objects.get(purchase=purchase)
+
+        other_client = Client()
+        post_home(other_client, 'Мира 1', 'хлеб')
+        own_purchase = Purchase.objects.exclude(pk=purchase.pk).get()
+        for action in ('resolve_conflict', 'discard_conflict'):
+            response = other_client.post('/', {
+                'intent': action, 'purchase_id': str(own_purchase.pk),
+                'revision': own_purchase.revision, 'conflict_id': str(draft.pk),
+            })
+            self.assertEqual(response.status_code, 404)
+        self.assertTrue(PurchaseConflict.objects.filter(pk=draft.pk, purchase=purchase).exists())
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Арбат 2', 'молоко 2 л'))
 
 class DemoTests(TestCase):
     def test_offer_details_use_only_known_matching_base_quantities(self):
@@ -179,7 +379,7 @@ class DemoTests(TestCase):
 
 class LineEditingTests(TestCase):
     def setUp(self):
-        self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 1 л\nмолоко 2 л'})
+        post_home(self.client, 'Тверская 13', 'молоко 1 л\nмолоко 2 л')
         self.purchase = Purchase.objects.get()
         self.first, self.second = list(self.purchase.lines.all())
 
@@ -193,30 +393,29 @@ class LineEditingTests(TestCase):
 
     def test_edit_duplicate_independently_and_delete(self):
         snapshot = self.snapshot()
-        self.client.post(self.url(self.second), {'snapshot': snapshot, 'line_text': 'молоко 3 л', 'action': 'save'})
+        self.client.post(self.url(self.second), {'snapshot': snapshot, 'revision': self.purchase.revision, 'line_text': 'молоко 3 л', 'action': 'save'})
         self.purchase.refresh_from_db()
         self.assertEqual(self.purchase.text, 'молоко 1 л\nмолоко 3 л')
         self.second.refresh_from_db()
         self.assertEqual(self.second.text, 'молоко 3 л')
         self.assertEqual(self.purchase.lines.first().pk, self.first.pk)
-        self.client.post(self.url(self.first), {'snapshot': self.snapshot(), 'line_text': self.first.text, 'action': 'delete'})
+        self.client.post(self.url(self.first), {'snapshot': self.snapshot(), 'revision': self.purchase.revision, 'line_text': self.first.text, 'action': 'delete'})
         self.purchase.refresh_from_db()
         self.assertEqual(self.purchase.text, 'молоко 3 л')
         self.assertEqual(self.purchase.lines.get().pk, self.second.pk)
 
     def test_comparison_edits_uuid_line_and_returns_to_same_comparison_anchor(self):
         comparison_url = f'/purchases/{self.purchase.pk}/comparison/'
-        page = self.client.post('/', {
-            'address': 'Тверская 13', 'text': 'молоко 1 л\nмолоко 2 л', 'intent': 'compare'
-        }, follow=True)
+        page = post_home(self.client, 'Тверская 13', 'молоко 1 л\nмолоко 2 л', 'compare', follow=True)
         self.assertEqual(page.request['PATH_INFO'], comparison_url)
         self.assertNotContains(page, 'Тестовое сравнение обновлено после изменения списка')
         self.assertContains(page, f'?edit_line={self.first.pk}#edit-{self.first.pk}')
         self.assertContains(page, f'?edit_line={self.second.pk}#edit-{self.second.pk}')
         self.assertContains(page, f'headers="product-{self.first.pk} store-vv"')
         snapshot = self.snapshot()
+        revision = self.purchase.revision
         response = self.client.post(self.url(self.second), {
-            'snapshot': snapshot, 'line_text': 'молоко 3 л', 'action': 'save',
+            'snapshot': snapshot, 'revision': revision, 'line_text': 'молоко 3 л', 'action': 'save',
             'return_to': 'comparison',
         })
         self.assertEqual(response.status_code, 302)
@@ -236,7 +435,7 @@ class LineEditingTests(TestCase):
         self.assertEqual(self.first.text, 'молоко 1 л')
         self.assertEqual(self.second.text, 'молоко 3 л')
         open_redirect = self.client.post(self.url(self.second), {
-            'snapshot': self.snapshot(), 'line_text': 'молоко 3 л', 'action': 'save',
+            'snapshot': self.snapshot(), 'revision': self.purchase.revision, 'line_text': 'молоко 3 л', 'action': 'save',
             'return_to': 'https://example.invalid/',
         })
         self.assertEqual(open_redirect['Location'], '/')
@@ -246,8 +445,9 @@ class LineEditingTests(TestCase):
         page = self.client.get(comparison_url + f'?edit_line={self.second.pk}#edit-{self.second.pk}')
         self.assertContains(page, 'value="молоко 2 л"')
         snapshot = self.snapshot()
+        revision = self.purchase.revision
         invalid = self.client.post(self.url(self.second), {
-            'snapshot': snapshot, 'line_text': '123', 'action': 'save', 'return_to': 'comparison',
+            'snapshot': snapshot, 'revision': revision, 'line_text': '123', 'action': 'save', 'return_to': 'comparison',
         }, follow=True)
         self.assertContains(invalid, 'Проверьте название')
         self.assertContains(invalid, 'value="123"')
@@ -255,9 +455,10 @@ class LineEditingTests(TestCase):
         self.assertEqual(self.purchase.text, 'молоко 1 л\nмолоко 2 л')
 
         stale = self.snapshot()
-        self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 4 л\nмолоко 2 л'})
+        stale_revision = self.purchase.revision
+        post_home(self.client, 'Тверская 13', 'молоко 4 л\nмолоко 2 л')
         response = self.client.post(self.url(self.second), {
-            'snapshot': stale, 'line_text': 'молоко 5 л', 'action': 'save', 'return_to': 'comparison',
+            'snapshot': stale, 'revision': stale_revision, 'line_text': 'молоко 5 л', 'action': 'save', 'return_to': 'comparison',
         }, follow=True)
         self.assertContains(response, 'изменился в другой вкладке')
         self.assertContains(response, 'value="молоко 5 л"')
@@ -277,7 +478,7 @@ class LineEditingTests(TestCase):
         self.assertNotContains(owned_page, 'Тестовое сравнение обновлено после изменения списка')
 
     def test_error_preserves_input_and_others(self):
-        response = self.client.post(self.url(self.first), {'snapshot': self.snapshot(), 'line_text': '123', 'action': 'save'}, follow=True)
+        response = self.client.post(self.url(self.first), {'snapshot': self.snapshot(), 'revision': self.purchase.revision, 'line_text': '123', 'action': 'save'}, follow=True)
         self.assertContains(response, 'Проверьте название')
         self.assertContains(response, 'value="123"')
         self.purchase.refresh_from_db()
@@ -285,22 +486,64 @@ class LineEditingTests(TestCase):
 
     def test_stale_and_foreign_session_cannot_change(self):
         stale = self.snapshot()
-        self.client.post(self.url(self.first), {'snapshot': stale, 'line_text': 'молоко 4 л', 'action': 'save'})
-        response = self.client.post(self.url(self.second), {'snapshot': stale, 'line_text': 'молоко 5 л', 'action': 'save'}, follow=True)
+        stale_revision = self.purchase.revision
+        self.client.post(self.url(self.first), {'snapshot': stale, 'revision': stale_revision, 'line_text': 'молоко 4 л', 'action': 'save'})
+        response = self.client.post(self.url(self.second), {'snapshot': stale, 'revision': stale_revision, 'line_text': 'молоко 5 л', 'action': 'save'}, follow=True)
         self.assertContains(response, 'изменился в другой вкладке')
-        self.assertEqual(Client().post(self.url(self.second), {'snapshot': stale, 'line_text': 'молоко 5 л', 'action': 'save'}).status_code, 404)
+        self.assertEqual(Client().post(self.url(self.second), {'snapshot': stale, 'revision': stale_revision, 'line_text': 'молоко 5 л', 'action': 'save'}).status_code, 404)
         self.purchase.refresh_from_db()
         self.assertEqual(self.purchase.text, 'молоко 4 л\nмолоко 2 л')
 
     def test_bulk_edit_keeps_unchanged_id(self):
-        self.client.post('/', {'address': 'Тверская 13', 'text': 'хлеб\nмолоко 1 л\nмолоко 2 л'})
+        post_home(self.client, 'Тверская 13', 'хлеб\nмолоко 1 л\nмолоко 2 л')
         lines = list(self.purchase.lines.all())
         self.assertEqual([x.pk for x in lines[1:]], [self.first.pk, self.second.pk])
 
 class TestComparisonTests(TestCase):
+    def test_compare_saved_form_targets_the_displayed_purchase(self):
+        client = Client()
+        post_home(client, 'Тверская 13', 'молоко 1 л')
+        first = Purchase.objects.get()
+        client.post('/purchases/new/')
+        post_home(client, 'Мира 1', 'хлеб')
+        second = Purchase.objects.exclude(pk=first.pk).get()
+        self.assertEqual(client.session['site_purchase'], second.pk)
+
+        page = client.get(f'/?purchase_id={first.pk}')
+        self.assertContains(page, f'name="purchase_id" value="{first.pk}"')
+        self.assertEqual(client.session['site_purchase'], second.pk, 'GET preview must not switch session selection')
+        compared = client.post('/compare-test/', {'purchase_id': first.pk}, follow=True)
+        self.assertEqual(compared.context['purchase'].pk, first.pk)
+        self.assertContains(compared, 'молоко · 1 л')
+        self.assertNotContains(compared, 'хлеб · 1 уп')
+        self.assertEqual(Client().post('/compare-test/', {'purchase_id': first.pk}).status_code, 404)
+
+    def test_invalid_conflict_draft_remains_saved_and_its_parse_error_is_shown(self):
+        client = Client()
+        post_home(client, 'Тверская 13', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        stale_revision = purchase.revision
+        post_home(client, 'Тверская 14', 'молоко 2 л')
+        client.post('/', {
+            'purchase_id': str(purchase.pk), 'revision': stale_revision,
+            'address': 'Тверская 15', 'text': '123',
+        })
+        draft = PurchaseConflict.objects.get(purchase=purchase)
+        purchase.refresh_from_db()
+        response = client.post('/', {
+            'intent': 'resolve_conflict', 'purchase_id': str(purchase.pk),
+            'revision': purchase.revision, 'conflict_id': str(draft.pk),
+        }, follow=True)
+        self.assertContains(response, 'Проверьте название')
+        self.assertContains(response, 'value="Тверская 15"')
+        self.assertContains(response, '>123</textarea>')
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Тверская 15', '123'))
+        self.assertFalse(PurchaseConflict.objects.filter(pk=draft.pk).exists())
+
     def test_compares_saved_list_without_changing_it(self):
         c = Client()
-        c.post('/', {'address': 'Тверская 13', 'text': 'молоко 2 л\nяйца 10 шт'})
+        post_home(c, 'Тверская 13', 'молоко 2 л\nяйца 10 шт')
         purchase = Purchase.objects.get()
         response = c.post('/compare-test/', follow=True)
         self.assertContains(response, 'молоко')
@@ -314,7 +557,7 @@ class TestComparisonTests(TestCase):
 
     def test_invalid_saved_list_is_not_compared(self):
         c = Client()
-        c.post('/', {'address': 'Тверская 13', 'text': '123'})
+        post_home(c, 'Тверская 13', '123')
         response = c.post('/compare-test/', follow=True)
         self.assertContains(response, 'Проверьте сохранённый список')
         self.assertNotContains(response, 'Товары и цены вымышлены')
@@ -328,7 +571,7 @@ class CommonTotalsTests(TestCase):
         self.assertContains(page, 'Товары и марки могут отличаться')
 
     def test_no_shared_positions_has_no_zero_price_claim(self):
-        self.client.post('/', {'address': 'Тверская 13', 'text': 'бананы 1 кг'})
+        post_home(self.client, 'Тверская 13', 'бананы 1 кг')
         page = self.client.post('/compare-test/', follow=True)
         self.assertEqual(page.context['common_count'], 0)
         self.assertIsNone(page.context['common_lenta'])
@@ -337,7 +580,7 @@ class CommonTotalsTests(TestCase):
 
 class MainComparisonTests(TestCase):
     def test_compare_from_unsaved_list_saves_then_compares(self):
-        page = self.client.post('/', {'address': 'Тверская 13', 'text': 'молоко 2 л\nяйца 10 шт', 'intent': 'compare'}, follow=True)
+        page = post_home(self.client, 'Тверская 13', 'молоко 2 л\nяйца 10 шт', 'compare', follow=True)
         self.assertContains(page, 'Товары и цены вымышлены')
         self.assertContains(page, 'молоко')
         self.assertEqual(Purchase.objects.get().text, 'молоко 2 л\nяйца 10 шт')

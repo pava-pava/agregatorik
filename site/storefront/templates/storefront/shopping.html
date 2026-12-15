@@ -7,7 +7,7 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=6">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=8">
   <script defer src="{% static 'storefront/shopping.js' %}"></script>
 </head>
 <body>
@@ -22,25 +22,52 @@
     <div class="editor">
       <form method="post" class="input-section" action="#result">
         {% csrf_token %}
+        <input type="hidden" name="purchase_id" value="{{ purchase.pk|default_if_none:'' }}">
+        <input type="hidden" name="revision" value="{{ purchase.revision|default_if_none:'' }}">
         <div class="field-title">
           <label for="text">Что купить?</label>
           <p id="list-hint">По одному продукту на строку, до 15 позиций</p>
         </div>
         <textarea id="text" name="text" maxlength="4000" rows="5" required aria-describedby="list-hint quantities"
-          placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ purchase.text|default:'' }}</textarea>
+          placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ form_text }}</textarea>
         <p id="quantities">Добавьте каждый продукт с новой строки.</p><button class="add-line" type="button" id="add-line" hidden>+ Добавить продукт</button>
         <div class="field-title">
           <label for="address">Адрес доставки</label>
           <p id="address-hint">Москва, улица и дом без номера квартиры</p>
         </div>
         <input id="address" name="address" maxlength="200" required aria-describedby="address-hint"
-          value="{{ purchase.address|default:'' }}" placeholder="Тверская, 13">
+          value="{{ form_address }}" placeholder="Тверская, 13">
         <div class="actions">
           <button class="submit" type="submit" name="intent" value="compare">Сравнить цены</button>
           <button type="submit">Проверить список</button>
           <p>Пока сравнение работает на вымышленных тестовых данных.</p>
         </div>
       </form>
+
+      {% if pending_conflicts %}
+      <section class="purchase-conflicts" id="conflicts" aria-labelledby="conflicts-title">
+        <h2 id="conflicts-title">Черновики из других вкладок</h2>
+        <p>Текущая сохранённая версия показана в полях списка и адреса выше. Каждый черновик ниже хранится отдельно. Сохранение основной формы не удаляет их.</p>
+        {% for draft in pending_conflicts %}
+        <article class="purchase-conflict" id="conflict-{{ draft.pk }}" aria-labelledby="conflict-title-{{ draft.pk }}">
+          <h3 id="conflict-title-{{ draft.pk }}">Черновик {{ forloop.counter }}</h3>
+          {% if draft.is_notice %}<p role="status">Черновик этой вкладки сохранён отдельно.</p>{% endif %}
+          {% if draft.version_moved %}<p role="alert" class="form-error">Сохранённая версия изменилась после создания черновика. Проверьте текущие значения выше перед подтверждением.</p>{% endif %}
+          <dl><div><dt>Адрес в черновике</dt><dd>{{ draft.address|default:"Адрес не указан" }}</dd></div><div><dt>Список в черновике</dt><dd><pre>{{ draft.text|default:"Список пуст" }}</pre></dd></div></dl>
+          <div class="conflict-actions">
+            <form method="post" action="{% url 'home' %}">
+              {% csrf_token %}<input type="hidden" name="purchase_id" value="{{ purchase.pk }}"><input type="hidden" name="revision" value="{{ purchase.revision }}"><input type="hidden" name="conflict_id" value="{{ draft.pk }}"><input type="hidden" name="intent" value="resolve_conflict">
+              <button type="submit">Заменить текущую версию этим черновиком</button>
+            </form>
+            <form method="post" action="{% url 'home' %}">
+              {% csrf_token %}<input type="hidden" name="purchase_id" value="{{ purchase.pk }}"><input type="hidden" name="conflict_id" value="{{ draft.pk }}"><input type="hidden" name="intent" value="discard_conflict">
+              <button type="submit">Удалить этот черновик</button>
+            </form>
+          </div>
+        </article>
+        {% endfor %}
+      </section>
+      {% endif %}
 
       <div id="result" tabindex="-1">
         {% if error %}
@@ -58,7 +85,7 @@
       {% if demo_error %}<p role="alert" class="form-error">{{ demo_error }}</p>{% endif %}
       {% if purchase and purchase.text %}
       <form method="post" action="{% url 'compare_test' %}" class="new-purchase">
-        {% csrf_token %}<button type="submit">Сравнить сохранённый список на тестовых данных</button>
+        {% csrf_token %}<input type="hidden" name="purchase_id" value="{{ purchase.pk }}"><button type="submit">Сравнить сохранённый список на тестовых данных</button>
         <span>Сначала сохраните изменения выше. Цены и товары вымышлены, запросов к магазинам нет.</span>
       </form>
       {% endif %}
@@ -71,6 +98,7 @@
           <form method="post" action="{% url 'change_line' purchase.pk row.item.pk %}#line-editor-title" class="line-form">
             {% csrf_token %}
             <input type="hidden" name="snapshot" value="{{ snapshot }}">
+            <input type="hidden" name="revision" value="{{ purchase.revision }}">
             <label for="line-{{ row.item.pk }}">Позиция {{ forloop.counter }}</label>
             <input id="line-{{ row.item.pk }}" name="line_text" value="{{ row.value }}" maxlength="4000" aria-describedby="line-error-{{ row.item.pk }}">
             {% if row.error %}<p id="line-error-{{ row.item.pk }}" role="alert" class="form-error">{{ row.error }}</p>{% else %}<span id="line-error-{{ row.item.pk }}" hidden></span>{% endif %}

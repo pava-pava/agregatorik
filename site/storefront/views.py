@@ -4,6 +4,7 @@ import secrets
 from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -11,7 +12,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import parse, split_list, rub
 from .demo import example, for_list
-from .models import Purchase, PurchaseLine
+from .models import Purchase, PurchaseConflict, PurchaseLine
 
 
 def owner(request):
@@ -64,25 +65,144 @@ def health(request):
 
 def home(request):
     current_owner = owner(request)
-    purchase = current_purchase(request, current_owner)
+    requested_purchase_id = request.GET.get("purchase_id", "")
+    if requested_purchase_id:
+        if not requested_purchase_id.isdecimal():
+            return HttpResponse(status=404)
+        purchase = get_object_or_404(Purchase, pk=int(requested_purchase_id), owner=current_owner)
+    else:
+        purchase = current_purchase(request, current_owner)
     error, needs = "", []
-    if request.method == "POST":
-        if purchase is None:
-            purchase = Purchase(owner=current_owner)
-        purchase.address = request.POST.get("address", "").strip()[:200]
-        purchase.text = request.POST.get("text", "")[:4000]
-        with transaction.atomic():
-            purchase.save()
-            sync_lines(purchase)
-        request.session["site_purchase"] = purchase.pk
+    if request.method == "GET" and purchase and request.GET.get("saved_invalid") == "1":
         try:
             if not purchase.address:
                 raise ValueError("Укажите улицу и дом.")
-            needs = parse(purchase.text)
-            if request.POST.get("intent") == "compare":
-                return redirect("purchase_comparison", purchase_id=purchase.pk)
+            parse(purchase.text)
         except ValueError as exc:
             error = str(exc)
+    form_text = purchase.text if purchase else ""
+    form_address = purchase.address if purchase else ""
+    if request.method == "POST":
+        action = request.POST.get("intent", "")
+        posted_id = request.POST.get("purchase_id", "")
+        if action in ("resolve_conflict", "discard_conflict"):
+            if not posted_id.isdecimal():
+                return HttpResponse(status=404)
+            purchase = get_object_or_404(Purchase, pk=int(posted_id), owner=current_owner)
+            try:
+                conflict_id = uuid.UUID(request.POST.get("conflict_id", ""))
+            except (ValueError, AttributeError):
+                return HttpResponse(status=404)
+            draft = get_object_or_404(PurchaseConflict, pk=conflict_id, purchase=purchase)
+            request.session["site_purchase"] = purchase.pk
+            if action == "discard_conflict":
+                draft.delete()
+                return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#conflicts")
+
+            try:
+                expected_revision = int(request.POST.get("revision", ""))
+            except (TypeError, ValueError):
+                expected_revision = None
+            changed = 0
+            if expected_revision is not None:
+                with transaction.atomic():
+                    changed = Purchase.objects.filter(
+                        pk=purchase.pk, owner=current_owner, revision=expected_revision
+                    ).update(address=draft.address, text=draft.text,
+                             revision=F("revision") + 1, updated=timezone.now())
+                    if changed:
+                        purchase.address, purchase.text = draft.address, draft.text
+                        purchase.revision = expected_revision + 1
+                        sync_lines(purchase)
+                        draft.delete()
+                    else:
+                        purchase.refresh_from_db()
+            if changed:
+                try:
+                    if not purchase.address:
+                        raise ValueError("Укажите улицу и дом.")
+                    needs = parse(purchase.text)
+                    if request.POST.get("after_resolve") == "compare":
+                        return redirect("purchase_comparison", purchase_id=purchase.pk)
+                except ValueError as exc:
+                    return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&saved_invalid=1#result")
+                return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#result")
+            # The draft row is deliberately retained. The next GET shows the
+            # latest saved values and this draft so the user can confirm again.
+            return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={draft.pk}#conflicts")
+
+        form_address = request.POST.get("address", "").strip()[:200]
+        form_text = request.POST.get("text", "")[:4000]
+        target = None
+        if posted_id:
+            if not posted_id.isdecimal():
+                return HttpResponse(status=404)
+            target = Purchase.objects.filter(pk=int(posted_id), owner=current_owner).first()
+            if target is None:
+                return HttpResponse(status=404)
+        elif purchase is not None:
+            target = purchase
+        elif Purchase.objects.filter(owner=current_owner).exists():
+            target = Purchase.objects.filter(owner=current_owner).first()
+
+        if target is None:
+            if posted_id or request.POST.get("revision", ""):
+                error = "Не удалось определить сохранённую покупку. Откройте её заново и повторите ввод."
+            else:
+                with transaction.atomic():
+                    purchase = Purchase.objects.create(owner=current_owner, address=form_address, text=form_text, revision=1)
+                    sync_lines(purchase)
+                request.session["site_purchase"] = purchase.pk
+                try:
+                    if not purchase.address:
+                        raise ValueError("Укажите улицу и дом.")
+                    needs = parse(purchase.text)
+                    if action == "compare":
+                        return redirect("purchase_comparison", purchase_id=purchase.pk)
+                except ValueError as exc:
+                    error = str(exc)
+        else:
+            purchase = target
+            request.session["site_purchase"] = purchase.pk
+            expected_revision = request.POST.get("revision", "")
+            try:
+                expected_revision = int(expected_revision)
+            except (TypeError, ValueError):
+                expected_revision = None
+            if not posted_id:
+                expected_revision = None
+            changed = 0
+            if expected_revision is not None:
+                with transaction.atomic():
+                    changed = Purchase.objects.filter(
+                        pk=purchase.pk, owner=current_owner, revision=expected_revision
+                    ).update(address=form_address, text=form_text, revision=F("revision") + 1,
+                             updated=timezone.now())
+                    if changed:
+                        purchase.address = form_address
+                        purchase.text = form_text
+                        purchase.revision = expected_revision + 1
+                        sync_lines(purchase)
+                    else:
+                        purchase.refresh_from_db()
+            if changed:
+                try:
+                    if not purchase.address:
+                        raise ValueError("Укажите улицу и дом.")
+                    needs = parse(purchase.text)
+                    if action == "compare":
+                        return redirect("purchase_comparison", purchase_id=purchase.pk)
+                except ValueError as exc:
+                    error = str(exc)
+            else:
+                purchase.refresh_from_db()
+                # Persist each conflict independently: concurrent requests with the
+                # same Django session cookie can overwrite session snapshots.
+                conflict_draft = PurchaseConflict.objects.create(
+                    purchase=purchase, address=form_address, text=form_text,
+                    base_revision=expected_revision,
+                )
+                return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={conflict_draft.pk}#conflicts")
     demo_error = request.session.pop("demo_error", "")
     line_feedback = request.session.pop("line_feedback", {})
     line_rows = []
@@ -94,9 +214,22 @@ def home(request):
     if purchase is not None:
         previous = previous.exclude(pk=purchase.pk)
     previous = [(item, len(split_list(item.text))) for item in previous[:20]]
+    pending_conflicts = list(purchase.conflicts.all()) if purchase else []
+    notice_id = ""
+    requested_conflict = request.GET.get("conflict", "")
+    if pending_conflicts and requested_conflict:
+        try:
+            requested_conflict = str(uuid.UUID(requested_conflict))
+        except (ValueError, AttributeError):
+            requested_conflict = ""
+        if any(str(item.pk) == requested_conflict for item in pending_conflicts):
+            notice_id = requested_conflict
+    for draft in pending_conflicts:
+        draft.is_notice = str(draft.pk) == notice_id
+        draft.version_moved = draft.base_revision is None or draft.base_revision != purchase.revision
     sample_needs, sample_lenta, sample_vv = example()
     sample = {"lenta_sum": rub(sample_lenta.subtotal), "vv_sum": rub(sample_vv.subtotal), "lenta_count": len(sample_lenta.selected), "vv_count": len(sample_vv.selected), "count": len(sample_needs)}
-    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", "")})
+    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": form_address, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id})
 
 
 @require_POST
@@ -254,6 +387,10 @@ def change_line(request, purchase_id, line_id):
     submitted = request.POST.get("line_text", "").strip()
     action = request.POST.get("action", "")
     expected = request.POST.get("snapshot", "")
+    try:
+        expected_revision = int(request.POST.get("revision", ""))
+    except (TypeError, ValueError):
+        expected_revision = None
     error = ""
     if action not in ("save", "delete"):
         error = "Неизвестное действие."
@@ -274,14 +411,23 @@ def change_line(request, purchase_id, line_id):
             new_text = "\n".join(texts)
             if len(new_text) > 4000:
                 request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": "Список слишком длинный."}
-            elif not secrets.compare_digest(expected, hashlib.sha256(purchase.text.encode()).hexdigest()) or not Purchase.objects.filter(pk=purchase.pk, owner=owner(request), text=purchase.text).update(text=new_text, updated=timezone.now()):
-                request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": "Список изменился в другой вкладке. Проверьте текущий состав и повторите действие."}
             else:
-                if action == "delete":
-                    line.delete()
+                updated = False
+                if (expected_revision is not None
+                        and secrets.compare_digest(expected, hashlib.sha256(purchase.text.encode()).hexdigest())):
+                    updated = Purchase.objects.filter(
+                        pk=purchase.pk, owner=owner(request), text=purchase.text,
+                        revision=expected_revision,
+                    ).update(text=new_text, revision=F("revision") + 1, updated=timezone.now()) == 1
+                if not updated:
+                    request.session["line_feedback"] = {"id": str(line.pk), "value": submitted,
+                        "error": "Список или адрес изменился в другой вкладке. Проверьте сохранённое состояние и повторите действие."}
                 else:
-                    line.text = submitted
-                    line.save(update_fields=["text"])
+                    if action == "delete":
+                        line.delete()
+                    else:
+                        line.text = submitted
+                        line.save(update_fields=["text"])
     request.session["site_purchase"] = purchase.pk
     if return_to_comparison:
         destination = reverse("purchase_comparison", kwargs={"purchase_id": purchase.pk})
@@ -294,7 +440,14 @@ def change_line(request, purchase_id, line_id):
 
 @require_POST
 def compare_test(request):
-    purchase = current_purchase(request, owner(request))
+    current_owner = owner(request)
+    posted_id = request.POST.get("purchase_id", "")
+    if posted_id:
+        if not posted_id.isdecimal():
+            return HttpResponse(status=404)
+        purchase = get_object_or_404(Purchase, pk=int(posted_id), owner=current_owner)
+    else:
+        purchase = current_purchase(request, current_owner)
     if purchase is None or not purchase.address:
         request.session["demo_error"] = "Сначала сохраните список и адрес."
         return redirect("home")
