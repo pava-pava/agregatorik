@@ -1018,7 +1018,6 @@ class TestOfferChoiceTests(TestCase):
         self.assertContains(page, 'Вымышленное тестовое предложение «Хлеб»')
         self.assertContains(page, 'Выбор тестового предложения сохранён')
         self.assertContains(page, f'id="product-{self.purchase.lines.get(position=4).pk}" tabindex="-1"')
-        self.assertNotContains(page, 'Выбрать тестовое предложение')
         self.assertContains(page, 'Доставка, сборы и минимум неизвестны')
         self.assertContains(page, 'Только найденные товары')
         self.assertNotContains(page, 'href="https://')
@@ -1039,7 +1038,23 @@ class TestOfferChoiceTests(TestCase):
         post_home(self.client, 'Тверская 14', 'молоко 1 л\nяйца 10 шт\nбананы 1 кг\nтворог 2 уп\nхлеб 1 уп')
         page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
         self.assertContains(page, 'Подобрано 4 из 5')
-        self.assertNotContains(page, 'Вымышленное тестовое предложение')
+
+    def test_substitutes_cover_both_stores_and_keep_prior_line_after_reload(self):
+        url = f'/purchases/{self.purchase.pk}/offers/choose/'
+        lines = list(self.purchase.lines.all())
+        first = {'line_id': str(lines[0].pk), 'store': 'lenta', 'offer_key': 'test-sub-1', 'revision': self.purchase.revision}
+        self.assertEqual(self.client.post(url, first).status_code, 302)
+        self.purchase.refresh_from_db()
+        second = {'line_id': str(lines[2].pk), 'store': 'vv', 'offer_key': 'banana-a', 'revision': self.purchase.revision}
+        self.assertEqual(self.client.post(url, second).status_code, 302)
+        self.purchase.refresh_from_db()
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        self.assertContains(page, 'Молоко · вариант Б')
+        self.assertContains(page, 'Бананы «Южные»')
+        self.assertEqual(lines[0].offer_choices.get(store='lenta').revision, self.purchase.revision)
+        self.assertEqual(lines[2].offer_choices.get(store='vv').revision, self.purchase.revision)
+        self.assertContains(page, '245 ₽')
+        self.assertContains(page, 'composition-substitute-action')
 
     def test_stale_owner_and_invalid_choice_are_rejected(self):
         line = self.purchase.lines.get(position=4)
@@ -1084,5 +1099,4 @@ class TestOfferChoiceTests(TestCase):
             post_home(self.client, 'Тверская 13', item)
             purchase = Purchase.objects.get(pk=self.purchase.pk)
             page = self.client.get(f'/purchases/{purchase.pk}/comparison/')
-            self.assertNotContains(page, 'Выбрать тестовое предложение')
             self.assertEqual(page.context['vv']['selected'], 0)

@@ -21,6 +21,35 @@ def owner(request):
     return request.session["site_owner"]
 
 
+def _test_substitute(need, key, position, store):
+    if key == "test-bread":
+        return {"name": "Вымышленное тестовое предложение «Хлеб»", "cost": 26000, "packaging": "1 уп"}
+    if key in ("banana-a", "banana-b") and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г":
+        option = DEMO_BANANA_CHOICES[key]
+        return {"name": option["name"], "cost": option["cost"], "packaging": option["packaging"]}
+    if key not in ("test-sub-0", "test-sub-1"):
+        return None
+    if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" and store == "vv":
+        return _test_substitute(need, ("banana-a", "banana-b")[int(key[-1])], position, store)
+    from agregatorik.model import size
+    pack = size(need.amount, need.unit)
+    suffix = "А" if key.endswith("0") else "Б"
+    price = (18000 + position * 7000) if key.endswith("0") else (22000 + position * 7000)
+    return {"name": f"{need.query.capitalize()} · вариант {suffix}", "cost": price, "packaging": pack}
+
+
+def _test_substitute_options(need, position, store="vv", bread_eligible=False):
+    keys = ("banana-a", "banana-b") if store == "vv" and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" else ("test-sub-0", "test-sub-1")
+    result = []
+    if store == "vv" and bread_eligible and need.query.casefold() == "хлеб" and need.amount == 1 and need.unit == "уп":
+        option = _test_substitute(need, "test-bread", position, "vv")
+        result.append({"key": "test-bread", **option, "price": rub(option["cost"])})
+    for key in keys:
+        option = _test_substitute(need, key, position, "vv")
+        result.append({"key": key, **option, "price": rub(option["cost"])})
+    return result
+
+
 def current_purchase(request, current_owner):
     purchases = Purchase.objects.filter(owner=current_owner)
     selected = request.session.get("site_purchase")
@@ -379,23 +408,40 @@ def purchase_comparison(request, purchase_id):
         for choice in line.offer_choices.filter(revision=purchase.revision):
             choices_by_position[(pos, choice.store)] = choice.offer_key
     alternative_rows = {}
-    # One deliberately fictional candidate demonstrates explicit gap resolution.
-    if needs and "хлеб" in needs[-1].query.casefold() and needs[-1].amount == 1 and needs[-1].unit == "уп":
-        pos = len(needs) - 1
-        if vv.at(pos) is None and pos < len(line_ids):
-            if choices_by_position.get((pos, "vv")) == "test-bread":
-                from agregatorik.model import Basket, Offer
-                offers = [vv.at(i) for i in range(len(needs))]
-                offers[pos] = Offer(9001, "Вымышленное тестовое предложение «Хлеб»", 1, 26000,
-                                    needs[pos].amount, needs[pos].unit, None)
-                vv = Basket(vv.store, needs, [[offer] if offer is not None else [] for offer in offers])
-            else:
-                alternative_rows[(pos, "vv")] = {"key": "test-bread", "name": "Вымышленное тестовое предложение «Хлеб»"}
+    active_store = request.GET.get("store", "")
+    active_line = request.GET.get("substitute", "")
+    if active_store not in ("vv", "lenta") or active_line not in line_ids:
+        active_store = active_line = ""
+    from agregatorik.model import Offer
+    baskets = {"vv": vv, "lenta": lenta}
+    for pos, line in lines_by_position.items():
+        for store in ("lenta", "vv"):
+            key = choices_by_position.get((pos, store))
+            if not key:
+                if (pos == len(needs) - 1 and store == "vv" and needs[pos].query.casefold() == "хлеб"
+                        and needs[pos].amount == 1 and needs[pos].unit == "уп"):
+                    alternative_rows[(pos, store)] = {"key": "test-bread", "name": "Вымышленное тестовое предложение «Хлеб»", "price": rub(26000), "packaging": "1 уп"}
+                continue
+            option = _test_substitute(needs[pos], key, pos, store)
+            if option:
+                basket = baskets[store]
+                offers = [basket.at(i) for i in range(len(needs))]
+                offers[pos] = Offer(91000 + pos, option["name"], 1, option["cost"], needs[pos].amount, needs[pos].unit, None)
+                baskets[store] = Basket(basket.store, needs, [[offer] if offer is not None else [] for offer in offers], errors=basket.errors)
+    lenta, vv = baskets["lenta"], baskets["vv"]
+    for pos, line in lines_by_position.items():
+        for store in ("lenta", "vv"):
+            key = choices_by_position.get((pos, store))
+            if key and key != "test-bread":
+                option = _test_substitute(needs[pos], key, pos, store)
+                alternative_rows[(pos, store)] = {"key": key, "selected": True, **option}
     return render_demo(request, needs, lenta, vv, purchase=purchase,
                        line_ids=line_ids, edit_line=edit_line, line_feedback=feedback,
                        snapshot=hashlib.sha256(purchase.text.encode()).hexdigest(),
                        edit_available=bool(line_ids), updated_line=updated_line,
                        alternative_rows=alternative_rows, offer_revision=purchase.revision,
+                       substitute_line=active_line, substitute_store=active_store,
+                       choice_options={str(lines_by_position[pos].pk): {store: choices_by_position.get((pos, store), "") for store in ("lenta", "vv")} for pos in lines_by_position},
                        updated_kind=updated_kind,
                        issues_only=request.GET.get("issues_only") == "1",
                        restore_focus=request.GET.get("return_focus") == "1")
@@ -426,7 +472,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 updated_line="", alternative_rows=None, offer_revision=None, updated_kind="",
                 issues_only=False, restore_focus=False, offer_metadata=None,
                 demo_banana_options=None, demo_banana_choice_open=False,
-                demo_banana_selected=None, focus_product="", focus_target=""):
+                demo_banana_selected=None, focus_product="", focus_target="",
+                substitute_line="", substitute_store="", choice_options=None):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -469,6 +516,9 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if offer is None:
             return {"problem": "Не найдено", "unresolved": True}
         metadata = (offer_metadata or {}).get((basket.store, offer.pid, offer.name), {})
+        if offer.pid >= 91000:
+            from agregatorik.model import size
+            metadata = {"brand": "Демонстрационный вариант", "packaging": size(needs[index].amount, needs[index].unit)}
         problems = []
         if offer.cost is None:
             problems.append("Цена не подтверждена")
@@ -489,6 +539,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         left, right = details(lenta, i), details(vv, i)
         line_id = line_ids[i] if line_ids and i < len(line_ids) else ""
         options = (alternative_rows or {}).get((i, "vv"))
+        left_options = (alternative_rows or {}).get((i, "lenta"))
         banana_demo_row = (
             purchase is None
             and bool(demo_banana_options)
@@ -497,7 +548,11 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             and need.unit == "г"
         )
         rows.append({"id": i + 1, "line_id": line_id, "label": need.label(), "left": left, "right": right,
-                     "alternative": options,
+                     "alternative": options, "left_alternative": left_options,
+                     "substitute_open": bool(line_id and line_id == substitute_line),
+                     "substitute_store": substitute_store,
+                     "substitute_options": _test_substitute_options(needs[i], i, "vv", i == len(needs) - 1),
+                     "left_substitute_options": _test_substitute_options(needs[i], i, "lenta"),
                      "demo_banana": banana_demo_row,
                      "banana_choice_open": banana_demo_row and demo_banana_choice_open,
                      "banana_selected": banana_demo_row and bool(demo_banana_selected),
@@ -551,8 +606,16 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             problem = offer_details.get("problem", "")
             if problem == "Цена не подтверждена":
                 problem = ""
+            line_id = line_ids[row["id"] - 1] if line_ids and row["id"] <= len(line_ids) else ""
+            selected = ((choice_options or {}).get(line_id, {}).get(side == "left" and "lenta" or "vv", "")) if line_id else ""
+            selected_option = _test_substitute(needs[row["id"] - 1], selected, row["id"] - 1, store) if selected else None
             products.append({
                 "label": row["label"],
+                "line_id": line_id,
+                "substitute_options": _test_substitute_options(needs[row["id"] - 1], row["id"] - 1, "lenta" if side == "left" else "vv", row["id"] == len(needs)),
+                "substitute_open": line_id == substitute_line and substitute_store == ("lenta" if side == "left" else "vv"),
+                "substitute_store": "lenta" if side == "left" else "vv",
+                "offer_name": selected_option["name"] if selected_option else "",
                 "price": offer_details.get("price"),
                 "problem": problem,
             })
@@ -580,7 +643,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         line = purchase.lines.get(pk=edit_line)
         line_feedback.setdefault("value", line.text)
     generated_at = timezone.localtime(timezone.now()) if purchase is not None else None
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target})
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target, "substitute_line": substitute_line, "substitute_store": substitute_store})
 
 
 @require_POST
@@ -596,16 +659,20 @@ def choose_test_offer(request, purchase_id):
         return HttpResponse("Список или адрес изменился; обновите сравнение.", status=409)
     line = get_object_or_404(PurchaseLine, pk=line_id, purchase=purchase)
     lines = list(purchase.lines.all())
-    if (request.POST.get("store") != "vv" or request.POST.get("offer_key") != "test-bread"
-            or not lines or line.pk != lines[-1].pk):
+    store = request.POST.get("store", "")
+    offer_key = request.POST.get("offer_key", "")
+    if store not in ("vv", "lenta") or line not in lines:
         return HttpResponse(status=400)
     try:
         needs = parse(purchase.text)
     except ValueError:
         return HttpResponse(status=400)
-    if (len(needs) != len(lines) or needs[-1].query.casefold() != "хлеб"
-            or needs[-1].amount != 1 or needs[-1].unit != "уп"
-            or line.text != split_list(purchase.text)[-1]):
+    if len(needs) != len(lines) or line.text != split_list(purchase.text)[line.position]:
+        return HttpResponse(status=400)
+    eligible = {option["key"] for option in _test_substitute_options(
+        needs[line.position], line.position, store, line.position == len(lines) - 1
+    )}
+    if offer_key not in eligible:
         return HttpResponse(status=400)
     # Claim the revision with a compare-and-swap before writing the choice.
     # This serializes simultaneous choices and races with list/address edits.
@@ -616,9 +683,14 @@ def choose_test_offer(request, purchase_id):
             revision=F("revision") + 1, updated=timezone.now())
         if not claimed:
             return HttpResponse("Список или адрес изменился; обновите сравнение.", status=409)
+        # Choices are a snapshot of the active comparison. Carry untouched rows
+        # forward so a later selection doesn't erase earlier selections.
+        PurchaseOfferChoice.objects.filter(line__purchase=purchase, revision=revision).exclude(
+            line=line, store=store
+        ).update(revision=claimed_revision)
         PurchaseOfferChoice.objects.update_or_create(
-            line=line, store="vv",
-            defaults={"offer_key": "test-bread", "revision": claimed_revision})
+            line=line, store=store,
+            defaults={"offer_key": offer_key, "revision": claimed_revision})
     request.session["comparison_updated"] = {"purchase": purchase.pk, "line": str(line.pk), "kind": "offer"}
     return redirect(f"{reverse('purchase_comparison', kwargs={'purchase_id': purchase.pk})}?updated=1#product-{line.pk}")
 

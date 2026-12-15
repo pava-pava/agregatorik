@@ -78,6 +78,17 @@
     });
   });
 
+  document.querySelectorAll('.purchase-substitute-cancel').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      const details = link.closest('.substitute-entry');
+      if (!details) return;
+      event.preventDefault();
+      details.querySelector('form')?.reset();
+      details.open = false;
+      details.querySelector('summary')?.focus();
+    });
+  });
+
   const control = document.querySelector('.comparison-filter');
   const button = document.querySelector('#issues-filter');
   const status = document.querySelector('#filter-status');

@@ -1,0 +1,8 @@
+{% if purchase and row.line_id %}<details class="substitute-entry" {% if row.substitute_open and row.substitute_store == store %}open{% endif %}>
+<summary class="{% if composition %}composition-substitute-action{% else %}purchase-substitute-action{% endif %}">Заменить на аналог</summary>
+<form method="post" action="{% url 'choose_test_offer' purchase.pk %}" class="purchase-substitute-form">
+{% csrf_token %}<input type="hidden" name="line_id" value="{{ row.line_id }}"><input type="hidden" name="store" value="{{ store }}"><input type="hidden" name="revision" value="{{ offer_revision }}">
+<fieldset><legend>Тестовые варианты замены</legend>
+{% for option in substitute_options %}<label class="purchase-substitute-option"><input type="radio" name="offer_key" value="{{ option.key }}" required><span class="substitute-name">{{ option.name }}</span><span class="substitute-pack">{{ option.packaging }}</span><span class="substitute-price">{{ option.price }}</span></label>{% endfor %}
+</fieldset><button type="submit" name="action" value="apply">Применить замену</button> <a class="purchase-substitute-cancel" href="#product-{{ row.line_id }}">Отменить</a>
+</form></details>{% endif %}
