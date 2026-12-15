@@ -32,3 +32,14 @@ class PurchaseConflict(models.Model):
 
     class Meta:
         ordering = ["created", "id"]
+
+
+class PurchaseOfferChoice(models.Model):
+    STORE_CHOICES = [("lenta", "Лента"), ("vv", "ВкусВилл")]
+    line = models.ForeignKey(PurchaseLine, related_name="offer_choices", on_delete=models.CASCADE)
+    store = models.CharField(max_length=8, choices=STORE_CHOICES)
+    offer_key = models.CharField(max_length=40)
+    revision = models.PositiveBigIntegerField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["line", "store"], name="unique_line_store_offer_choice")]

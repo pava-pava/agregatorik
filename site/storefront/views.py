@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import parse, split_list, rub
 from .demo import example, for_list
-from .models import Purchase, PurchaseConflict, PurchaseLine
+from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
 
 
 def owner(request):
@@ -282,20 +282,43 @@ def purchase_comparison(request, purchase_id):
         elif feedback.get("id") != edit_line:
             feedback = {}
     updated_line = ""
+    updated_kind = ""
     pending_update = request.session.pop("comparison_updated", None) if request.GET.get("updated") == "1" else None
     if (type(pending_update) is dict and pending_update.get("purchase") == purchase.pk
             and isinstance(pending_update.get("line"), str)
             and pending_update["line"] in line_ids):
         updated_line = pending_update["line"]
-    return render_demo(request, needs, *for_list(needs)[1:], purchase=purchase,
+        updated_kind = pending_update.get("kind", "edit")
+    _, lenta, vv = for_list(needs)
+    lines_by_position = {line.position: line for line in lines}
+    choices_by_position = {}
+    for pos, line in lines_by_position.items():
+        for choice in line.offer_choices.filter(revision=purchase.revision):
+            choices_by_position[(pos, choice.store)] = choice.offer_key
+    alternative_rows = {}
+    # One deliberately fictional candidate demonstrates explicit gap resolution.
+    if needs and "хлеб" in needs[-1].query.casefold() and needs[-1].amount == 1 and needs[-1].unit == "уп":
+        pos = len(needs) - 1
+        if vv.at(pos) is None and pos < len(line_ids):
+            if choices_by_position.get((pos, "vv")) == "test-bread":
+                from agregatorik.model import Basket, Offer
+                offers = [vv.at(i) for i in range(len(needs))]
+                offers[pos] = Offer(9001, "Вымышленное тестовое предложение «Хлеб»", 1, 26000,
+                                    needs[pos].amount, needs[pos].unit, None)
+                vv = Basket(vv.store, needs, [[offer] if offer is not None else [] for offer in offers])
+            else:
+                alternative_rows[(pos, "vv")] = {"key": "test-bread", "name": "Вымышленное тестовое предложение «Хлеб»"}
+    return render_demo(request, needs, lenta, vv, purchase=purchase,
                        line_ids=line_ids, edit_line=edit_line, line_feedback=feedback,
                        snapshot=hashlib.sha256(purchase.text.encode()).hexdigest(),
-                       edit_available=bool(line_ids), updated_line=updated_line)
+                       edit_available=bool(line_ids), updated_line=updated_line,
+                       alternative_rows=alternative_rows, offer_revision=purchase.revision,
+                       updated_kind=updated_kind)
 
 
 def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 edit_line="", line_feedback=None, snapshot="", edit_available=False,
-                updated_line=""):
+                updated_line="", alternative_rows=None, offer_revision=None, updated_kind=""):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -355,7 +378,9 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     for i, need in enumerate(needs):
         left, right = details(lenta, i), details(vv, i)
         line_id = line_ids[i] if line_ids and i < len(line_ids) else ""
+        options = (alternative_rows or {}).get((i, "vv"))
         rows.append({"id": i + 1, "line_id": line_id, "label": need.label(), "left": left, "right": right,
+                     "alternative": options,
                      "unresolved": left["unresolved"] or right["unresolved"]})
     rows.sort(key=lambda row: not row["unresolved"])
     unresolved_count = sum(row["unresolved"] for row in rows)
@@ -377,7 +402,47 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     if edit_line:
         line = purchase.lines.get(pk=edit_line)
         line_feedback.setdefault("value", line.text)
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": summary(lenta), "vv": summary(vv), "unresolved_count": unresolved_count, "purchase": purchase, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line})
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": summary(lenta), "vv": summary(vv), "unresolved_count": unresolved_count, "purchase": purchase, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind})
+
+
+@require_POST
+def choose_test_offer(request, purchase_id):
+    current_owner = owner(request)
+    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
+    try:
+        revision = int(request.POST.get("revision", ""))
+        line_id = uuid.UUID(request.POST.get("line_id", ""))
+    except (TypeError, ValueError):
+        return HttpResponse(status=400)
+    if revision != purchase.revision:
+        return HttpResponse("Список или адрес изменился; обновите сравнение.", status=409)
+    line = get_object_or_404(PurchaseLine, pk=line_id, purchase=purchase)
+    lines = list(purchase.lines.all())
+    if (request.POST.get("store") != "vv" or request.POST.get("offer_key") != "test-bread"
+            or not lines or line.pk != lines[-1].pk):
+        return HttpResponse(status=400)
+    try:
+        needs = parse(purchase.text)
+    except ValueError:
+        return HttpResponse(status=400)
+    if (len(needs) != len(lines) or needs[-1].query.casefold() != "хлеб"
+            or needs[-1].amount != 1 or needs[-1].unit != "уп"
+            or line.text != split_list(purchase.text)[-1]):
+        return HttpResponse(status=400)
+    # Claim the revision with a compare-and-swap before writing the choice.
+    # This serializes simultaneous choices and races with list/address edits.
+    claimed_revision = revision + 1
+    with transaction.atomic():
+        claimed = Purchase.objects.filter(pk=purchase.pk, owner=current_owner,
+                                          revision=revision).update(
+            revision=F("revision") + 1, updated=timezone.now())
+        if not claimed:
+            return HttpResponse("Список или адрес изменился; обновите сравнение.", status=409)
+        PurchaseOfferChoice.objects.update_or_create(
+            line=line, store="vv",
+            defaults={"offer_key": "test-bread", "revision": claimed_revision})
+    request.session["comparison_updated"] = {"purchase": purchase.pk, "line": str(line.pk), "kind": "offer"}
+    return redirect(f"{reverse('purchase_comparison', kwargs={'purchase_id': purchase.pk})}?updated=1#product-{line.pk}")
 
 
 @require_POST
@@ -433,7 +498,7 @@ def change_line(request, purchase_id, line_id):
         destination = reverse("purchase_comparison", kwargs={"purchase_id": purchase.pk})
         if request.session.get("line_feedback", {}).get("id") == str(line.pk):
             return redirect(f"{destination}?edit_line={line.pk}#edit-{line.pk}")
-        request.session["comparison_updated"] = {"purchase": purchase.pk, "line": str(line.pk)}
+        request.session["comparison_updated"] = {"purchase": purchase.pk, "line": str(line.pk), "kind": "edit"}
         return redirect(f"{destination}?updated=1#product-{line.pk}")
     return redirect("home")
 

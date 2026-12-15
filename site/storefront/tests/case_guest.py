@@ -591,3 +591,95 @@ class MainComparisonTests(TestCase):
         self.assertContains(page, 'Цены вымышлены')
         self.assertContains(page, 'Недавние списки')
         self.assertContains(page, 'Сравнить цены')
+
+
+class TestOfferChoiceTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        post_home(self.client, 'Тверская 13', 'молоко 1 л\nяйца 10 шт\nбананы 1 кг\nтворог 2 уп\nхлеб 1 уп')
+        self.purchase = Purchase.objects.get()
+
+    def test_selecting_missing_offer_completes_only_that_store_basket(self):
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        self.assertContains(page, 'Подобрано 4 из 5')
+        missing = next(row for row in page.context['rows'] if row['label'].startswith('хлеб'))
+        self.assertEqual(missing['right']['problem'], 'Не найдено')
+        self.assertContains(page, 'Выбрать тестовое предложение')
+        response = self.client.post(f'/purchases/{self.purchase.pk}/offers/choose/', {
+            'line_id': str(self.purchase.lines.get(position=4).pk), 'store': 'vv',
+            'offer_key': 'test-bread', 'revision': str(self.purchase.revision),
+        })
+        self.assertEqual(response.status_code, 302)
+        page = self.client.get(response['Location'])
+        self.assertContains(page, 'Подобрано 5 из 5')
+        self.assertContains(page, 'Вымышленное тестовое предложение «Хлеб»')
+        self.assertContains(page, 'Выбор тестового предложения сохранён')
+        self.assertContains(page, f'id="product-{self.purchase.lines.get(position=4).pk}" tabindex="-1"')
+        self.assertNotContains(page, 'Выбрать тестовое предложение')
+        self.assertContains(page, 'Доставка, сборы и минимум неизвестны')
+        self.assertContains(page, 'Только найденные товары')
+        self.assertNotContains(page, 'href="https://')
+        other = next(row for row in page.context['rows'] if row['label'].startswith('хлеб'))
+        self.assertEqual(other['left']['name'], 'Тестовая позиция')
+        self.assertEqual(other['right']['name'], 'Вымышленное тестовое предложение «Хлеб»')
+
+    def test_choice_is_purchase_line_store_and_revision_scoped(self):
+        line = self.purchase.lines.get(position=4)
+        self.client.post(f'/purchases/{self.purchase.pk}/offers/choose/', {
+            'line_id': str(line.pk), 'store': 'vv', 'offer_key': 'test-bread', 'revision': self.purchase.revision,
+        })
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        self.assertContains(page, 'Вымышленное тестовое предложение')
+        self.client.post(f'/purchases/{self.purchase.pk}/offers/choose/', {
+            'line_id': str(line.pk), 'store': 'lenta', 'offer_key': 'test-bread', 'revision': self.purchase.revision,
+        })
+        post_home(self.client, 'Тверская 14', 'молоко 1 л\nяйца 10 шт\nбананы 1 кг\nтворог 2 уп\nхлеб 1 уп')
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        self.assertContains(page, 'Подобрано 4 из 5')
+        self.assertNotContains(page, 'Вымышленное тестовое предложение')
+
+    def test_stale_owner_and_invalid_choice_are_rejected(self):
+        line = self.purchase.lines.get(position=4)
+        url = f'/purchases/{self.purchase.pk}/offers/choose/'
+        data = {'line_id': str(line.pk), 'store': 'vv', 'offer_key': 'test-bread', 'revision': self.purchase.revision}
+        post_home(self.client, 'Тверская 14', 'молоко 2 л')
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        fresh = post_home(self.client, 'Тверская 14', 'хлеб 1 уп')
+        self.purchase.refresh_from_db()
+        data['revision'] = self.purchase.revision
+        foreign = Client().post(url, data)
+        self.assertEqual(foreign.status_code, 404)
+        data['line_id'] = str(self.purchase.lines.first().pk)
+        data['revision'] = self.purchase.revision
+        data['offer_key'] = 'real-product-123'
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+
+    def test_two_choices_posted_from_same_revision_only_accept_first(self):
+        line = self.purchase.lines.get(position=4)
+        url = f'/purchases/{self.purchase.pk}/offers/choose/'
+        data = {'line_id': str(line.pk), 'store': 'vv', 'offer_key': 'test-bread', 'revision': self.purchase.revision}
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.revision, 2)
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        self.assertEqual(page.context['vv']['selected'], 5)
+
+    def test_editing_list_invalidates_saved_offer_choice(self):
+        line = self.purchase.lines.get(position=4)
+        url = f'/purchases/{self.purchase.pk}/offers/choose/'
+        self.client.post(url, {'line_id': str(line.pk), 'store': 'vv', 'offer_key': 'test-bread', 'revision': self.purchase.revision})
+        post_home(self.client, 'Тверская 13', 'молоко 1 л\nяйца 10 шт\nбананы 1 кг\nтворог 2 уп\nхлеб 2 уп')
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        bread = next(row for row in page.context['rows'] if row['label'].startswith('хлеб'))
+        self.assertEqual(page.context['vv']['selected'], 4)
+        self.assertEqual(bread['right'].get('name'), None)
+        self.assertIsNone(bread.get('alternative'))
+
+    def test_test_offer_is_not_offered_for_other_bread_quantities(self):
+        for item in ('хлеб 2 уп', 'хлеб 1 кг', 'хлеб 500 г'):
+            post_home(self.client, 'Тверская 13', item)
+            purchase = Purchase.objects.get(pk=self.purchase.pk)
+            page = self.client.get(f'/purchases/{purchase.pk}/comparison/')
+            self.assertNotContains(page, 'Выбрать тестовое предложение')
+            self.assertEqual(page.context['vv']['selected'], 0)
