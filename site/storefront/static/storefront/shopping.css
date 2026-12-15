@@ -282,6 +282,16 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .basket-composition-list .composition-unknown, .basket-composition-list .composition-problem { color: var(--color-error); font-size: var(--text-sm); }
 .basket-composition-list.missing-list li span + span { color: var(--color-error); }
 .basket-composition-costs { margin-block: var(--space-md) 0; padding-top: var(--space-sm); border-top: 1px solid var(--color-rule); }
+.delivery-fees-form { margin-top: var(--space-md); padding: var(--space-sm); border: 1px solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); }
+.delivery-fees-form h3 { margin-block: 0 var(--space-xs); }
+.delivery-fees-form > p { margin-block: var(--space-xs); color: var(--color-muted); }
+.delivery-fees-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-sm); margin-block: var(--space-sm); }
+.delivery-fees-fields label { display: grid; gap: var(--space-2xs); min-width: 0; font-size: var(--text-sm); }
+.delivery-fees-fields input { box-sizing: border-box; width: 100%; min-height: 44px; }
+.delivery-fees-form button { min-height: 44px; }
+.delivery-fees-form [role="status"], .delivery-fees-form [role="alert"] { overflow-wrap: anywhere; }
+.delivery-fees-form .fee-total { display: inline-block; font-size: var(--text-lg); }
+@media (max-width: 36rem) { .delivery-fees-fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); } }
 .basket-composition-return { display: inline-block; margin-top: var(--space-md); font-weight: 700; }
 @media (max-width: 40rem) {
   .basket-composition-list:not(.missing-list) li { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-2xs); }

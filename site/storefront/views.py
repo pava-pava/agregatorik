@@ -1,6 +1,8 @@
 import uuid
 import hashlib
 import secrets
+import json
+import re
 from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from django.db import transaction
@@ -14,6 +16,70 @@ from agregatorik.model import Basket, Offer, parse, split_list, rub
 from .catalog import CATALOG, CATEGORIES
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
+
+
+def _fee_key(purchase, store):
+    return f"delivery_fees:{'demo' if purchase is None else purchase.pk}:{store}"
+
+
+def _fee_signature(address, text, choices):
+    raw = json.dumps([address, text, choices], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _fee_amount(value):
+    value = value.strip()
+    if not value:
+        return None
+    if len(value) > 16 or not re.fullmatch(r"\d+(?:[.,]\d{1,2})?", value):
+        raise ValueError
+    amount = Decimal(value.replace(',', '.'))
+    if amount < 0:
+        raise ValueError
+    return int(amount * 100)
+
+
+@require_POST
+def delivery_fees(request, purchase_id=None):
+    if purchase_id is None:
+        demo_needs, _, _ = example()
+        address, text = "Демонстрационный адрес", ";".join(need.label() for need in demo_needs)
+        store = request.POST.get("store", "")
+        choice = request.session.get("demo_banana_choice", "") if store == "vv" else ""
+        choices = {"demo": choice}
+        destination = reverse("demo")
+    else:
+        purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
+        store = request.POST.get("store", "")
+        revision = request.POST.get("revision", "")
+        if not revision.isdecimal() or int(revision) != purchase.revision:
+            return HttpResponse("Список или адрес изменился. Обновите сравнение.", status=409)
+        address, text = purchase.address, purchase.text
+        choices = {str(line_id): key for line_id, key in PurchaseOfferChoice.objects.filter(
+            line__purchase=purchase, revision=purchase.revision, store=store
+        ).values_list("line_id", "offer_key")} if store in ("lenta", "vv") else {}
+        destination = reverse("purchase_comparison", kwargs={"purchase_id": purchase.pk})
+    if store not in ("lenta", "vv"):
+        return HttpResponse(status=400)
+    signature = _fee_signature(address, text, choices)
+    if request.POST.get("signature") != signature:
+        return HttpResponse("Список, адрес или выбранные товары изменились. Обновите сравнение.", status=409)
+    side = "left" if store == "lenta" else "right"
+    values = request.POST.getlist("fee")
+    if len(values) != 3:
+        return HttpResponse(status=400)
+    try:
+        fees = [_fee_amount(value) for value in values]
+        error = ""
+    except (ValueError, ArithmeticError):
+        fees, error = None, "Введите неотрицательные суммы не более чем с двумя знаками после запятой. Пустое поле означает неизвестную сумму."
+    key = _fee_key(None if purchase_id is None else purchase, store)
+    if error:
+        request.session[key + ":feedback"] = {"values": values, "error": error}
+    else:
+        request.session[key] = {"fees": fees, "signature": signature, "needs_review": False}
+        request.session.pop(key + ":feedback", None)
+    return redirect(f"{destination}?fees_{'error' if error else 'saved'}={side}#basket-action-{side}")
 
 
 def owner(request):
@@ -430,6 +496,7 @@ def demo(request):
         demo_banana_selected=selected_choice,
         focus_product=focus_product,
         focus_target=focus_target,
+        demo_banana_key=choice_key or "",
     )
 
 
@@ -560,7 +627,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 issues_only=False, restore_focus=False, offer_metadata=None,
                 demo_banana_options=None, demo_banana_choice_open=False,
                 demo_banana_selected=None, focus_product="", focus_target="",
-                substitute_line="", substitute_store="", choice_options=None):
+                substitute_line="", substitute_store="", choice_options=None, demo_banana_key=""):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -717,9 +784,45 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             "known_sum": summary_data["sum"],
             "products": products,
             "missing": missing,
+            "fees": fee_reviews[side],
+            "fees_open": fee_open_side == side,
         }
 
     lenta_summary, vv_summary = summary(lenta), summary(vv)
+    fee_open_side = request.GET.get("fees_saved", request.GET.get("fees_error", ""))
+    fee_error_side = request.GET.get("fees_error", "")
+    fee_reviews = {}
+    for store_key, side, basket in (("lenta", "left", lenta), ("vv", "right", vv)):
+        if purchase is None:
+            signature_text = ";".join(need.label() for need in needs)
+            signature_address = "Демонстрационный адрес"
+            signature_choices = {"demo": demo_banana_key if store_key == "vv" else ""}
+        else:
+            signature_text, signature_address = purchase.text, purchase.address
+            signature_choices = {line_id: opts[store_key] for line_id, opts in (choice_options or {}).items() if opts.get(store_key)}
+        signature = _fee_signature(signature_address, signature_text, signature_choices)
+        key = _fee_key(purchase, store_key)
+        record = request.session.get(key)
+        if record and record.get("signature") != signature and not record.get("needs_review"):
+            record["needs_review"] = True
+            request.session[key] = record
+        feedback = request.session.pop(key + ":feedback", {}) if fee_error_side == side else {}
+        fees = record.get("fees", [None, None, None]) if record else [None, None, None]
+        priced = Basket(basket.store, needs, basket.choices, errors=basket.errors, fees=tuple(fees), picks=basket.picks)
+        products_complete = len(basket.selected) == len(needs) and all(offer.cost is not None for offer in basket.selected)
+        products_issue = Basket(basket.store, needs, basket.choices, errors=basket.errors, picks=basket.picks).issue
+        products_clear = products_complete and not products_issue
+        short = max(0, fees[2] - basket.subtotal) if fees[2] is not None and products_clear else 0
+        active = bool(record and record.get("signature") == signature and not record.get("needs_review"))
+        fee_reviews[side] = {
+            "signature": signature,
+            "values": feedback.get("values", [rub(v).removesuffix(" ₽") if v is not None else "" for v in fees]),
+            "error": feedback.get("error", ""), "saved": active, "stale": bool(record and not active),
+            "total": rub(priced.total) if active and priced.total is not None else None,
+            "issue": priced.issue if active and priced.issue else "",
+            "shortage": rub(short) if active and short else None,
+            "product_sum": f"За товары {summary(basket)['sum']}" if summary(basket)["sum"] else "Сумма товаров неизвестна",
+        }
     basket_reviews = [
         composition(lenta.store, lenta_summary, "left"),
         composition(vv.store, vv_summary, "right"),
@@ -730,7 +833,9 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         line = purchase.lines.get(pk=edit_line)
         line_feedback.setdefault("value", line.text)
     generated_at = timezone.localtime(timezone.now()) if purchase is not None else None
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "announce_result": bool(updated_line or restore_focus or demo_banana_selected), "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target, "substitute_line": substitute_line, "substitute_store": substitute_store})
+    if fee_open_side in ("left", "right"):
+        focus_target = f"fees-result-{fee_open_side}"
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "announce_result": bool(updated_line or restore_focus or demo_banana_selected or fee_open_side), "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target, "substitute_line": substitute_line, "substitute_store": substitute_store})
 
 
 @require_POST

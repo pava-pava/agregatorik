@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Сравнение корзин | Agregatorik</title>
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=20">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=21">
   <script src="{% static 'storefront/comparison.js' %}?v=7" defer></script>
 </head>
 <body>
@@ -13,7 +13,7 @@
     <a class="demo-back" href="{% url 'home' %}">К моему списку</a>
     <h1 id="comparison-title" tabindex="-1"{% if announce_result and restore_focus %} aria-describedby="store-lenta store-vv comparison-cost-scope"{% endif %}>Сравнение корзин</h1>
     <p class="lead">Демонстрационные данные. Товары и цены вымышлены.</p>
-    <div id="comparison-cost-scope" class="demo-explanation">Наличие по адресу не проверено. Доставка, сборы и минимум неизвестны. Тестовые предложения вымышлены.</div>
+    <div id="comparison-cost-scope" class="demo-explanation">Наличие по адресу не проверено. {% if basket_reviews.0.fees.saved or basket_reviews.1.fees.saved %}Сводка содержит суммы товаров; условия доставки и сборов указаны в составе каждой корзины.{% else %}Доставка, сборы и минимум неизвестны.{% endif %} Цены и предложения в сравнении — тестовые.</div>
     {% if purchase %}<p class="comparison-generated">Тестовое сравнение сформировано {{ generated_at|date:"d.m.Y, H:i:s" }} (МСК).</p>{% endif %}
     {% if purchase %}{% if edit_line %}<p role="status">Сначала сохраните правку или отмените её, чтобы обновить сравнение.</p>{% else %}<form method="post" action="{% url 'refresh_comparison' purchase.pk %}" data-comparison-url="{% url 'purchase_comparison' purchase.pk %}" class="refresh-comparison">{% csrf_token %}<input type="hidden" name="revision" value="{{ purchase.revision }}"><input type="hidden" name="issues_only" value="{% if issues_only %}1{% else %}0{% endif %}"><button type="submit" id="refresh-comparison-button">Обновить тестовое сравнение</button><small>Проверяются только локальные тестовые данные. Выбор товаров не изменится.</small></form><p id="refresh-status" role="status" aria-live="polite" hidden></p>{% endif %}{% endif %}
     {% if updated_line %}<p class="comparison-updated" role="status" aria-live="polite">{% if updated_kind == 'offer' %}Выбор тестового предложения сохранён. Сравнение обновлено.{% else %}Тестовое сравнение обновлено после изменения списка.{% endif %}</p>{% endif %}
@@ -75,7 +75,7 @@
     <section class="basket-composition" id="basket-composition" aria-labelledby="basket-composition-title">
       <h2 id="basket-composition-title">Состав тестовых корзин</h2>
       <p>Откройте корзину, чтобы посмотреть позиции. Это только тестовые данные, без покупки и перехода к продавцу.</p>
-      {% for review in basket_reviews %}<details class="basket-composition-store" name="basket-composition">
+      {% for review in basket_reviews %}<details class="basket-composition-store" name="basket-composition"{% if review.fees_open %} open{% endif %}>
         <summary id="basket-action-{{ review.side }}">
           <strong>{% if review.remaining %}Посмотреть корзину{% elif review.has_issues %}Посмотреть состав{% else %}Выбрать корзину{% endif %}</strong>
           <span>{{ review.store }} · {% if review.remaining %}осталось подобрать {{ review.remaining }}{% else %}{{ review.selected }}/{{ review.total }} подобрано{% endif %}</span>
@@ -85,7 +85,17 @@
           {% if review.known_count %}<p>По известным ценам: <strong>{{ review.known_sum }}</strong></p>{% else %}<p>Сумму товаров посчитать нельзя: нет известных цен.</p>{% endif %}
           {% if review.products %}<h3>Подобранные позиции</h3><ul class="basket-composition-list">{% for product in review.products %}<li><span class="composition-request">{{ product.offer_name|default:product.label }}</span>{% if product.price %}<strong class="composition-price">{{ product.price }}</strong>{% else %}<span class="composition-unknown">Цена не подтверждена</span>{% endif %}{% if product.problem %}<small class="composition-problem">{{ product.problem }}</small>{% endif %}{% if purchase and product.line_id %}{% include "storefront/_substitute_action.html" with row=product store=product.substitute_store substitute_options=product.substitute_options composition=True %}{% endif %}</li>{% endfor %}</ul>{% endif %}
           {% if review.missing %}<h3>Не найдены или не проверены</h3><ul class="basket-composition-list missing-list">{% for item in review.missing %}<li><span>{{ item.label }}</span><span>{{ item.reason }}</span></li>{% endfor %}</ul>{% else %}<p>Все позиции списка подобраны.</p>{% endif %}
-          <p class="basket-composition-costs">Доставка, сборы и минимум неизвестны и в сумму не включены.</p>
+          <form class="delivery-fees-form" method="post" action="{% if purchase %}{% url 'purchase_delivery_fees' purchase.pk %}{% else %}{% url 'demo_delivery_fees' %}{% endif %}">
+            {% csrf_token %}<input type="hidden" name="store" value="{% if review.side == 'left' %}lenta{% else %}vv{% endif %}"><input type="hidden" name="signature" value="{{ review.fees.signature }}">{% if purchase %}<input type="hidden" name="revision" value="{{ purchase.revision }}">{% endif %}
+            <h3>Доставка и сборы</h3><p>Пустое поле означает «Не знаю». Укажите 0, если сумма равна нулю. Минимум считается по товарам.</p>
+            <div class="delivery-fees-fields">
+              <label for="fee-delivery-{{ review.side }}">Доставка, ₽<input id="fee-delivery-{{ review.side }}" name="fee" inputmode="decimal" maxlength="16" value="{{ review.fees.values.0 }}"></label>
+              <label for="fee-charges-{{ review.side }}">Сборы, ₽<input id="fee-charges-{{ review.side }}" name="fee" inputmode="decimal" maxlength="16" value="{{ review.fees.values.1 }}"></label>
+              <label for="fee-minimum-{{ review.side }}">Минимум заказа, ₽<input id="fee-minimum-{{ review.side }}" name="fee" inputmode="decimal" maxlength="16" value="{{ review.fees.values.2 }}"></label>
+            </div>
+            <button id="fee-submit-{{ review.side }}" type="submit">Сохранить суммы</button>
+            <p id="fees-result-{{ review.side }}" tabindex="-1" role="{% if review.fees.error %}alert{% else %}status{% endif %}" aria-live="polite">{% if review.fees.error %}{{ review.fees.error }}{% elif review.fees.stale %}Адрес или состав изменился. Сверьте условия заново.{% elif review.fees.total is not None %}Расчётный итог: <strong class="fee-total">{{ review.fees.total }}</strong>{% elif review.fees.shortage %}До минимальной суммы товаров не хватает {{ review.fees.shortage }}. {{ review.fees.product_sum }}{% elif review.fees.issue %}Условия сохранены; итог недоступен: {{ review.fees.issue }}. {{ review.fees.product_sum }}{% elif review.fees.saved %}Условия сохранены, но не все три суммы известны. {{ review.fees.product_sum }}{% else %}Доставка, сборы и минимум неизвестны. {% if review.known_sum %}Товары: {{ review.known_sum }}{% else %}Сумма товаров неизвестна.{% endif %}{% endif %}</p>
+          </form>
           <a class="basket-composition-return" href="#basket-action-{{ review.side }}" data-composition-return>К сравнению</a>
         </div>
       </details>{% endfor %}

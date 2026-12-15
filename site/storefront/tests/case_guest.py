@@ -460,6 +460,42 @@ class MassEditConcurrencyTests(TestCase):
         self.assertEqual((purchase.address, purchase.text), ('Арбат 2', 'молоко 2 л'))
 
 class DemoTests(TestCase):
+    def test_delivery_fee_form_saves_known_zero_and_demo_session_values(self):
+        client = Client()
+        page = client.get('/demo/')
+        left = page.context['basket_reviews'][0]['fees']
+        response = client.post('/demo/fees/', {
+            'store': 'lenta', 'signature': left['signature'], 'fee': ['0', '0', '0'],
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('fees_saved=left', response['Location'])
+        page = client.get(response['Location'])
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['basket_reviews'][0]['fees']['signature'], left['signature'])
+        self.assertTrue(page.context['basket_reviews'][0]['fees']['saved'])
+        self.assertContains(page, 'Расчётный итог:')
+        self.assertContains(page, 'value="0"', count=3)
+        self.assertEqual(client.session['delivery_fees:demo:lenta']['fees'], [0, 0, 0])
+        self.assertNotIn('delivery_fees:demo:vv', client.session)
+
+    def test_purchase_delivery_fees_stay_per_store_and_report_minimum_shortage(self):
+        client = Client()
+        post_home(client, 'Арбат 1', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        page = client.get(f'/purchases/{purchase.pk}/comparison/')
+        left = page.context['basket_reviews'][0]['fees']
+        response = client.post(f'/purchases/{purchase.pk}/comparison/fees/', {
+            'store': 'lenta', 'signature': left['signature'], 'revision': purchase.revision,
+            'fee': ['99', '49', '200'],
+        })
+        self.assertEqual(response.status_code, 302)
+        page = client.get(response['Location'])
+        fees = page.context['basket_reviews'][0]['fees']
+        self.assertTrue(fees['saved'])
+        self.assertEqual(fees['shortage'], '100 ₽')
+        self.assertIsNone(fees['total'])
+        self.assertNotIn('delivery_fees:demo:lenta', client.session)
+
     def test_static_demo_has_native_composition_reviews_for_both_baskets(self):
         page = Client().get('/demo/')
         self.assertEqual(page.status_code, 200)
@@ -483,7 +519,7 @@ class DemoTests(TestCase):
         self.assertContains(page, 'Вымышленная тестовая марка «Десяток»')
         self.assertContains(page, 'Фасовка</dt><dd>1 л')
         self.assertContains(page, 'Фасовка</dt><dd>10 шт')
-        self.assertContains(page, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
+        self.assertContains(page, 'Доставка, сборы и минимум неизвестны.')
         self.assertContains(page, 'только тестовые данные, без покупки и перехода к продавцу')
         self.assertNotContains(page, 'Купить')
 
@@ -564,7 +600,7 @@ class DemoTests(TestCase):
                 self.assertEqual(banana['right']['price'], price)
                 self.assertTrue(banana['focus'])
                 self.assertContains(result, 'Корзина ВкусВилл обновлена. Подобраны 5 из 5 позиций.')
-                self.assertContains(result, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
+                self.assertContains(result, 'Доставка, сборы и минимум неизвестны.')
                 self.assertContains(result, '<summary id="basket-action-right"', html=False)
                 self.assertContains(result, 'id="product-3" tabindex="-1" aria-describedby="store-lenta store-vv comparison-cost-scope"', html=False)
                 self.assertContains(result, 'data-updated-line="product-3"', html=False)
@@ -600,7 +636,7 @@ class DemoTests(TestCase):
         self.assertContains(page, 'Фасовка</dt><dd>Не указана в тестовых данных')
         self.assertNotContains(page, 'Вымышленная тестовая марка')
         self.assertContains(page, 'Не найдено')
-        self.assertContains(page, 'Доставка, сборы и минимум неизвестны и в сумму не включены.')
+        self.assertContains(page, 'Доставка, сборы и минимум неизвестны.')
         self.assertNotContains(page, 'Купить')
 
     def test_offer_details_use_only_known_matching_base_quantities(self):
