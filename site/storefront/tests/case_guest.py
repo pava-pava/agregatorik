@@ -739,6 +739,89 @@ class MainComparisonTests(TestCase):
         self.assertContains(page, 'Сравнить цены')
 
 
+class ComparisonRefreshTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        post_home(self.client, 'Тверская 13', 'молоко 1 л')
+        self.purchase = Purchase.objects.get()
+        self.url = f'/purchases/{self.purchase.pk}/comparison/refresh/'
+
+    def test_refresh_is_owner_and_revision_scoped_and_restores_filter(self):
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        self.assertContains(page, 'Обновить тестовое сравнение')
+        self.assertContains(page, 'comparison.js?v=3')
+        self.assertContains(page, f'data-comparison-url="/purchases/{self.purchase.pk}/comparison/"')
+        response = self.client.post(self.url, {'revision': self.purchase.revision, 'issues_only': '1'})
+        self.assertEqual(response.status_code, 302)
+        refreshed = self.client.get(response['Location'])
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertTrue(refreshed.context['issues_only'])
+        self.assertTrue(refreshed.context['restore_focus'])
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.revision, 1, 'refresh must not mutate the purchase')
+        self.assertEqual(self.purchase.text, 'молоко 1 л')
+        self.assertEqual(Client().post(self.url, {'revision': 1}).status_code, 404)
+
+    def test_stale_refresh_is_rejected(self):
+        stale = self.purchase.revision
+        post_home(self.client, 'Тверская 14', 'молоко 2 л')
+        response = self.client.post(self.url, {'revision': stale})
+        self.assertEqual(response.status_code, 409)
+        self.assertContains(response, 'изменился', status_code=409)
+
+    def test_refresh_form_enforces_csrf(self):
+        from re import search
+        client = self.client
+        client.handler.enforce_csrf_checks = True
+        page = client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        self.assertEqual(page.status_code, 200)
+        match = search(rb'name="csrfmiddlewaretoken" value="([^"]+)"', page.content)
+        self.assertIsNotNone(match)
+        token = match.group(1).decode()
+        self.assertEqual(client.post(self.url, {'revision': self.purchase.revision}).status_code, 403)
+        accepted = client.post(self.url, {'revision': self.purchase.revision, 'csrfmiddlewaretoken': token})
+        self.assertEqual(accepted.status_code, 302)
+
+    def test_open_line_edit_hides_refresh_and_offers_explicit_cancel(self):
+        line = self.purchase.lines.get(position=0)
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/?edit_line={line.pk}#edit-{line.pk}')
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'class="refresh-comparison"')
+        self.assertContains(page, 'Сначала сохраните правку или отмените её')
+        self.assertContains(page, 'Отменить редактирование')
+        self.assertContains(page, f'href="/purchases/{self.purchase.pk}/comparison/"')
+
+    def test_refresh_preserves_an_explicit_test_offer_selection(self):
+        from storefront.models import PurchaseOfferChoice
+        client = Client()
+        post_home(client, 'Тверская 13', 'молоко 1 л\nяйца 10 шт\nбананы 1 кг\nтворог 2 уп\nхлеб 1 уп')
+        purchase = Purchase.objects.get(pk=client.session['site_purchase'])
+        line = purchase.lines.get(position=4)
+        chosen = client.post(f'/purchases/{purchase.pk}/offers/choose/', {
+            'line_id': str(line.pk), 'store': 'vv', 'offer_key': 'test-bread', 'revision': purchase.revision,
+        })
+        self.assertEqual(chosen.status_code, 302)
+        purchase.refresh_from_db()
+        choice = PurchaseOfferChoice.objects.get(line=line, store='vv')
+        revision = purchase.revision
+        response = client.post(f'/purchases/{purchase.pk}/comparison/refresh/', {'revision': revision})
+        self.assertEqual(response.status_code, 302)
+        refreshed = client.get(response['Location'])
+        self.assertEqual(refreshed.context['vv']['selected'], 5)
+        self.assertContains(refreshed, 'Вымышленное тестовое предложение «Хлеб»')
+        self.assertEqual(PurchaseOfferChoice.objects.get(pk=choice.pk).revision, revision)
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.revision, revision)
+
+    def test_local_recalculation_programming_error_is_not_converted_to_http_response(self):
+        from unittest.mock import patch
+        with patch('storefront.views.for_list', side_effect=ValueError('synthetic local failure')):
+            with self.assertRaisesRegex(ValueError, 'synthetic local failure'):
+                self.client.get(f'/purchases/{self.purchase.pk}/comparison/?refresh_revision={self.purchase.revision}')
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.text, 'молоко 1 л')
+
+
 class TestOfferChoiceTests(TestCase):
     def setUp(self):
         self.client = Client()

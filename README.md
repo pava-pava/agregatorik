@@ -119,6 +119,7 @@ Set-Content -LiteralPath .local/miniapp-public-url.txt -Value "https://your-addr
 
 ```powershell
 python -W error -m unittest -q
+node --test tests/test_comparison_refresh.cjs tests/test_miniapp_client.cjs
 python -m research.report
 ```
 

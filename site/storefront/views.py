@@ -275,6 +275,14 @@ def demo(request):
 @require_GET
 def purchase_comparison(request, purchase_id):
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
+    requested_revision = request.GET.get("refresh_revision")
+    if requested_revision is not None:
+        try:
+            requested_revision = int(requested_revision)
+        except ValueError:
+            return HttpResponse(status=400)
+        if requested_revision != purchase.revision:
+            return HttpResponse("Список изменился. Откройте актуальную покупку и сравните её снова.", status=409)
     request.session["site_purchase"] = purchase.pk
     if not purchase.address.strip():
         request.session["demo_error"] = "Сначала сохраните адрес."
@@ -334,12 +342,35 @@ def purchase_comparison(request, purchase_id):
                        snapshot=hashlib.sha256(purchase.text.encode()).hexdigest(),
                        edit_available=bool(line_ids), updated_line=updated_line,
                        alternative_rows=alternative_rows, offer_revision=purchase.revision,
-                       updated_kind=updated_kind)
+                       updated_kind=updated_kind,
+                       issues_only=request.GET.get("issues_only") == "1",
+                       restore_focus=request.GET.get("return_focus") == "1")
+
+
+@require_POST
+def refresh_comparison(request, purchase_id):
+    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
+    try:
+        revision = int(request.POST.get("revision", ""))
+    except (TypeError, ValueError):
+        return HttpResponse("Обновите сравнение из актуальной страницы.", status=400)
+    if revision != purchase.revision:
+        return HttpResponse("Список или адрес изменился. Сравнение обновлено не было.", status=409)
+    if not purchase.address.strip():
+        return HttpResponse("Сначала сохраните адрес.", status=409)
+    try:
+        parse(purchase.text)
+    except ValueError:
+        return HttpResponse("Список изменился или содержит ошибку. Исправьте его перед сравнением.", status=409)
+    issues_only = "1" if request.POST.get("issues_only") == "1" else "0"
+    destination = reverse("purchase_comparison", kwargs={"purchase_id": purchase.pk})
+    return redirect(f"{destination}?refresh_revision={revision}&issues_only={issues_only}&return_focus=1")
 
 
 def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 edit_line="", line_feedback=None, snapshot="", edit_available=False,
-                updated_line="", alternative_rows=None, offer_revision=None, updated_kind=""):
+                updated_line="", alternative_rows=None, offer_revision=None, updated_kind="",
+                issues_only=False, restore_focus=False):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -442,7 +473,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     if edit_line:
         line = purchase.lines.get(pk=edit_line)
         line_feedback.setdefault("value", line.text)
-    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": summary(lenta), "vv": summary(vv), "unresolved_count": unresolved_count, "purchase": purchase, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind})
+    return render(request, "storefront/demo.html", {"common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": summary(lenta), "vv": summary(vv), "unresolved_count": unresolved_count, "purchase": purchase, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus})
 
 
 @require_POST
