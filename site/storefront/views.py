@@ -104,7 +104,7 @@ def _test_substitute(need, key, position, store):
     return {"name": f"{need.query.capitalize()} · вариант {suffix}", "cost": price, "packaging": pack}
 
 
-def _test_substitute_options(need, position, store="vv", bread_eligible=False):
+def _test_substitute_options(need, position, store="vv", bread_eligible=False, current_cost=None):
     keys = ("banana-a", "banana-b") if store == "vv" and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" else ("test-sub-0", "test-sub-1")
     result = []
     if store == "vv" and bread_eligible and need.query.casefold() == "хлеб" and need.amount == 1 and need.unit == "уп":
@@ -113,6 +113,11 @@ def _test_substitute_options(need, position, store="vv", bread_eligible=False):
     for key in keys:
         option = _test_substitute(need, key, position, store)
         result.append({"key": key, **option, "price": rub(option["cost"])})
+    if current_cost is not None:
+        for option in result:
+            delta = option["cost"] - current_cost
+            option["price_difference"] = (f"на {rub(abs(delta))} {'дешевле' if delta < 0 else 'дороже'}"
+                                           if delta else "та же цена")
     return result
 
 
@@ -513,7 +518,6 @@ def demo(request):
         focus_product = str(banana_pos + 1)
     substitute_position = int(active_position) if active_position else (int(updated_position) if updated_position.isdecimal() and int(updated_position) < len(needs) else -1)
     demo_offer_metadata = dict(DEMO_OFFER_METADATA)
-    options = {pos: {store: _test_substitute_options(need, pos, store, pos == len(needs) - 1) for store in ("lenta", "vv")} for pos, need in enumerate(needs)}
     selected_options = {store: choices[store] for store in ("lenta", "vv")}
     return render_demo(
         request, needs, lenta, vv,
@@ -521,7 +525,6 @@ def demo(request):
         focus_product=focus_product,
         substitute_line=str(substitute_position) if substitute_position >= 0 else "",
         substitute_store=active_store,
-        demo_substitute_options=options,
         demo_offer_choices=selected_options,
     )
 
@@ -688,7 +691,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 demo_banana_options=None, demo_banana_choice_open=False,
                 demo_banana_selected=None, focus_product="", focus_target="",
                 substitute_line="", substitute_store="", choice_options=None, demo_banana_key="",
-                demo_substitute_options=None, demo_offer_choices=None):
+                demo_offer_choices=None):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -747,6 +750,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         action = "edit" if offer_details["shortage"] or offer_details["quantity_problem"] else ""
         return {"name": offer.name, "brand": metadata.get("brand"),
                 "packaging": metadata.get("packaging"), **offer_details,
+                "cost": offer.cost,
                 "price": rub(offer.cost) if offer.cost is not None else None,
                 "problem": ". ".join(problems), "unresolved": bool(problems),
                 "availability_unknown": offer.stock is None, "action": action}
@@ -765,6 +769,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             and need.unit == "г"
         )
         position = i
+        right_substitutes = _test_substitute_options(need, i, "vv", i == len(needs) - 1, right.get("cost"))
+        left_substitutes = _test_substitute_options(need, i, "lenta", current_cost=left.get("cost"))
         selected_keys = ((choice_options or {}).get(line_id, {}) if purchase is not None else
                          {store: picks.get(str(position), "") for store, picks in (demo_offer_choices or {}).items()})
         left_selected_key = selected_keys.get("lenta", "")
@@ -773,15 +779,15 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                      "alternative": options, "left_alternative": left_options,
                      "substitute_open": bool(line_id and line_id == substitute_line),
                      "substitute_store": substitute_store,
-                     "substitute_options": _test_substitute_options(needs[i], i, "vv", i == len(needs) - 1),
-                     "left_substitute_options": _test_substitute_options(needs[i], i, "lenta"),
+                     "substitute_options": right_substitutes,
+                     "left_substitute_options": left_substitutes,
                      "demo_banana": banana_demo_row,
                      "position": position,
                      "demo_substitute": purchase is None,
                      "left_demo_substitute_open": purchase is None and str(position) == str(substitute_line) and substitute_store == "lenta",
                      "right_demo_substitute_open": purchase is None and str(position) == str(substitute_line) and substitute_store == "vv",
-                     "left_demo_substitute_options": (demo_substitute_options or {}).get(position, {}).get("lenta", []),
-                     "right_demo_substitute_options": (demo_substitute_options or {}).get(position, {}).get("vv", []),
+                     "left_demo_substitute_options": left_substitutes,
+                     "right_demo_substitute_options": right_substitutes,
                      "left_demo_selected_key": left_selected_key,
                      "right_demo_selected_key": right_selected_key,
                      "banana_choice_open": banana_demo_row and demo_banana_choice_open,
@@ -831,9 +837,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             position = row["id"] - 1
             line_id = line_ids[position] if line_ids and position < len(line_ids) else ""
             selected_key = (choice_options or {}).get(line_id, {}).get(store_key, "") if line_id else ""
-            options = ((demo_substitute_options or {}).get(position, {}).get(store_key, [])
-                       if purchase is None else
-                       _test_substitute_options(needs[position], position, store_key, position == len(needs) - 1))
+            options = row["left_substitute_options" if side == "left" else "substitute_options"]
             action = offer_details.get("action") != "retry"
             picker = {
                 "demo_substitute": purchase is None and action,
