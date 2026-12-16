@@ -6,9 +6,13 @@
   <title>Сравнение корзин | Agregatorik</title>
   <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=24">
   <script src="{% static 'storefront/comparison.js' %}?v=8" defer></script>
+  <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=1">
+  <script defer src="{% static 'storefront/signin.js' %}?v=1"></script>
 </head>
 <body>
-  <header class="container"><a class="brand-home" href="{% url 'home' %}"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span></a><span class="city">Москва</span></header>
+  <header class="container"><a class="brand-home" href="{% url 'home' %}"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span></a><span class="city">Москва</span>
+    {% include "storefront/_demo_signin.html" %}
+  </header>
   <main class="container demo-page"><div class="demo-content"{% if focus_target %} data-updated-line="{{ focus_target }}"{% elif focus_product %} data-updated-line="product-{{ focus_product }}"{% elif updated_line %} data-updated-line="product-{{ updated_line }}"{% endif %}{% if restore_focus %} data-restore-focus="{{ issues_only|yesno:'issues-filter,comparison-title' }}"{% endif %}>
     <a class="demo-back" href="{% url 'home' %}">К моему списку</a>
     <h1 id="comparison-title" tabindex="-1"{% if announce_result and restore_focus %} aria-describedby="store-lenta store-vv comparison-cost-scope"{% endif %}>Сравнение корзин</h1>

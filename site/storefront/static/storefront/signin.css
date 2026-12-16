@@ -1,0 +1,28 @@
+.demo-signin-trigger {
+  min-height: 44px;
+  padding-inline: var(--space-sm);
+  white-space: nowrap;
+}
+
+.demo-signin {
+  box-sizing: border-box;
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  padding: var(--space-lg);
+  color: var(--color-ink);
+  background: var(--color-paper);
+}
+
+.demo-signin::backdrop { background: #13251f66; }
+.demo-signin-form { display: grid; gap: var(--space-xs); }
+.demo-signin-form h2, .demo-signin-form p { margin: 0; }
+.demo-signin-form label { margin-top: var(--space-xs); font-weight: 600; }
+.demo-signin-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-sm); }
+.demo-signin-error { color: var(--color-error); }
+
+@media (max-width: 24rem) {
+  header:has(.demo-signin-trigger) .brand-home { flex-shrink: 0; }
+  .demo-signin-trigger { padding-inline: var(--space-xs); font-size: var(--text-sm); }
+}
