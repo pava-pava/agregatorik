@@ -5,6 +5,14 @@ const deleteDialog = document.getElementById("delete-address-confirm");
 const catalogDialog = document.getElementById("catalog-dialog");
 const catalogSearch = document.getElementById("catalog-search");
 const catalogStores = [...document.querySelectorAll("[data-catalog-store]")];
+const demoPairs = document.getElementById("demo-catalog-pairs");
+const demoResults = Object.fromEntries(catalogStores.map((section) => [section.dataset.catalogStore, {
+  state: "idle",
+  items: [],
+  products: [...section.querySelectorAll("[data-catalog-product]")].map((node) => ({
+    node, name: node.dataset.name, pack: node.dataset.pack,
+  })),
+}]));
 const purchaseEditor = document.getElementById("purchase-editor");
 const catalogChoices = [];
 let catalogCategory = "all";
@@ -20,29 +28,32 @@ function searchCatalogStore(section, request, retry = false) {
   const store = section.dataset.catalogStore;
   const status = section.querySelector("[data-catalog-status]");
   const retryButton = section.querySelector("[data-catalog-retry]");
-  const products = [...section.querySelectorAll("[data-catalog-product]")];
+  const result = demoResults[store];
   const query = searchText(catalogSearch.value);
   const category = catalogCategory;
   status.textContent = "Ищем…";
   retryButton.hidden = true;
-  for (const product of products) product.hidden = true;
+  result.state = "pending";
+  result.items = [];
+  CatalogPairs.render(demoPairs, demoResults);
 
   window.setTimeout(() => {
     if (request !== catalogRequest) return;
     if (query === "сбой" && store === "lenta" && !retry) {
       status.textContent = "Не удалось загрузить товары.";
       retryButton.hidden = false;
+      result.state = "error";
+      CatalogPairs.render(demoPairs, demoResults);
       return;
     }
     const terms = (query === "сбой" ? "молоко" : query).split(/\s+/).filter(Boolean);
-    let count = 0;
-    for (const product of products) {
-      const match = (category === "all" || product.dataset.category === category)
-        && terms.every((term) => searchText(product.dataset.search).includes(term));
-      product.hidden = !match;
-      if (match) count += 1;
-    }
+    result.items = result.products.filter(({node}) => (category === "all" || node.dataset.category === category)
+      && terms.every((term) => searchText(node.dataset.search).includes(term)));
+    for (const {node} of result.items) node.hidden = false;
+    result.state = "ready";
+    const count = result.items.length;
     status.textContent = count ? `Найдено: ${count}` : "Ничего не найдено.";
+    CatalogPairs.render(demoPairs, demoResults);
   }, store === "lenta" ? 350 : 150);
 }
 
@@ -72,7 +83,7 @@ document.querySelectorAll("[data-catalog-category]").forEach((button) => button.
 document.querySelectorAll("[data-add-product]").forEach((button) => button.addEventListener("click", () => {
   const status = button.closest("[data-catalog-product]").querySelector("[data-product-add-status]");
   const line = button.dataset.addProduct;
-  const store = button.closest("[data-catalog-store]").dataset.catalogStore;
+  const store = button.closest("[data-pair-store]").dataset.pairStore;
   const entries = listLines();
   let index = entries.findIndex((entry) => searchText(entry) === searchText(line));
   if (index < 0) {

@@ -7,9 +7,10 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=27">
-  <script defer src="{% static 'storefront/shopping.js' %}?v=13"></script>
-  <script defer src="{% static 'storefront/live-catalog.js' %}?v=2"></script>
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=28">
+  <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=1"></script>
+  <script defer src="{% static 'storefront/shopping.js' %}?v=14"></script>
+  <script defer src="{% static 'storefront/live-catalog.js' %}?v=3"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=1">
   <script defer src="{% static 'storefront/signin.js' %}?v=1"></script>
 </head>
@@ -176,7 +177,7 @@
         <p data-catalog-status role="status"></p>
         <button type="button" data-catalog-retry hidden>Повторить</button>
         {% for item in store.items %}
-        <article class="catalog-product" data-catalog-product data-category="{{ item.category }}" data-search="{{ item.name }} {{ item.pack }} {{ item.keywords }}">
+        <article class="catalog-product" data-catalog-product data-category="{{ item.category }}" data-name="{{ item.name }}" data-pack="{{ item.pack }}" data-search="{{ item.name }} {{ item.pack }} {{ item.keywords }}" hidden>
           <span class="catalog-product-image catalog-product-image--{{ item.id }}" aria-hidden="true"></span>
           <div class="catalog-product-info">
             <h4>{{ item.name }}</h4><p>{{ item.pack }}</p><strong>{{ item.price }}</strong>
@@ -189,6 +190,7 @@
       </section>
       {% endfor %}
     </div>
+    <div id="demo-catalog-pairs" class="catalog-pairs"></div>
     </div>
     <section id="live-catalog-panel" aria-label="Живой поиск" hidden>
       <form id="live-catalog-form">
@@ -205,15 +207,14 @@
           <p data-live-address hidden></p>
           <p data-live-status role="status"></p>
           <button type="button" data-live-retry aria-label="Повторить поиск в Ленте" hidden>Повторить</button>
-          <div data-live-results class="live-catalog-results"></div>
         </section>
         <section class="live-catalog-store" data-live-store="vv" data-endpoint="{% url 'vkusvill_catalog_search' %}" aria-labelledby="live-vv-title">
           <h3 id="live-vv-title">Общий каталог ВкусВилла</h3>
           <p data-live-status role="status"></p>
           <button type="button" data-live-retry aria-label="Повторить поиск во ВкусВилле" hidden>Повторить</button>
-          <div data-live-results class="live-catalog-results"></div>
         </section>
       </div>
+      <div id="live-catalog-pairs" class="catalog-pairs live-catalog-results"></div>
     </section>
   </dialog>
 

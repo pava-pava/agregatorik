@@ -50,6 +50,13 @@ def _catalog_price(value):
     return f"{value:,.2f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",") + " ₽"
 
 
+def _include_barcode(item, source):
+    value = source.get("ean") or source.get("barcode")
+    if type(value) in (str, int) and re.fullmatch(r"(?:[0-9]{8}|[0-9]{12,14})", str(value)):
+        item["ean"] = str(value)
+    return item
+
+
 def search_public_lenta(query, address):
     """Use a fresh resolution for the public, address-scoped product search."""
     client = Client(LENTA)
@@ -88,8 +95,10 @@ def search_public_lenta(query, address):
         if row.get("priceType") == "promo":
             regular = _catalog_price(row.get("priceRegular"))
             condition = f"Акция. Обычная цена {regular}" if regular else "Акционная цена"
-        items.append({"id": product_id, "name": name, "pack": _catalog_text(row.get("package"), 80),
-                      "price": _catalog_price(row.get("price")), "condition": condition, "stock": stock})
+        items.append(_include_barcode({
+            "id": product_id, "name": name, "pack": _catalog_text(row.get("package"), 80),
+            "price": _catalog_price(row.get("price")), "condition": condition, "stock": stock,
+        }, row))
     if rows and not items:
         raise StoreError("Некорректные карточки каталога")
     return {"items": items, "address": _catalog_text(resolved, 250), "store_id": store_id}
@@ -124,8 +133,10 @@ def search_public_vkusvill(query):
             value, unit = weight.get("value"), weight.get("unit")
             if _positive_number(value) and unit in ("кг", "г", "л", "мл"):
                 pack = f"Вес или объём по каталогу: {value:g} {unit}".replace(".", ",")
-        items.append({"id": product_id, "name": name, "pack": pack, "price": price_label,
-                      "condition": _catalog_text(price.get("discount_info"), 240)})
+        items.append(_include_barcode({
+            "id": product_id, "name": name, "pack": pack, "price": price_label,
+            "condition": _catalog_text(price.get("discount_info"), 240),
+        }, row))
     if rows and not items:
         raise StoreError("Некорректные карточки каталога")
     return items

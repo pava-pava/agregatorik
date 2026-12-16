@@ -7,16 +7,19 @@
   const livePanel = document.getElementById("live-catalog-panel");
   const form = document.getElementById("live-catalog-form");
   const input = document.getElementById("live-catalog-query");
-  const sections = [...livePanel.querySelectorAll("[data-live-store]")].map((element) => ({
+  const pairs = document.getElementById("live-catalog-pairs");
+  const sections = Object.fromEntries([...livePanel.querySelectorAll("[data-live-store]")].map((element) => [element.dataset.liveStore, {
     store: element.dataset.liveStore,
     endpoint: element.dataset.endpoint,
     address: element.querySelector("[data-live-address]"),
     status: element.querySelector("[data-live-status]"),
-    results: element.querySelector("[data-live-results]"),
+    items: [],
+    state: "idle",
     retry: element.querySelector("[data-live-retry]"),
     sequence: 0,
-  }));
-  const lenta = sections.find((section) => section.store === "lenta");
+  }]));
+  const storeSections = Object.values(sections);
+  const lenta = sections.lenta;
   const addressInput = editor.elements.namedItem("address");
   const editorVersion = () => ["purchase_id", "revision", "text"]
     .map((field) => editor.elements.namedItem(field).value).join("\u0000");
@@ -24,7 +27,8 @@
 
   function resetSection(section) {
     section.sequence += 1;
-    section.results.replaceChildren();
+    section.items = [];
+    section.state = "idle";
     section.status.textContent = "";
     section.retry.hidden = true;
     if (section.address) {
@@ -35,7 +39,8 @@
 
   function resetAll() {
     submittedQuery = "";
-    sections.forEach(resetSection);
+    storeSections.forEach(resetSection);
+    CatalogPairs.render(pairs, sections);
   }
 
   function setMode(live) {
@@ -77,6 +82,7 @@
     const address = isLenta ? addressInput.value.trim() : "";
     if (isLenta && !address) {
       section.status.textContent = "Укажите московский адрес доставки в списке.";
+      CatalogPairs.render(pairs, sections);
       return;
     }
     const isCurrent = () => sequence === section.sequence && dialog.open && !livePanel.hidden
@@ -89,22 +95,30 @@
     }
     if (isLenta) body.set("address", address);
     section.status.textContent = "Ищем…";
+    section.state = "pending";
+    CatalogPairs.render(pairs, sections);
 
     try {
       const response = await fetch(section.endpoint, {method: "POST", body});
       if (!isCurrent()) return;
       if (response.status === 409) {
         section.status.textContent = "Список изменился. Откройте актуальный список и повторите поиск.";
+        section.state = "error";
+        CatalogPairs.render(pairs, sections);
         return;
       }
       if (response.status === 422) {
         section.status.textContent = "Лента не подтвердила магазин. Проверьте адрес доставки в списке.";
+        section.state = "error";
+        CatalogPairs.render(pairs, sections);
         return;
       }
       if (!response.ok) throw new Error("Запрос завершился ошибкой");
       const result = await response.json();
       if (!isCurrent()) return;
-      section.results.replaceChildren(...result.items.map((item) => productCard(item, section.store)));
+      section.items = result.items.map((item) => ({...item, node: productCard(item, section.store)}));
+      section.state = "ready";
+      CatalogPairs.render(pairs, sections);
       if (isLenta) {
         section.address.textContent = `Поиск по адресу: ${result.address}`;
         section.address.hidden = false;
@@ -114,6 +128,8 @@
       if (!isCurrent()) return;
       section.status.textContent = "Не удалось загрузить каталог.";
       section.retry.hidden = false;
+      section.state = "error";
+      CatalogPairs.render(pairs, sections);
     }
   }
 
@@ -132,9 +148,9 @@
       input.focus();
       return;
     }
-    for (const section of sections) searchSection(section, submittedQuery);
+    for (const section of storeSections) searchSection(section, submittedQuery);
   });
-  for (const section of sections) {
+  for (const section of storeSections) {
     section.retry.addEventListener("click", () => searchSection(section, submittedQuery));
   }
   input.addEventListener("input", resetAll);
@@ -144,6 +160,7 @@
       return;
     }
     resetSection(lenta);
+    CatalogPairs.render(pairs, sections);
     if (!dialog.open || livePanel.hidden || !submittedQuery) return;
     const sequence = lenta.sequence;
     window.setTimeout(() => {
