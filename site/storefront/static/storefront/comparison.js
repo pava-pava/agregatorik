@@ -78,6 +78,37 @@
     });
   });
 
+  document.querySelectorAll('.purchase-substitute-form').forEach((form) => {
+    const more = form.querySelector('[data-substitute-more]');
+    const search = form.querySelector('[data-substitute-search]');
+    const query = form.querySelector('[data-substitute-query]');
+    const empty = form.querySelector('[data-substitute-empty]');
+    const confirm = form.querySelector('button[type="submit"]');
+    const options = [...form.querySelectorAll('[data-substitute-option]')];
+    if (!more || !search || !query) return;
+    const update = () => {
+      const expanded = !search.hidden;
+      more.hidden = expanded;
+      const term = query.value.trim().toLocaleLowerCase('ru');
+      let count = 0;
+      options.forEach((option, index) => {
+        const visible = (expanded || index < 4) && (!term || option.dataset.name.includes(term));
+        option.hidden = !visible;
+        const radio = option.querySelector('input[type="radio"]');
+        if (radio) radio.disabled = !visible;
+        if (!visible && radio) radio.checked = false;
+        if (visible) count += 1;
+      });
+      if (empty) empty.hidden = !term || count > 0;
+      if (confirm) confirm.disabled = count === 0;
+    };
+    more.addEventListener('click', () => { search.hidden = false; update(); query.focus(); });
+    query.addEventListener('input', update);
+    query.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
+    form.addEventListener('reset', () => queueMicrotask(() => { query.value = ''; search.hidden = true; update(); }));
+    update();
+  });
+
   document.querySelectorAll('.purchase-substitute-cancel').forEach((link) => {
     link.addEventListener('click', (event) => {
       const details = link.closest('.substitute-entry');

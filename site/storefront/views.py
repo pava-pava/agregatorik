@@ -93,19 +93,20 @@ def _test_substitute(need, key, position, store):
     if key in ("banana-a", "banana-b") and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г":
         option = DEMO_BANANA_CHOICES[key]
         return {"name": option["name"], "cost": option["cost"], "packaging": option["packaging"]}
-    if key not in ("test-sub-0", "test-sub-1"):
+    if key not in tuple(f"test-sub-{i}" for i in range(6)):
         return None
-    if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" and store == "vv":
+    if key in ("test-sub-0", "test-sub-1") and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" and store == "vv":
         return _test_substitute(need, ("banana-a", "banana-b")[int(key[-1])], position, store)
     from agregatorik.model import size
     pack = size(need.amount, need.unit)
-    suffix = "А" if key.endswith("0") else "Б"
-    price = (18000 + position * 7000) if key.endswith("0") else (22000 + position * 7000)
+    index = int(key.removeprefix("test-sub-"))
+    suffix = chr(ord("А") + index)
+    price = (18000 + position * 7000) + (0, 4000, 7500, 10000, 12500, 15000)[index]
     return {"name": f"{need.query.capitalize()} · вариант {suffix}", "cost": price, "packaging": pack}
 
 
 def _test_substitute_options(need, position, store="vv", bread_eligible=False, current_cost=None):
-    keys = ("banana-a", "banana-b") if store == "vv" and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" else ("test-sub-0", "test-sub-1")
+    keys = ("banana-a", "banana-b", "test-sub-2", "test-sub-3", "test-sub-4", "test-sub-5") if store == "vv" and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" else tuple(f"test-sub-{i}" for i in range(6))
     result = []
     if store == "vv" and bread_eligible and need.query.casefold() == "хлеб" and need.amount == 1 and need.unit == "уп":
         option = _test_substitute(need, "test-bread", position, store)
