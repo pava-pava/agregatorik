@@ -8,14 +8,16 @@ from difflib import SequenceMatcher
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub
+from agregatorik.stores import StoreError
 from .catalog import CATEGORIES, catalog_offer, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
+from .services.live_search import search_public_vkusvill
 
 
 def _fee_key(purchase, store):
@@ -261,6 +263,34 @@ def validate_purchase_input(address, text):
 @require_GET
 def health(request):
     return HttpResponse("ok", content_type="text/plain")
+
+
+@require_POST
+def vkusvill_catalog_search(request):
+    query = " ".join(request.POST.get("q", "").split())
+    if not query or len(query) > 160:
+        return JsonResponse({"error": "Введите запрос до 160 символов."}, status=400)
+
+    purchase_id = request.POST.get("purchase_id", "")
+    revision = request.POST.get("revision", "")
+    if purchase_id or revision:
+        if any(not value.isascii() or not value.isdecimal() or len(value) > 18
+               for value in (purchase_id, revision)):
+            return JsonResponse({"error": "Некорректная версия списка."}, status=400)
+        purchase_version = Purchase.objects.filter(pk=int(purchase_id), owner=owner(request),
+                                                   revision=int(revision))
+        if not purchase_version.exists():
+            return JsonResponse({"error": "Список изменился."}, status=409)
+    else:
+        purchase_version = None
+
+    try:
+        items = search_public_vkusvill(query)
+    except StoreError:
+        return JsonResponse({"error": "Не удалось загрузить каталог ВкусВилла."}, status=502)
+    if purchase_version is not None and not purchase_version.exists():
+        return JsonResponse({"error": "Список изменился."}, status=409)
+    return JsonResponse({"items": items})
 
 
 def home(request):

@@ -7,8 +7,9 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=25">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=26">
   <script defer src="{% static 'storefront/shopping.js' %}?v=13"></script>
+  <script defer src="{% static 'storefront/live-catalog.js' %}?v=1"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=1">
   <script defer src="{% static 'storefront/signin.js' %}?v=1"></script>
 </head>
@@ -160,6 +161,11 @@
   </dialog>
   <dialog id="catalog-dialog" data-dismiss-on-backdrop aria-labelledby="catalog-title" aria-describedby="catalog-note">
     <div class="catalog-heading"><h2 id="catalog-title">Найти товар</h2><button type="button" id="catalog-close">Закрыть</button></div>
+    <div class="catalog-modes" role="group" aria-label="Источник товаров">
+      <button type="button" id="demo-catalog-open" aria-pressed="true">Демо</button>
+      <button type="button" id="vv-catalog-open" aria-pressed="false">Общий каталог ВкусВилла</button>
+    </div>
+    <div id="demo-catalog-panel">
     <p id="catalog-note">Демонстрационный каталог. Цены вымышлены.</p>
     <label for="catalog-search">Поиск по названию</label><input id="catalog-search" type="search" autocomplete="off" placeholder="Например, молоко">
     <div class="catalog-categories" role="group" aria-label="Быстрые категории">{% for key, label in catalog_categories %}<button type="button" data-catalog-category="{{ key }}" aria-pressed="{% if key == 'all' %}true{% else %}false{% endif %}">{{ label }}</button>{% endfor %}</div>
@@ -183,6 +189,20 @@
       </section>
       {% endfor %}
     </div>
+    </div>
+    <section id="vv-catalog-panel" aria-label="Общий каталог ВкусВилла" hidden>
+      <form id="vv-catalog-form" action="{% url 'vkusvill_catalog_search' %}" method="post">
+        {% csrf_token %}
+        <label for="vv-catalog-query">Поиск по названию</label>
+        <div class="live-catalog-query">
+          <input id="vv-catalog-query" name="q" type="search" autocomplete="off" maxlength="160" placeholder="Например, молоко" required>
+          <button type="submit">Найти</button>
+        </div>
+      </form>
+      <p id="vv-catalog-status" role="status"></p>
+      <button type="button" id="vv-catalog-retry" hidden>Повторить</button>
+      <div id="vv-catalog-results" class="live-catalog-results"></div>
+    </section>
   </dialog>
 
   <footer class="container">Agregatorik. Локальная версия в разработке</footer>

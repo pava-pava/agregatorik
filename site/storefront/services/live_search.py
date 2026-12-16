@@ -5,10 +5,13 @@ Each call owns a fresh Market so Lenta's resolved store cannot leak across reque
 """
 
 from dataclasses import dataclass
+from html import unescape
+from math import isfinite
+import re
 
 from agregatorik.model import Basket, Need, parse
 from agregatorik.service import Market
-from agregatorik.stores import LENTA, VV
+from agregatorik.stores import Client, LENTA, StoreError, VV
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,55 @@ class LiveStoreSearchResult:
     basket: Basket
     resolved_address: str | None = None
     store_id: str | int | None = None
+
+
+_PACK_IN_NAME = re.compile(r"\d\s*(?:кг|г|мл|л|шт)\b", re.IGNORECASE)
+
+
+def _catalog_text(value, limit):
+    return " ".join(unescape(value).split())[:limit] if isinstance(value, str) else ""
+
+
+def _positive_number(value):
+    return type(value) in (int, float) and 0 < value < 1_000_000_000 and isfinite(value)
+
+
+def search_public_vkusvill(query):
+    """Return display fields from the public product search, before basket matching."""
+    try:
+        rows = Client(VV).search(query)
+    except (KeyError, TypeError) as exc:
+        raise StoreError("Некорректный ответ каталога") from exc
+    if not isinstance(rows, list):
+        raise StoreError("Некорректный ответ каталога")
+
+    items = []
+    for row in rows[:10]:
+        if not isinstance(row, dict):
+            continue
+        product_id = row.get("id")
+        name = _catalog_text(row.get("name"), 240)
+        if type(product_id) is not int or product_id <= 0 or not name:
+            continue
+        price = row.get("price")
+        price = price if isinstance(price, dict) else {}
+        current = price.get("current")
+        price_label = ""
+        if price.get("currency") == "RUB" and _positive_number(current):
+            price_label = f"{current:,.2f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",") + " ₽"
+            if row.get("unit") == "кг":
+                price_label += "/кг"
+        weight = row.get("weight")
+        pack = ""
+        if isinstance(weight, dict) and not _PACK_IN_NAME.search(name):
+            value, unit = weight.get("value"), weight.get("unit")
+            if _positive_number(value) and unit in ("кг", "г", "л", "мл"):
+                pack = f"Вес или объём по каталогу: {value:g} {unit}".replace(".", ",")
+        items.append({"id": product_id, "name": name, "pack": pack, "price": price_label,
+                      "condition": _catalog_text(price.get("discount_info"), 240)})
+    if rows and not items:
+        raise StoreError("Некорректные карточки каталога")
+    return items
 
 
 def search_store(text: str, store: str, *, address=None, market_factory=None) -> LiveStoreSearchResult:
