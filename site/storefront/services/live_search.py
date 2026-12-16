@@ -29,6 +29,11 @@ class LiveStoreSearchResult:
 
 
 _PACK_IN_NAME = re.compile(r"\d\s*(?:кг|г|мл|л|шт)\b", re.IGNORECASE)
+_MOSCOW = re.compile(r"\bмосква\b", re.IGNORECASE)
+
+
+class LentaAddressError(ValueError):
+    """Lenta did not confirm a store for the Moscow address."""
 
 
 def _catalog_text(value, limit):
@@ -37,6 +42,57 @@ def _catalog_text(value, limit):
 
 def _positive_number(value):
     return type(value) in (int, float) and 0 < value < 1_000_000_000 and isfinite(value)
+
+
+def _catalog_price(value):
+    if not _positive_number(value):
+        return ""
+    return f"{value:,.2f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",") + " ₽"
+
+
+def search_public_lenta(query, address):
+    """Use a fresh resolution for the public, address-scoped product search."""
+    client = Client(LENTA)
+    if not _MOSCOW.search(address):
+        address = f"Москва, {address}"
+    try:
+        store_id, resolved = client.resolve(address)
+    except StoreError as exc:
+        if str(exc) in ("для этого адреса не найден продуктовый магазин",
+                        "не удалось подтвердить точку магазина"):
+            raise LentaAddressError from exc
+        raise
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise StoreError("Некорректный ответ при поиске магазина") from exc
+    if not isinstance(resolved, str) or not _MOSCOW.search(resolved):
+        raise LentaAddressError
+
+    try:
+        rows = client.search(query, store_id)
+    except (KeyError, TypeError) as exc:
+        raise StoreError("Некорректный ответ каталога") from exc
+    if not isinstance(rows, list):
+        raise StoreError("Некорректный ответ каталога")
+    items = []
+    for row in rows[:10]:
+        if not isinstance(row, dict):
+            continue
+        product_id = row.get("id")
+        name = _catalog_text(row.get("name"), 240)
+        if type(product_id) is not int or product_id <= 0 or not name:
+            continue
+        stock = row.get("stock")
+        if type(stock) not in (int, float) or not (stock == 0 or _positive_number(stock)):
+            stock = None
+        condition = ""
+        if row.get("priceType") == "promo":
+            regular = _catalog_price(row.get("priceRegular"))
+            condition = f"Акция. Обычная цена {regular}" if regular else "Акционная цена"
+        items.append({"id": product_id, "name": name, "pack": _catalog_text(row.get("package"), 80),
+                      "price": _catalog_price(row.get("price")), "condition": condition, "stock": stock})
+    if rows and not items:
+        raise StoreError("Некорректные карточки каталога")
+    return {"items": items, "address": _catalog_text(resolved, 250), "store_id": store_id}
 
 
 def search_public_vkusvill(query):
@@ -59,11 +115,9 @@ def search_public_vkusvill(query):
         price = row.get("price")
         price = price if isinstance(price, dict) else {}
         current = price.get("current")
-        price_label = ""
-        if price.get("currency") == "RUB" and _positive_number(current):
-            price_label = f"{current:,.2f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",") + " ₽"
-            if row.get("unit") == "кг":
-                price_label += "/кг"
+        price_label = _catalog_price(current) if price.get("currency") == "RUB" else ""
+        if price_label and row.get("unit") == "кг":
+            price_label += "/кг"
         weight = row.get("weight")
         pack = ""
         if isinstance(weight, dict) and not _PACK_IN_NAME.search(name):

@@ -17,7 +17,7 @@ from agregatorik.stores import StoreError
 from .catalog import CATEGORIES, catalog_offer, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
-from .services.live_search import search_public_vkusvill
+from .services.live_search import LentaAddressError, search_public_lenta, search_public_vkusvill
 
 
 def _fee_key(purchase, store):
@@ -266,7 +266,7 @@ def health(request):
 
 
 @require_POST
-def vkusvill_catalog_search(request):
+def public_catalog_search(request, store):
     query = " ".join(request.POST.get("q", "").split())
     if not query or len(query) > 160:
         return JsonResponse({"error": "Введите запрос до 160 символов."}, status=400)
@@ -284,13 +284,18 @@ def vkusvill_catalog_search(request):
     else:
         purchase_version = None
 
+    address = " ".join(request.POST.get("address", "").split()) if store == "lenta" else ""
+    if store == "lenta" and (not address or len(address) > 200):
+        return JsonResponse({"error": "Укажите московский адрес доставки в списке."}, status=422)
     try:
-        items = search_public_vkusvill(query)
+        result = search_public_lenta(query, address) if store == "lenta" else {"items": search_public_vkusvill(query)}
+    except LentaAddressError:
+        return JsonResponse({"error": "Лента не подтвердила магазин по этому адресу."}, status=422)
     except StoreError:
-        return JsonResponse({"error": "Не удалось загрузить каталог ВкусВилла."}, status=502)
+        return JsonResponse({"error": "Не удалось загрузить каталог."}, status=502)
     if purchase_version is not None and not purchase_version.exists():
         return JsonResponse({"error": "Список изменился."}, status=409)
-    return JsonResponse({"items": items})
+    return JsonResponse(result)
 
 
 def home(request):

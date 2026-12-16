@@ -2,111 +2,154 @@
   const dialog = document.getElementById("catalog-dialog");
   const editor = document.getElementById("purchase-editor");
   const demoButton = document.getElementById("demo-catalog-open");
-  const liveButton = document.getElementById("vv-catalog-open");
+  const liveButton = document.getElementById("live-catalog-open");
   const demoPanel = document.getElementById("demo-catalog-panel");
-  const livePanel = document.getElementById("vv-catalog-panel");
-  const form = document.getElementById("vv-catalog-form");
-  const query = document.getElementById("vv-catalog-query");
-  const status = document.getElementById("vv-catalog-status");
-  const results = document.getElementById("vv-catalog-results");
-  const retry = document.getElementById("vv-catalog-retry");
-  let latestRequest = 0;
+  const livePanel = document.getElementById("live-catalog-panel");
+  const form = document.getElementById("live-catalog-form");
+  const input = document.getElementById("live-catalog-query");
+  const sections = [...livePanel.querySelectorAll("[data-live-store]")].map((element) => ({
+    store: element.dataset.liveStore,
+    endpoint: element.dataset.endpoint,
+    address: element.querySelector("[data-live-address]"),
+    status: element.querySelector("[data-live-status]"),
+    results: element.querySelector("[data-live-results]"),
+    retry: element.querySelector("[data-live-retry]"),
+    sequence: 0,
+  }));
+  const lenta = sections.find((section) => section.store === "lenta");
+  const addressInput = editor.elements.namedItem("address");
+  const editorVersion = () => ["purchase_id", "revision", "text"]
+    .map((field) => editor.elements.namedItem(field).value).join("\u0000");
+  let submittedQuery = "";
 
-  function resetResults() {
-    latestRequest += 1;
-    results.replaceChildren();
-    status.textContent = "";
-    retry.hidden = true;
+  function resetSection(section) {
+    section.sequence += 1;
+    section.results.replaceChildren();
+    section.status.textContent = "";
+    section.retry.hidden = true;
+    if (section.address) {
+      section.address.textContent = addressInput.value.trim();
+      section.address.hidden = !section.address.textContent;
+    }
+  }
+
+  function resetAll() {
+    submittedQuery = "";
+    sections.forEach(resetSection);
   }
 
   function setMode(live) {
-    resetResults();
+    resetAll();
     demoPanel.hidden = live;
     livePanel.hidden = !live;
     demoButton.setAttribute("aria-pressed", String(!live));
     liveButton.setAttribute("aria-pressed", String(live));
     if (live) dialog.removeAttribute("aria-describedby");
     else dialog.setAttribute("aria-describedby", "catalog-note");
-    (live ? query : document.getElementById("catalog-search")).focus();
+    (live ? input : document.getElementById("catalog-search")).focus();
   }
 
-  function productCard(item) {
+  function productCard(item, store) {
     const card = document.createElement("article");
     card.dataset.productId = item.id;
-    const name = document.createElement("h3");
-    name.textContent = item.name;
-    card.append(name);
-    if (item.pack) {
-      const pack = document.createElement("p");
-      pack.textContent = item.pack;
-      card.append(pack);
+    function append(tag, text) {
+      const field = document.createElement(tag);
+      field.textContent = text;
+      card.append(field);
     }
-    const price = document.createElement("strong");
-    price.textContent = item.price || "Цена не подтверждена";
-    card.append(price);
-    if (item.condition) {
-      const condition = document.createElement("p");
-      condition.textContent = item.condition;
-      card.append(condition);
+    append("h4", item.name);
+    if (item.pack) append("p", item.pack);
+    append("strong", item.price || "Цена не подтверждена");
+    if (item.condition) append("p", item.condition);
+    let availability = "Наличие по адресу неизвестно";
+    if (store === "lenta" && item.stock != null) {
+      availability = item.stock === 0 ? "Нет в наличии" : `Остаток по каталогу: ${item.stock}`;
     }
-    const availability = document.createElement("p");
-    availability.textContent = "Наличие по адресу неизвестно";
-    card.append(availability);
+    append("p", availability);
     return card;
   }
 
-  const editorVersion = () => ["purchase_id", "revision", "text", "address"]
-    .map((field) => editor.elements.namedItem(field).value).join("\u0000");
-
-  async function search() {
-    resetResults();
-    const term = query.value.trim();
-    if (!term) {
-      status.textContent = "Введите название товара.";
-      query.focus();
+  async function searchSection(section, term) {
+    resetSection(section);
+    const sequence = section.sequence;
+    const version = editorVersion();
+    const isLenta = section.store === "lenta";
+    const address = isLenta ? addressInput.value.trim() : "";
+    if (isLenta && !address) {
+      section.status.textContent = "Укажите московский адрес доставки в списке.";
       return;
     }
-    const requestId = latestRequest;
-    const version = editorVersion();
-    const isCurrent = () => requestId === latestRequest && dialog.open && !livePanel.hidden
-      && query.value.trim() === term && editorVersion() === version;
+    const isCurrent = () => sequence === section.sequence && dialog.open && !livePanel.hidden
+      && submittedQuery === term && input.value.trim() === term && editorVersion() === version
+      && (!isLenta || addressInput.value.trim() === address);
     const body = new URLSearchParams(new FormData(form));
     body.set("q", term);
     for (const field of ["purchase_id", "revision"]) {
       body.set(field, editor.elements.namedItem(field).value);
     }
-    status.textContent = "Ищем в общем каталоге ВкусВилла…";
+    if (isLenta) body.set("address", address);
+    section.status.textContent = "Ищем…";
+
     try {
-      const response = await fetch(form.action, {method: "POST", body});
+      const response = await fetch(section.endpoint, {method: "POST", body});
       if (!isCurrent()) return;
       if (response.status === 409) {
-        status.textContent = "Список изменился. Откройте актуальный список и повторите поиск.";
+        section.status.textContent = "Список изменился. Откройте актуальный список и повторите поиск.";
+        return;
+      }
+      if (response.status === 422) {
+        section.status.textContent = "Лента не подтвердила магазин. Проверьте адрес доставки в списке.";
         return;
       }
       if (!response.ok) throw new Error("Запрос завершился ошибкой");
-      const {items} = await response.json();
+      const result = await response.json();
       if (!isCurrent()) return;
-      results.replaceChildren(...items.map(productCard));
-      status.textContent = items.length ? `Найдено: ${items.length}` : "Ничего не найдено.";
+      section.results.replaceChildren(...result.items.map((item) => productCard(item, section.store)));
+      if (isLenta) {
+        section.address.textContent = `Поиск по адресу: ${result.address}`;
+        section.address.hidden = false;
+      }
+      section.status.textContent = result.items.length ? `Найдено: ${result.items.length}` : "Ничего не найдено.";
     } catch {
       if (!isCurrent()) return;
-      status.textContent = "Не удалось загрузить каталог ВкусВилла.";
-      retry.hidden = false;
+      section.status.textContent = "Не удалось загрузить каталог.";
+      section.retry.hidden = false;
     }
   }
 
   liveButton.addEventListener("click", () => setMode(true));
   demoButton.addEventListener("click", () => setMode(false));
   document.getElementById("catalog-open").addEventListener("click", () => {
-    if (!livePanel.hidden) query.focus();
+    if (!livePanel.hidden) {
+      resetAll();
+      input.focus();
+    }
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    search();
+    submittedQuery = input.value.trim();
+    if (!submittedQuery) {
+      input.focus();
+      return;
+    }
+    for (const section of sections) searchSection(section, submittedQuery);
   });
-  retry.addEventListener("click", search);
-  query.addEventListener("input", resetResults);
-  editor.addEventListener("input", resetResults);
-  dialog.addEventListener("close", resetResults);
-  window.addEventListener("pagehide", resetResults);
+  for (const section of sections) {
+    section.retry.addEventListener("click", () => searchSection(section, submittedQuery));
+  }
+  input.addEventListener("input", resetAll);
+  editor.addEventListener("input", (event) => {
+    if (event.target !== addressInput) {
+      resetAll();
+      return;
+    }
+    resetSection(lenta);
+    if (!dialog.open || livePanel.hidden || !submittedQuery) return;
+    const sequence = lenta.sequence;
+    window.setTimeout(() => {
+      if (lenta.sequence === sequence) searchSection(lenta, submittedQuery);
+    }, 250);
+  });
+  dialog.addEventListener("close", resetAll);
+  window.addEventListener("pagehide", resetAll);
 })();

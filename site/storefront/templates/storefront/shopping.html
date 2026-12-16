@@ -7,9 +7,9 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=26">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=27">
   <script defer src="{% static 'storefront/shopping.js' %}?v=13"></script>
-  <script defer src="{% static 'storefront/live-catalog.js' %}?v=1"></script>
+  <script defer src="{% static 'storefront/live-catalog.js' %}?v=2"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=1">
   <script defer src="{% static 'storefront/signin.js' %}?v=1"></script>
 </head>
@@ -163,7 +163,7 @@
     <div class="catalog-heading"><h2 id="catalog-title">Найти товар</h2><button type="button" id="catalog-close">Закрыть</button></div>
     <div class="catalog-modes" role="group" aria-label="Источник товаров">
       <button type="button" id="demo-catalog-open" aria-pressed="true">Демо</button>
-      <button type="button" id="vv-catalog-open" aria-pressed="false">Общий каталог ВкусВилла</button>
+      <button type="button" id="live-catalog-open" aria-pressed="false">Живой поиск</button>
     </div>
     <div id="demo-catalog-panel">
     <p id="catalog-note">Демонстрационный каталог. Цены вымышлены.</p>
@@ -190,18 +190,30 @@
       {% endfor %}
     </div>
     </div>
-    <section id="vv-catalog-panel" aria-label="Общий каталог ВкусВилла" hidden>
-      <form id="vv-catalog-form" action="{% url 'vkusvill_catalog_search' %}" method="post">
+    <section id="live-catalog-panel" aria-label="Живой поиск" hidden>
+      <form id="live-catalog-form">
         {% csrf_token %}
-        <label for="vv-catalog-query">Поиск по названию</label>
+        <label for="live-catalog-query">Поиск по названию</label>
         <div class="live-catalog-query">
-          <input id="vv-catalog-query" name="q" type="search" autocomplete="off" maxlength="160" placeholder="Например, молоко" required>
+          <input id="live-catalog-query" name="q" type="search" autocomplete="off" maxlength="160" placeholder="Например, молоко" required>
           <button type="submit">Найти</button>
         </div>
       </form>
-      <p id="vv-catalog-status" role="status"></p>
-      <button type="button" id="vv-catalog-retry" hidden>Повторить</button>
-      <div id="vv-catalog-results" class="live-catalog-results"></div>
+      <div class="live-catalog-stores">
+        <section class="live-catalog-store" data-live-store="lenta" data-endpoint="{% url 'lenta_catalog_search' %}" aria-labelledby="live-lenta-title">
+          <h3 id="live-lenta-title">Лента</h3>
+          <p data-live-address hidden></p>
+          <p data-live-status role="status"></p>
+          <button type="button" data-live-retry aria-label="Повторить поиск в Ленте" hidden>Повторить</button>
+          <div data-live-results class="live-catalog-results"></div>
+        </section>
+        <section class="live-catalog-store" data-live-store="vv" data-endpoint="{% url 'vkusvill_catalog_search' %}" aria-labelledby="live-vv-title">
+          <h3 id="live-vv-title">Общий каталог ВкусВилла</h3>
+          <p data-live-status role="status"></p>
+          <button type="button" data-live-retry aria-label="Повторить поиск во ВкусВилле" hidden>Повторить</button>
+          <div data-live-results class="live-catalog-results"></div>
+        </section>
+      </div>
     </section>
   </dialog>
 

@@ -96,10 +96,14 @@ dialog#catalog-dialog::backdrop { background: #13251f66; }
 .catalog-modes button { white-space: normal; text-align: start; }
 .catalog-modes button[aria-pressed="true"] { color: var(--color-accent-ink); background: var(--color-accent); border-color: var(--color-accent); }
 .live-catalog-query input { flex: 1 1 10rem; width: auto; min-width: 0; }
-#vv-catalog-status { margin-block: var(--space-sm); }
-.live-catalog-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--space-xs); }
+.live-catalog-stores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); }
+.live-catalog-store { display: grid; align-content: start; gap: var(--space-xs); min-width: 0; }
+.live-catalog-store > h3 { margin-top: var(--space-xs); }
+.live-catalog-store > p { color: var(--color-muted); font-size: var(--text-sm); }
+.live-catalog-store > button { justify-self: start; }
+.live-catalog-results { display: grid; gap: var(--space-xs); }
 .live-catalog-results article { display: grid; align-content: start; gap: var(--space-2xs); padding: var(--space-sm); border: 1px solid var(--color-rule); border-radius: var(--radius-card); }
-.live-catalog-results h3 { font: 600 var(--text-md)/1.4 var(--font-body); }
+.live-catalog-results h4 { margin: 0; font: 600 var(--text-md)/1.4 var(--font-body); }
 .live-catalog-results p { color: var(--color-muted); font-size: var(--text-sm); }
 #catalog-note { margin-block: var(--space-xs) var(--space-md); color: var(--color-muted); }
 #catalog-search { margin-block: var(--space-xs) var(--space-sm); }
@@ -113,7 +117,7 @@ dialog#catalog-dialog::backdrop { background: #13251f66; }
 .catalog-store > [data-catalog-status] { min-height: 1.4em; color: var(--color-muted); }
 .catalog-store > [data-catalog-retry] { justify-self: start; }
 @media (max-width: 42rem) {
-  #catalog-results { grid-template-columns: 1fr; }
+  #catalog-results, .live-catalog-stores { grid-template-columns: 1fr; }
 }
 #catalog-results .catalog-product[hidden] { display: none; }
 .catalog-product { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: var(--space-sm); min-width: 0; padding: var(--space-xs); border: 1px solid var(--color-rule); border-radius: var(--radius-card); }

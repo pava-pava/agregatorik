@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from django.test import Client, TestCase
 
-from agregatorik.stores import StoreError, VV
+from agregatorik.stores import LENTA, StoreError, VV
 from storefront.models import Purchase
 
 
@@ -55,3 +55,35 @@ class PublicCatalogTests(TestCase):
         search.side_effect = change_list
         self.assertEqual(self.client.post(self.endpoint, data).status_code, 409)
         search.assert_called_once_with("молоко")
+
+    @patch("storefront.services.live_search.Client")
+    def test_lenta_uses_the_resolved_moscow_store_and_returns_address_stock(self, make_client):
+        source = make_client.return_value
+        source.resolve.return_value = (1453, "Россия, Москва, Тверская улица, 13")
+        source.search.return_value = [{
+            "id": 891993, "name": "Молоко NEO 950г", "package": "950г", "price": 179.99,
+            "priceRegular": 244.99, "priceType": "promo", "stock": 15,
+        }, {"id": 2, "name": "Сахар", "stock": 0}, {"id": 3, "name": "Яйца"}]
+        response = self.client.post("/catalog/lenta/", {"q": "молоко", "address": "Тверская, 13"})
+        self.assertEqual(response.status_code, 200)
+        make_client.assert_called_once_with(LENTA)
+        source.resolve.assert_called_once_with("Москва, Тверская, 13")
+        source.search.assert_called_once_with("молоко", 1453)
+        result = response.json()
+        self.assertEqual(result["store_id"], 1453)
+        self.assertEqual(result["address"], "Россия, Москва, Тверская улица, 13")
+        self.assertEqual(result["items"][0], {
+            "id": 891993, "name": "Молоко NEO 950г", "pack": "950г", "price": "179,99 ₽",
+            "condition": "Акция. Обычная цена 244,99 ₽", "stock": 15,
+        })
+        self.assertEqual([item["stock"] for item in result["items"]], [15, 0, None])
+
+    @patch("storefront.services.live_search.Client")
+    def test_lenta_rejects_missing_or_unconfirmed_moscow_address(self, make_client):
+        self.assertEqual(self.client.post("/catalog/lenta/", {"q": "молоко"}).status_code, 422)
+        make_client.assert_not_called()
+        source = make_client.return_value
+        source.resolve.return_value = (1, "Россия, Казань, Кремлёвская улица, 1")
+        response = self.client.post("/catalog/lenta/", {"q": "молоко", "address": "Кремлёвская, 1"})
+        self.assertEqual(response.status_code, 422)
+        source.search.assert_not_called()
