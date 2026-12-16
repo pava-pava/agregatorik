@@ -4,52 +4,106 @@ const addressDialog = document.getElementById("address-book");
 const deleteDialog = document.getElementById("delete-address-confirm");
 const catalogDialog = document.getElementById("catalog-dialog");
 const catalogSearch = document.getElementById("catalog-search");
-const catalogProducts = [...document.querySelectorAll("[data-catalog-product]")];
+const catalogStores = [...document.querySelectorAll("[data-catalog-store]")];
+const purchaseEditor = document.getElementById("purchase-editor");
+const catalogChoices = [];
 let catalogCategory = "all";
+let catalogRequest = 0;
+const searchText = (value) => value.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim();
+const listLines = () => list.value.split(/[\n;]+|(?<!\d),|,(?!\d)/).map((line) => line.trim()).filter(Boolean);
+
 document.getElementById("address-book-button")?.addEventListener("click", () => addressDialog?.showModal());
 document.getElementById("address-book-open")?.addEventListener("click", (event) => { if (addressDialog?.showModal) { event.preventDefault(); addressDialog.showModal(); } });
 document.getElementById("address-book-close")?.addEventListener("click", () => addressDialog?.close());
+
+function searchCatalogStore(section, request, retry = false) {
+  const store = section.dataset.catalogStore;
+  const status = section.querySelector("[data-catalog-status]");
+  const retryButton = section.querySelector("[data-catalog-retry]");
+  const products = [...section.querySelectorAll("[data-catalog-product]")];
+  const query = searchText(catalogSearch.value);
+  const category = catalogCategory;
+  status.textContent = "Ищем…";
+  retryButton.hidden = true;
+  for (const product of products) product.hidden = true;
+
+  window.setTimeout(() => {
+    if (request !== catalogRequest) return;
+    if (query === "сбой" && store === "lenta" && !retry) {
+      status.textContent = "Не удалось загрузить товары.";
+      retryButton.hidden = false;
+      return;
+    }
+    const terms = (query === "сбой" ? "молоко" : query).split(/\s+/).filter(Boolean);
+    let count = 0;
+    for (const product of products) {
+      const match = (category === "all" || product.dataset.category === category)
+        && terms.every((term) => searchText(product.dataset.search).includes(term));
+      product.hidden = !match;
+      if (match) count += 1;
+    }
+    status.textContent = count ? `Найдено: ${count}` : "Ничего не найдено.";
+  }, store === "lenta" ? 350 : 150);
+}
+
+function refreshCatalog() {
+  const request = ++catalogRequest;
+  for (const section of catalogStores) searchCatalogStore(section, request);
+}
+
 document.getElementById("catalog-open")?.addEventListener("click", () => {
-  catalogDialog?.showModal();
-  catalogSearch?.focus();
+  catalogDialog.showModal();
+  catalogSearch.focus();
+  refreshCatalog();
 });
-document.getElementById("catalog-close")?.addEventListener("click", () => catalogDialog?.close());
-const refreshCatalog = () => {
-  const query = (catalogSearch?.value || "").toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim().split(/\s+/).filter(Boolean);
-  let count = 0;
-  for (const product of catalogProducts) {
-    const searchText = product.dataset.search.toLocaleLowerCase("ru-RU").replace(/ё/g, "е");
-    const matches = (catalogCategory === "all" || product.dataset.category === catalogCategory)
-      && query.every((term) => searchText.includes(term));
-    product.hidden = !matches;
-    if (matches) count += 1;
-  }
-  document.getElementById("catalog-count").textContent = `Найдено: ${count}`;
-  document.getElementById("catalog-empty").hidden = count !== 0;
-};
+document.getElementById("catalog-close")?.addEventListener("click", () => catalogDialog.close());
 catalogSearch?.addEventListener("input", refreshCatalog);
+for (const section of catalogStores) {
+  section.querySelector("[data-catalog-retry]").addEventListener("click", () => {
+    searchCatalogStore(section, catalogRequest, true);
+  });
+}
 document.querySelectorAll("[data-catalog-category]").forEach((button) => button.addEventListener("click", () => {
   catalogCategory = button.dataset.catalogCategory;
   document.querySelectorAll("[data-catalog-category]").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
   refreshCatalog();
 }));
+
 document.querySelectorAll("[data-add-product]").forEach((button) => button.addEventListener("click", () => {
   const status = button.closest("[data-catalog-product]").querySelector("[data-product-add-status]");
   const line = button.dataset.addProduct;
-  const entries = list.value.replace(/(\d),(?=\d)/g, "$1.").split(/[\n;,]+/).map((item) => item.trim()).filter(Boolean);
-  if (entries.length >= 15) {
-    status.textContent = "В списке уже 15 продуктов. Удалите строку, прежде чем добавлять ещё.";
-    return;
+  const store = button.closest("[data-catalog-store]").dataset.catalogStore;
+  const entries = listLines();
+  let index = entries.findIndex((entry) => searchText(entry) === searchText(line));
+  if (index < 0) {
+    if (entries.length >= 15) {
+      status.textContent = "В списке уже 15 продуктов. Удалите строку, прежде чем добавлять ещё.";
+      return;
+    }
+    const addition = `${list.value ? (list.value.endsWith("\n") ? "" : "\n") : ""}${line}`;
+    if (list.value.length + addition.length > list.maxLength) {
+      status.textContent = "Список достиг предельной длины 4000 символов.";
+      return;
+    }
+    list.value += addition;
+    index = entries.length;
   }
-  const addition = `${list.value ? (list.value.endsWith("\n") ? "" : "\n") : ""}${line}`;
-  if (list.value.length + addition.length > list.maxLength) {
-    status.textContent = "Список достиг предельной длины 4000 символов.";
-    return;
+  if (!catalogChoices.some((choice) => choice.index === index && choice.store === store && choice.line === line)) {
+    catalogChoices.push({index, line, store, key: button.dataset.catalogKey});
   }
-  list.value += addition;
-  status.textContent = `Добавили: ${line}`;
+  status.textContent = "Выбрано для сравнения.";
 }));
-refreshCatalog();
+
+purchaseEditor?.addEventListener("formdata", ({formData}) => {
+  const entries = listLines().map(searchText);
+  for (const {index, line, store, key} of catalogChoices) {
+    const chosen = searchText(line);
+    const currentIndex = entries.indexOf(chosen);
+    if (entries[index] === chosen || (currentIndex >= 0 && currentIndex === entries.lastIndexOf(chosen))) {
+      formData.append("catalog_choice", `${entries[index] === chosen ? index : currentIndex}:${store}:${key}`);
+    }
+  }
+});
 document.querySelectorAll("[data-delete-address]").forEach((button) => button.addEventListener("click", () => {
   document.getElementById("delete-address-label").textContent = button.dataset.deleteLabel;
   document.getElementById("delete-address-confirm-submit").value = button.dataset.deleteAddress;

@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub
-from .catalog import CATALOG, CATEGORIES
+from .catalog import CATEGORIES, catalog_offer, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
 
@@ -182,6 +182,7 @@ def sync_lines(purchase):
     new = split_list(purchase.text)
     matcher = SequenceMatcher(a=[item.text for item in old], b=new, autojunk=False)
     retained = set()
+    unchanged = []
     result = []
     for tag, a, b, c, d in matcher.get_opcodes():
         if tag == "equal":
@@ -193,6 +194,8 @@ def sync_lines(purchase):
         paired = list(pairs)
         for item, text in paired:
             retained.add(item.pk)
+            if tag == "equal":
+                unchanged.append(item.pk)
             item.text = text
             result.append(item)
         if tag in ("replace", "insert"):
@@ -202,6 +205,25 @@ def sync_lines(purchase):
     for position, item in enumerate(result):
         item.position = position
         item.save()
+    PurchaseOfferChoice.objects.filter(
+        line_id__in=unchanged, revision=purchase.revision - 1, offer_key__startswith="catalog-",
+    ).update(revision=purchase.revision)
+    return result
+
+
+def save_catalog_choices(request, purchase, lines):
+    for value in request.POST.getlist("catalog_choice")[:30]:
+        position, separator, selection = value.partition(":")
+        store, _, key = selection.partition(":")
+        if not separator or not position.isascii() or not position.isdecimal() or len(position) > 2:
+            continue
+        index = int(position)
+        if index >= len(lines) or catalog_offer(store, key, lines[index].text) is None:
+            continue
+        PurchaseOfferChoice.objects.update_or_create(
+            line=lines[index], store=store,
+            defaults={"offer_key": key, "revision": purchase.revision},
+        )
 
 
 def validate_purchase_input(address, text):
@@ -401,7 +423,7 @@ def home(request):
             else:
                 with transaction.atomic():
                     purchase = Purchase.objects.create(owner=current_owner, address=form_address, text=form_text, revision=1)
-                    sync_lines(purchase)
+                    save_catalog_choices(request, purchase, sync_lines(purchase))
                 request.session["site_purchase"] = purchase.pk
                 if action in ("save_address", "select_address"):
                     return redirect("home")
@@ -431,7 +453,7 @@ def home(request):
                         purchase.address = form_address
                         purchase.text = form_text
                         purchase.revision = expected_revision + 1
-                        sync_lines(purchase)
+                        save_catalog_choices(request, purchase, sync_lines(purchase))
                     else:
                         purchase.refresh_from_db()
             if changed:
@@ -483,7 +505,7 @@ def home(request):
     if saved_address and (not address_label or address_label.casefold() == "адрес"):
         address_label = effective_address
     address_label = address_label or "Адрес"
-    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": effective_address, "header_address_label": address_label, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new, "catalog": CATALOG, "catalog_categories": CATEGORIES})
+    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": effective_address, "header_address_label": address_label, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new, "store_catalogs": store_catalogs(), "catalog_categories": CATEGORIES})
 
 
 @require_POST
@@ -642,17 +664,21 @@ def purchase_comparison(request, purchase_id):
                         and needs[pos].amount == 1 and needs[pos].unit == "уп"):
                     alternative_rows[(pos, store)] = {"key": "test-bread", "name": "Вымышленное тестовое предложение «Хлеб»", "price": rub(26000), "packaging": "1 уп"}
                 continue
-            option = _test_substitute(needs[pos], key, pos, store)
-            if option:
+            offer = catalog_offer(store, key, line.text)
+            if offer is None:
+                option = _test_substitute(needs[pos], key, pos, store)
+                if option:
+                    offer = Offer(91000 + pos, option["name"], 1, option["cost"], needs[pos].amount, needs[pos].unit, None)
+            if offer is not None:
                 basket = baskets[store]
                 offers = [basket.at(i) for i in range(len(needs))]
-                offers[pos] = Offer(91000 + pos, option["name"], 1, option["cost"], needs[pos].amount, needs[pos].unit, None)
+                offers[pos] = offer
                 baskets[store] = Basket(basket.store, needs, [[offer] if offer is not None else [] for offer in offers], errors=basket.errors)
     lenta, vv = baskets["lenta"], baskets["vv"]
     for pos, line in lines_by_position.items():
         for store in ("lenta", "vv"):
             key = choices_by_position.get((pos, store))
-            if key and key != "test-bread":
+            if key and key != "test-bread" and not key.startswith("catalog-"):
                 option = _test_substitute(needs[pos], key, pos, store)
                 alternative_rows[(pos, store)] = {"key": key, "selected": True, **option}
     return render_demo(request, needs, lenta, vv, purchase=purchase,
@@ -737,7 +763,10 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if offer is None:
             return {"problem": "Не найдено", "unresolved": True}
         metadata = (offer_metadata or {}).get((basket.store, offer.pid, offer.name), {})
-        if offer.pid >= 91000:
+        if 80000 <= offer.pid < 91000:
+            from agregatorik.model import size
+            metadata = {"packaging": size(offer.amount, offer.unit)}
+        elif offer.pid >= 91000:
             from agregatorik.model import size
             metadata = {"brand": "Демонстрационный вариант", "packaging": size(needs[index].amount, needs[index].unit)}
         problems = []

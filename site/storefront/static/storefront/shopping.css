@@ -88,7 +88,7 @@ button { cursor: pointer; flex: none; }
   min-height: 48px;
   padding-inline: var(--space-lg);
 }
-dialog#catalog-dialog { position: fixed; inset-block-start: max(var(--space-md), env(safe-area-inset-top)); inset-block-end: auto; margin-block: 0; box-sizing: border-box; width: min(36rem, calc(100vw - 2rem)); max-width: none; max-height: min(86vh, 48rem); overflow: auto; border: 1px solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-lg); color: var(--color-ink); background: var(--color-paper); box-shadow: 0 16px 48px #13251f33; }
+dialog#catalog-dialog { position: fixed; inset-block-start: max(var(--space-md), env(safe-area-inset-top)); inset-block-end: auto; margin-block: 0; box-sizing: border-box; width: min(54rem, calc(100vw - 2rem)); max-width: none; max-height: min(86vh, 48rem); overflow: auto; border: 1px solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-lg); color: var(--color-ink); background: var(--color-paper); box-shadow: 0 16px 48px #13251f33; }
 dialog#catalog-dialog::backdrop { background: #13251f66; }
 .catalog-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
 .catalog-heading h2 { margin: 0; }
@@ -97,8 +97,15 @@ dialog#catalog-dialog::backdrop { background: #13251f66; }
 .catalog-categories { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-block: var(--space-sm); }
 .catalog-categories button { padding-inline: var(--space-xs) var(--space-xs); }
 .catalog-categories button[aria-pressed="true"] { color: var(--color-accent-ink); background: var(--color-accent); border-color: var(--color-accent); }
-#catalog-count { min-height: 1.4em; margin-block: var(--space-xs); }
-#catalog-results { display: grid; gap: var(--space-xs); }
+
+#catalog-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); }
+.catalog-store { align-content: start; display: grid; gap: var(--space-xs); min-width: 0; }
+.catalog-store > h3 { margin-top: var(--space-xs); }
+.catalog-store > [data-catalog-status] { min-height: 1.4em; color: var(--color-muted); }
+.catalog-store > [data-catalog-retry] { justify-self: start; }
+@media (max-width: 42rem) {
+  #catalog-results { grid-template-columns: 1fr; }
+}
 #catalog-results .catalog-product[hidden] { display: none; }
 .catalog-product { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: var(--space-sm); min-width: 0; padding: var(--space-xs); border: 1px solid var(--color-rule); border-radius: var(--radius-card); }
 .catalog-product-image { display: block; width: 5rem; aspect-ratio: 1; border-radius: var(--radius-field); background-image: url("catalog/products.jpg"); background-repeat: no-repeat; background-size: 300% 200%; background-color: var(--color-paper-3); }
@@ -109,11 +116,11 @@ dialog#catalog-dialog::backdrop { background: #13251f66; }
 .catalog-product-image--bread { background-position: 50% 100%; }
 .catalog-product-image--buckwheat { background-position: 100% 100%; }
 .catalog-product-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2xs) var(--space-xs); min-width: 0; }
-.catalog-product-info h3, .catalog-product-info p { grid-column: 1; min-width: 0; margin: 0; }
-.catalog-product-info h3 { font-size: var(--text-md); overflow-wrap: anywhere; }
+.catalog-product-info h4, .catalog-product-info p { grid-column: 1; min-width: 0; margin: 0; }
+.catalog-product-info h4 { font-size: var(--text-md); overflow-wrap: anywhere; }
 .catalog-product-info strong { grid-column: 2; grid-row: 1 / span 2; white-space: nowrap; }
 .catalog-product-info button { grid-column: 1 / -1; justify-self: start; padding-inline: var(--space-xs); white-space: nowrap; }
-.catalog-product-info [data-product-add-status] { grid-column: 1 / -1; min-height: 1.2em; color: var(--color-success); font-size: var(--text-sm); }
+.catalog-product-info [data-product-add-status] { grid-column: 1 / -1; color: var(--color-ink); font-size: var(--text-sm); }
 @media (hover: hover) {
   input:hover, textarea:hover { border-color: var(--color-ink); }
   button:hover { background: var(--color-paper-3); }

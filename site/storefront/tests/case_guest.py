@@ -2,7 +2,7 @@ import hashlib
 from django.test import TestCase, Client
 from agregatorik.model import parse
 from storefront.catalog import CATALOG
-from storefront.models import Purchase, PurchaseConflict
+from storefront.models import Purchase, PurchaseConflict, PurchaseOfferChoice
 
 
 def post_home(client, address, text, intent=None, follow=False):
@@ -31,6 +31,23 @@ class GuestPurchaseTests(TestCase):
         page = Client().get('/')
         self.assertContains(page, 'data-search="Молоко 930 мл молочное"')
         self.assertContains(page, 'data-search="Гречка ядрица 800 г бакалея"')
+
+    def test_exact_catalog_offer_is_saved_and_retained_for_an_unchanged_line(self):
+        client = Client()
+        response = client.post("/", {
+            "address": "Тверская, 13",
+            "text": "Яйца 10 шт\nМолоко 930 мл",
+            "intent": "compare",
+            "catalog_choice": ["1:lenta:catalog-milk-930", "1:vv:catalog-milk-930", "0:lenta:catalog-milk-930"],
+        })
+        choice = PurchaseOfferChoice.objects.get()
+        self.assertEqual((choice.line.position, choice.store, choice.offer_key),
+                         (1, "lenta", "catalog-milk-930"))
+        url = response["Location"]
+        self.assertContains(client.get(url), "89 ₽")
+        post_home(client, "Тверская, 13", "Молоко 930 мл", "compare")
+        self.assertContains(client.get(url), "89 ₽")
+        self.assertEqual(PurchaseOfferChoice.objects.get().line_id, choice.line_id)
 
     def test_guest_address_book_preserves_list_and_is_session_scoped(self):
         client = Client()
