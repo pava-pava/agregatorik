@@ -545,20 +545,27 @@ def choose_demo_test_offer(request):
     needs, _, _ = example()
     store, position = request.POST.get("store", ""), request.POST.get("position", "")
     offer_key = request.POST.get("offer_key", "")
+    undo = request.POST.get("action") == "undo"
     if store not in ("lenta", "vv") or not position.isdecimal() or int(position) >= len(needs):
         return HttpResponse(status=400)
     pos = int(position)
     eligible = {option["key"] for option in _test_substitute_options(needs[pos], pos, store, pos == len(needs) - 1)}
-    if offer_key not in eligible:
+    if not undo and offer_key not in eligible:
         return HttpResponse(status=400)
     choices = _demo_offer_choices(request, needs)
     current_signature = _fee_signature("Демонстрационный адрес", ";".join(need.label() for need in needs), _demo_fee_choices(choices, store, needs))
     if request.POST.get("signature") != current_signature:
         return HttpResponse("Состав тестовой корзины изменился. Откройте её заново.", status=409)
-    choices[store][position] = offer_key
+    if undo:
+        choices[store].pop(position, None)
+    else:
+        choices[store][position] = offer_key
     request.session["demo_offer_choices"] = choices
     if store == "vv" and needs[pos].query.casefold() == "бананы":
-        request.session["demo_banana_choice"] = offer_key
+        if undo:
+            request.session.pop("demo_banana_choice", None)
+        else:
+            request.session["demo_banana_choice"] = offer_key
     return redirect(f"{reverse('demo')}?offer_selected={pos}&offer_store={store}#product-{pos + 1}")
 
 
@@ -758,8 +765,10 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             and need.unit == "г"
         )
         position = i
-        left_selected_key = (demo_offer_choices or {}).get("lenta", {}).get(str(position), "")
-        right_selected_key = (demo_offer_choices or {}).get("vv", {}).get(str(position), "")
+        selected_keys = ((choice_options or {}).get(line_id, {}) if purchase is not None else
+                         {store: picks.get(str(position), "") for store, picks in (demo_offer_choices or {}).items()})
+        left_selected_key = selected_keys.get("lenta", "")
+        right_selected_key = selected_keys.get("vv", "")
         rows.append({"id": i + 1, "line_id": line_id, "label": need.label(), "left": left, "right": right,
                      "alternative": options, "left_alternative": left_options,
                      "substitute_open": bool(line_id and line_id == substitute_line),
@@ -940,6 +949,7 @@ def choose_test_offer(request, purchase_id):
     lines = list(purchase.lines.all())
     store = request.POST.get("store", "")
     offer_key = request.POST.get("offer_key", "")
+    undo = request.POST.get("action") == "undo"
     if store not in ("vv", "lenta") or line not in lines:
         return HttpResponse(status=400)
     try:
@@ -951,7 +961,7 @@ def choose_test_offer(request, purchase_id):
     eligible = {option["key"] for option in _test_substitute_options(
         needs[line.position], line.position, store, line.position == len(lines) - 1
     )}
-    if offer_key not in eligible:
+    if not undo and offer_key not in eligible:
         return HttpResponse(status=400)
     # Claim the revision with a compare-and-swap before writing the choice.
     # This serializes simultaneous choices and races with list/address edits.
@@ -967,10 +977,13 @@ def choose_test_offer(request, purchase_id):
         PurchaseOfferChoice.objects.filter(line__purchase=purchase, revision=revision).exclude(
             line=line, store=store
         ).update(revision=claimed_revision)
-        PurchaseOfferChoice.objects.update_or_create(
-            line=line, store=store,
-            defaults={"offer_key": offer_key, "revision": claimed_revision})
-    request.session["comparison_updated"] = {"purchase": purchase.pk, "line": str(line.pk), "kind": "offer"}
+        if undo:
+            PurchaseOfferChoice.objects.filter(line=line, store=store).delete()
+        else:
+            PurchaseOfferChoice.objects.update_or_create(
+                line=line, store=store,
+                defaults={"offer_key": offer_key, "revision": claimed_revision})
+    request.session["comparison_updated"] = {"purchase": purchase.pk, "line": str(line.pk), "kind": "undo" if undo else "offer"}
     return redirect(f"{reverse('purchase_comparison', kwargs={'purchase_id': purchase.pk})}?updated=1#product-{line.pk}")
 
 

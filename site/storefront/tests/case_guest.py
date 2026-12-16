@@ -622,6 +622,16 @@ class DemoTests(TestCase):
         self.assertEqual(page.context['vv']['sum'], '1215 ₽')
         self.assertEqual(page.context['lenta']['sum'], '1290 ₽')
         self.assertTrue(page.context['basket_reviews'][1]['fees']['stale'])
+        undo = client.post('/demo/offers/choose/', {
+            'action': 'undo', 'store': 'vv', 'position': '2',
+            'signature': page.context['basket_reviews'][1]['fees']['signature'],
+        })
+        self.assertEqual(undo.status_code, 302)
+        self.assertNotIn('demo_banana_choice', client.session)
+        page = client.get('/demo/')
+        self.assertEqual(page.context['vv']['sum'], '970 ₽')
+        self.assertEqual(page.context['lenta']['sum'], '1290 ₽')
+        self.assertEqual(len(client.session['demo_offer_choices']['lenta']), 2)
         self.assertEqual(Purchase.objects.count(), 0)
 
     def test_demo_legacy_banana_choice_migrates_without_changing_fee_signature(self):
