@@ -514,6 +514,9 @@ class DemoTests(TestCase):
         self.assertContains(page, 'href="#basket-action-right" data-composition-return', html=False)
         self.assertContains(page, 'Лента · 5/5')
         self.assertContains(page, 'ВкусВилл · осталось подобрать 1')
+        milk = next(product for product in page.context['basket_reviews'][1]['products'] if product['label'].startswith('молоко'))
+        self.assertEqual(len(milk['substitute_options']), 2)
+        self.assertContains(page, 'name="offer_key"', html=False)
         self.assertContains(page, 'По известным ценам: <strong>1240 ₽</strong>')
         self.assertContains(page, 'По известным ценам: <strong>970 ₽</strong>')
         self.assertContains(page, 'бананы · 1 кг')
@@ -659,7 +662,7 @@ class DemoTests(TestCase):
 
     def test_saved_purchase_composition_uses_its_test_baskets(self):
         client = Client()
-        post_home(client, 'Тверская 13', 'молоко 1 л\nяйца 10 шт', 'compare')
+        post_home(client, 'Тверская 13', 'молоко 1 л\nхлеб пшеничный 1 уп', 'compare')
         purchase = Purchase.objects.get(owner=client.session['site_owner'])
         page = client.get(f'/purchases/{purchase.pk}/comparison/')
         self.assertEqual(page.status_code, 200)
@@ -668,12 +671,17 @@ class DemoTests(TestCase):
         self.assertContains(page, 'id="basket-action-right"', html=False)
         self.assertContains(page, 'Лента · 2/2 подобрано')
         self.assertContains(page, 'ВкусВилл · осталось подобрать 1')
+        milk = next(product for product in page.context['basket_reviews'][1]['products'] if product['label'].startswith('молоко'))
+        self.assertEqual(len(milk['substitute_options']), 2)
+        vv_line_id = purchase.lines.last().pk
+        vv_cell = page.content.decode().split(f'headers="product-{vv_line_id} store-vv"', 1)[1].split('</td>', 1)[0]
+        self.assertEqual(vv_cell.count('name="offer_key"'), 2)
         self.assertContains(page, '<strong>Выбрать корзину</strong>', html=False)
         self.assertContains(page, '<strong>Посмотреть корзину</strong>', html=False)
         self.assertContains(page, 'href="#basket-action-left" data-composition-return', html=False)
         self.assertContains(page, 'href="#basket-action-right" data-composition-return', html=False)
         self.assertContains(page, 'Тестовая позиция')
-        self.assertContains(page, 'яйца · 10 шт')
+        self.assertContains(page, 'хлеб пшеничный · 1 уп')
         self.assertContains(page, 'Марка</dt><dd>Не указана в тестовых данных')
         self.assertContains(page, 'Фасовка</dt><dd>Не указана в тестовых данных')
         self.assertNotContains(page, 'Вымышленная тестовая марка')

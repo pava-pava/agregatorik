@@ -720,7 +720,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     def details(basket, index):
         offer = basket.at(index)
         if index in basket.errors:
-            return {"problem": "Не удалось проверить предложение", "unresolved": True}
+            return {"problem": "Не удалось проверить предложение", "unresolved": True, "action": "retry"}
         if offer is None:
             return {"problem": "Не найдено", "unresolved": True}
         metadata = (offer_metadata or {}).get((basket.store, offer.pid, offer.name), {})
@@ -737,10 +737,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             problems.append("Недостаточное количество для запроса")
         elif offer_details["quantity_problem"]:
             problems.append("Количество нельзя сопоставить с запросом")
+        action = "edit" if offer_details["shortage"] or offer_details["quantity_problem"] else ""
         return {"name": offer.name, "brand": metadata.get("brand"),
                 "packaging": metadata.get("packaging"), **offer_details,
                 "price": rub(offer.cost) if offer.cost is not None else None,
-                "problem": ". ".join(problems), "unresolved": bool(problems)}
+                "problem": ". ".join(problems), "unresolved": bool(problems),
+                "availability_unknown": offer.stock is None, "action": action}
 
     rows = []
     for i, need in enumerate(needs):
@@ -818,39 +820,40 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             offer_details = row[side]
             store_key = "lenta" if side == "left" else "vv"
             position = row["id"] - 1
-            demo_selected_key = (demo_offer_choices or {}).get(store_key, {}).get(str(position), "")
-            demo_action = {
-                "demo_substitute": purchase is None,
+            line_id = line_ids[position] if line_ids and position < len(line_ids) else ""
+            selected_key = (choice_options or {}).get(line_id, {}).get(store_key, "") if line_id else ""
+            options = ((demo_substitute_options or {}).get(position, {}).get(store_key, [])
+                       if purchase is None else
+                       _test_substitute_options(needs[position], position, store_key, position == len(needs) - 1))
+            action = offer_details.get("action") != "retry"
+            picker = {
+                "demo_substitute": purchase is None and action,
                 "substitute_store": store_key,
                 "position": position,
-                "substitute_options": (demo_substitute_options or {}).get(position, {}).get(store_key, []),
-                "selected_key": demo_selected_key,
-                "demo_substitute_open": purchase is None and str(position) == str(substitute_line) and substitute_store == store_key,
+                "substitute_options": options if action else [],
+                "selected_key": (demo_offer_choices or {}).get(store_key, {}).get(str(position), "") if purchase is None else selected_key,
+                "demo_substitute_open": action and purchase is None and str(position) == str(substitute_line) and substitute_store == store_key,
+                "substitute_open": action and bool(line_id and line_id == substitute_line and substitute_store == store_key),
+                "line_id": line_id,
                 "substitute_signature": fee_reviews[side]["signature"],
             }
             if not offer_details.get("name"):
                 missing.append({
                     "label": row["label"],
                     "reason": offer_details["problem"] or "Предложение не найдено",
-                    **demo_action,
+                    **picker,
                 })
                 continue
             problem = offer_details.get("problem", "")
             if problem == "Цена не подтверждена":
                 problem = ""
-            line_id = line_ids[row["id"] - 1] if line_ids and row["id"] <= len(line_ids) else ""
-            selected = ((choice_options or {}).get(line_id, {}).get(side == "left" and "lenta" or "vv", "")) if line_id else ""
-            selected_option = _test_substitute(needs[row["id"] - 1], selected, row["id"] - 1, store) if selected else None
+            selected_option = _test_substitute(needs[position], selected_key, position, store) if selected_key else None
             products.append({
                 "label": row["label"],
-                "line_id": line_id,
-                "substitute_options": _test_substitute_options(needs[row["id"] - 1], row["id"] - 1, "lenta" if side == "left" else "vv", row["id"] == len(needs)),
-                "substitute_open": line_id == substitute_line and substitute_store == ("lenta" if side == "left" else "vv"),
-                "substitute_store": "lenta" if side == "left" else "vv",
                 "offer_name": selected_option["name"] if selected_option else "",
                 "price": offer_details.get("price"),
                 "problem": problem,
-                **demo_action,
+                **picker,
             })
         return {
             "store": store,

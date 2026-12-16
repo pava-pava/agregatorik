@@ -10,5 +10,6 @@
       <div><dt>Фасовка</dt><dd>{{ offer.packaging|default:"Не указана в тестовых данных" }}</dd></div>
       <div><dt>Сумма позиции</dt><dd>{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</dd></div>
     </dl>
+    {% if offer.availability_unknown %}<small>Наличие по адресу не подтверждено.</small>{% endif %}
   </div>
 </details>
