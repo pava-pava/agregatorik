@@ -246,6 +246,11 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .offer-card-facts dt { font-size: var(--text-sm); color: var(--color-muted); }
 .offer-card-facts dd { grid-column: auto; margin: 0; color: var(--color-ink); overflow-wrap: anywhere; }
 .offer-difference { color: var(--color-muted); }
+.price-change { display: inline-block; font-size: var(--text-sm); }
+.price-change-up { color: var(--color-error); }
+.price-change-down { color: var(--color-success); }
+.price-change-equal { color: var(--color-muted); }
+.price-change .price-change-value { display: inline; }
 .demo-banana-link { display: inline-block; margin-top: var(--space-sm); }
 .demo-banana-choice { margin-top: var(--space-md); padding: var(--space-md); border: 1px solid var(--color-rule); background: var(--color-paper-3); }
 .demo-banana-options { min-width: 0; margin: 0; padding: 0; border: 0; }

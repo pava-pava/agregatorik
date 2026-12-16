@@ -116,8 +116,10 @@ def _test_substitute_options(need, position, store="vv", bread_eligible=False, c
     if current_cost is not None:
         for option in result:
             delta = option["cost"] - current_cost
-            option["price_difference"] = (f"на {rub(abs(delta))} {'дешевле' if delta < 0 else 'дороже'}"
-                                           if delta else "та же цена")
+            option["price_difference"] = rub(abs(delta))
+            option["price_direction"] = 'up' if delta > 0 else ('down' if delta < 0 else 'equal')
+            option["price_difference_description"] = (f"на {rub(abs(delta))} {'дороже' if delta > 0 else 'дешевле'}"
+                                                       if delta else "та же цена")
     return result
 
 

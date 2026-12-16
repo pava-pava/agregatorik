@@ -554,6 +554,8 @@ class DemoTests(TestCase):
         self.assertEqual(initial.context['vv']['selected'], 4)
         self.assertEqual(initial.context['common_count'], 4)
         self.assertContains(initial, 'Заменить на аналог', count=20)
+        self.assertContains(initial, 'price-change-down')
+        self.assertContains(initial, '↓ 60 ₽')
         self.assertContains(initial, 'на 60 ₽ дешевле')
         self.assertContains(initial, 'data-store="vv" data-position="2"', count=2)
 
@@ -684,6 +686,8 @@ class DemoTests(TestCase):
         self.assertContains(page, 'ВкусВилл · осталось подобрать 1')
         milk = next(product for product in page.context['basket_reviews'][1]['products'] if product['label'].startswith('молоко'))
         self.assertEqual(len(milk['substitute_options']), 2)
+        self.assertContains(page, 'price-change-up')
+        self.assertContains(page, '↑ 80 ₽')
         self.assertContains(page, 'на 80 ₽ дороже')
         vv_line_id = purchase.lines.last().pk
         vv_cell = page.content.decode().split(f'headers="product-{vv_line_id} store-vv"', 1)[1].split('</td>', 1)[0]
