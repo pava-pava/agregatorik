@@ -146,6 +146,12 @@ dialog#catalog-dialog::backdrop { background: #13251f66; }
 .catalog-product-info strong, .live-catalog-results strong { font-size: var(--text-lg); }
 .catalog-product-info button { grid-column: 1 / -1; justify-self: start; padding-inline: var(--space-xs); white-space: nowrap; }
 .catalog-product-info [data-product-add-status] { grid-column: 1 / -1; color: var(--color-ink); font-size: var(--text-sm); }
+@media (max-width: 42rem) {
+  .catalog-product-photo { height: 5.5rem; }
+  .catalog-product-image { width: 5.5rem; }
+  .catalog-product { gap: var(--space-2xs); }
+  .live-catalog-results article, .catalog-pair-missing { padding: var(--space-xs); }
+}
 @media (hover: hover) {
   input:hover, textarea:hover { border-color: var(--color-ink); }
   button:hover { background: var(--color-paper-3); }
