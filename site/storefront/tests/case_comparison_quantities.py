@@ -97,6 +97,44 @@ class ComparisonQuantityTests(TestCase):
             self.assertEqual(self.snapshot("vv").basket.quantities, {11: expected})
         self.assertEqual(Purchase.objects.get().text, self.purchase.text)
 
+    def test_removal_is_local_persistent_and_reversible(self):
+        self.refresh("vv")
+        self.refresh("lenta")
+        def action(step):
+            return self.client.post(self.endpoint, {
+                "store": "vv", "step": step, "live": "1", "revision": self.purchase.revision,
+                "request_id": self.snapshot("vv").ticket.request_id,
+            }, follow=True)
+
+        self.assertContains(action("remove"), "Убрано из этой корзины")
+        self.assertEqual(self.snapshot("vv").basket.quantities, {})
+        self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 1})
+        self.assertEqual(Purchase.objects.get().text, self.purchase.text)
+        self.refresh("vv")
+        self.assertEqual(self.snapshot("vv").basket.quantities, {})
+        self.assertEqual(action("restore").status_code, 200)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 1})
+
+    @patch("storefront.services.handoff.Client")
+    def test_removed_position_does_not_prevent_preview_for_other_positions(self, retailer):
+        self.purchase.text += "\nМолоко 2 л"
+        self.purchase.save(update_fields=["text"])
+        self.purchase.lines.create(position=1, text="Молоко 2 л")
+        self.refresh("vv")
+        self.client.post(self.endpoint, {
+            "store": "vv", "step": "remove", "live": "1", "revision": self.purchase.revision,
+            "request_id": self.snapshot("vv").ticket.request_id,
+        })
+        retailer.return_value.call.return_value = {
+            "id": 11, "name": "Молоко 1 л", "unit": "шт", "price": {"current": 110, "currency": "RUB"},
+        }
+        preview = self.client.post(self.base + "live/vv/handoff/", {
+            "action": "review", "revision": self.purchase.revision,
+        }, follow=True)
+        self.assertEqual(len(preview.context["review"]["rows"]), 1)
+        self.assertContains(preview, "Упаковок: 2")
+        self.assertContains(preview, "Подтвердить состав")
+
     @patch("storefront.handoff_views.Market")
     @patch("storefront.services.handoff.Client")
     def test_seller_receives_new_pack_count(self, retailer, market):

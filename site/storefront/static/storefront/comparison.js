@@ -67,6 +67,27 @@
   }
 
   function bindControls(scope) {
+    scope.querySelectorAll('[data-substitute-open]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const dialog = button.nextElementSibling;
+        if (dialog?.showModal) dialog.showModal();
+      });
+    });
+    scope.querySelectorAll('[data-substitute-dialog]').forEach((dialog) => {
+      const query = dialog.querySelector('[data-substitute-query]');
+      const empty = dialog.querySelector('[data-substitute-empty]');
+      dialog.querySelector('[data-substitute-close]')?.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+      query?.addEventListener('input', () => {
+        const term = query.value.trim().toLocaleLowerCase('ru');
+        let count = 0;
+        dialog.querySelectorAll('[data-substitute-option]').forEach(option => {
+          option.hidden = Boolean(term) && !option.dataset.name.includes(term);
+          if (!option.hidden) count += 1;
+        });
+        if (empty) empty.hidden = count > 0;
+      });
+    });
     scope.querySelectorAll('[data-composition-return]').forEach((link) => {
       link.addEventListener('click', (event) => {
         const details = link.closest('.basket-composition-store');
@@ -124,25 +145,26 @@
 
   bindControls(document);
   const fitPhoto = image => {
-    const frame = image.closest('.offer-card-photo');
+    const frame = image.closest('.catalog-product-photo');
     frame.classList.add('has-photo');
     frame.classList.toggle('portrait-photo', image.naturalHeight > image.naturalWidth);
   };
+  const photoSelector = '.offer-card-photo img, .substitute-options .catalog-product-photo img';
   document.addEventListener?.('load', event => {
-    if (event.target.matches?.('.offer-card-photo img')) fitPhoto(event.target);
+    if (event.target.matches?.(photoSelector)) fitPhoto(event.target);
   }, true);
-  document.querySelectorAll('.offer-card-photo img').forEach(image => {
+  document.querySelectorAll(photoSelector).forEach(image => {
     if (image.complete && image.naturalWidth) fitPhoto(image);
   });
   document.addEventListener?.('error', event => {
     const image = event.target;
-    if (!image.matches?.('.offer-card-photo img')) return;
+    if (!image.matches?.(photoSelector)) return;
     const lookup = image.dataset.photoLookup;
     if (lookup) {
       delete image.dataset.photoLookup;
       image.src = lookup;
     } else {
-      image.closest('.offer-card-photo').classList.remove('has-photo', 'portrait-photo');
+      image.closest('.catalog-product-photo').classList.remove('has-photo', 'portrait-photo');
       image.remove();
     }
   }, true);

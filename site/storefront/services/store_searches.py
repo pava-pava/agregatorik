@@ -145,6 +145,8 @@ def _encode_basket(basket: Basket, base_needs=None) -> dict:
     payload = {"choices": choices, "errors": errors}
     if quantities:
         payload["quantities"] = quantities
+    if basket.picks:
+        payload["picks"] = {str(index): value for index, value in basket.picks.items()}
     return payload
 
 
@@ -198,7 +200,7 @@ def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
         if not position.isascii() or not position.isdecimal() or len(position) > 2:
             return None
         position = int(position)
-        if position >= len(choices) or type(index) is not int or not 0 < index < len(choices[position]):
+        if position >= len(choices) or index is not None and (type(index) is not int or not 0 < index < len(choices[position])):
             return None
         picks[position] = index
     quantities = payload.get("quantities", {})
@@ -233,6 +235,8 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     position = line_ids.index(line_id)
     basket = _decode_basket(store, parse(slot.purchase.text), slot.last_success_payload)
     if basket is None or position >= len(basket.choices):
+        return False
+    if basket.picks.get(position, 0) is None:
         return False
     options = basket.choices[position]
     choice = 0 if product_id is None else next((i for i, offer in enumerate(options) if offer.pid == product_id), None)

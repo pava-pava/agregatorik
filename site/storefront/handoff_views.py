@@ -14,6 +14,7 @@ from agregatorik.service import Market
 from agregatorik.stores import StoreError
 from .models import Purchase, PurchaseStoreSearch
 from .services.handoff import SELLERS, recheck
+from .services.quantities import included_basket
 from .views import _fee_key, _fee_signature, _fresh_live_snapshot, _live_fee_choices, owner
 
 
@@ -70,6 +71,9 @@ def seller_handoff(request, purchase_id, store):
         return page()
     if not slot or request.POST.get("revision") != str(purchase.revision):
         return page("Список, адрес или выдача изменились. Обновите предложения в сравнении.", 409)
+    source = included_basket(snapshot.basket)
+    if not source.needs:
+        return page("В этой корзине нет товаров для передачи.", 409)
     if request.POST.get("action") == "review":
         if busy:
             return page("Проверка или передача уже выполняется. Обновите страницу через несколько секунд.", 409)
@@ -82,7 +86,7 @@ def seller_handoff(request, purchase_id, store):
             return page("Состав изменился. Вернитесь к сравнению и повторите проверку.", 409)
         request.session.pop(session_key, None)
         try:
-            data = recheck(purchase, snapshot.basket, fees)
+            data = recheck(purchase, source, fees)
         except (StoreError, AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
             data = {"issue": "Сеть не подтвердила состав. Повторите проверку.", "rows": []}
         checked = {**pending, **data, "status": "reviewed", "created": timezone.now().timestamp()}
@@ -102,7 +106,7 @@ def seller_handoff(request, purchase_id, store):
     if not slots.filter(handoff=state).update(handoff=sending):
         return redirect(destination)
     selected = [Offer(**item) for item in state["offers"]]
-    basket = Basket(SELLERS[store], snapshot.basket.needs, [[item] for item in selected], fees=fees)
+    basket = Basket(SELLERS[store], source.needs, [[item] for item in selected], fees=fees)
     try:
         link = Market().share(basket)
     except (StoreError, AttributeError, KeyError, TypeError, ValueError):

@@ -1,29 +1,32 @@
 {% if substitute_options %}
-<details class="substitute-entry">
-  <summary class="purchase-substitute-action">Заменить на аналог</summary>
-  <form method="post" action="{% url 'choose_live_offer' purchase.pk %}" class="purchase-substitute-form">
-    {% csrf_token %}
-    {% include "storefront/_live_substitute_fields.html" %}
-    <fieldset>
-      <legend>Аналоги из каталога продавца</legend>
-      {% if substitute_options|length > 4 %}<button type="button" data-substitute-more hidden>Ещё варианты</button><label data-substitute-search hidden>Поиск по вариантам<input type="search" data-substitute-query autocomplete="off"></label><p data-substitute-empty role="status" hidden>Вариантов не найдено</p>{% endif %}
-      {% for option in substitute_options %}
-      <label class="purchase-substitute-option" data-substitute-option data-name="{{ option.name|lower }}">
-        <input type="radio" name="offer_key" value="{{ option.key }}" required{% if selected_key == option.key %} checked{% endif %}>
-        <span class="substitute-name">{{ option.name }}</span>
-        <span class="substitute-pack">{{ option.packaging }}{% if option.availability_unknown %}<br>Наличие неизвестно{% endif %}{% if option.promotion %}<br>{{ option.promotion }}{% endif %}</span>
-        <span class="substitute-price">{{ option.price }}{% include "storefront/_price_change.html" with option=option %}</span>
-      </label>
-      {% endfor %}
-    </fieldset>
-    <button type="submit">Применить замену</button>
-  </form>
-</details>
+<button type="button" class="purchase-substitute-action" data-substitute-open>Заменить на аналог</button>
+<dialog class="substitute-dialog" data-substitute-dialog aria-label="Выбор аналога">
+  <div class="substitute-dialog-heading"><h2>Аналоги из каталога продавца</h2><button type="button" data-substitute-close aria-label="Закрыть">Закрыть</button></div>
+  <label class="substitute-search">Поиск по вариантам<input type="search" data-substitute-query autocomplete="off"></label>
+  <p data-substitute-empty role="status" hidden>Вариантов не найдено</p>
+  <div class="substitute-options">
+    {% for option in substitute_options %}
+    <article class="catalog-product" data-substitute-option data-name="{{ option.name|lower }}">
+      <div class="catalog-product-photo"><span aria-hidden="true">Нет фото</span>{% if option.image %}<img src="{{ option.image }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
+      <div class="catalog-product-info">
+        <strong>{{ option.price }}</strong>
+        <h4>{{ option.name }}</h4>
+        <p>{{ option.packaging }}</p>
+        <p class="substitute-stock">{% if option.availability_unknown %}Наличие неизвестно{% else %}В наличии{% endif %}{% if option.promotion %} · {{ option.promotion }}{% endif %}</p>
+        {% include "storefront/_price_change.html" with option=option %}
+        <form method="post" action="{% url 'choose_live_offer' purchase.pk %}">
+          {% csrf_token %}{% include "storefront/_live_substitute_fields.html" %}
+          <button type="submit" name="offer_key" value="{{ option.key }}" aria-label="Выбрать {{ option.name }}">Выбрать</button>
+        </form>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</dialog>
 {% endif %}
 {% if selected_key %}
 <form method="post" action="{% url 'choose_live_offer' purchase.pk %}" class="undo-substitution-form">
-  {% csrf_token %}
-  {% include "storefront/_live_substitute_fields.html" %}
+  {% csrf_token %}{% include "storefront/_live_substitute_fields.html" %}
   <button type="submit" name="action" value="undo">Отменить замену</button>
 </form>
 {% endif %}

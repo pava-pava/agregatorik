@@ -9,6 +9,20 @@ DISPLAY_UNITS = {"г": "кг", "мл": "л"}
 DEMO_BASE = "demo-base"
 
 
+def removal_key(store):
+    return f"removed:{store}"
+
+
+def included_basket(basket):
+    indices = [index for index in range(len(basket.needs)) if basket.picks.get(index, 0) is not None]
+    return replace(
+        basket, needs=[basket.needs[index] for index in indices],
+        choices=[basket.choices[index] for index in indices],
+        picks={i: basket.picks[index] for i, index in enumerate(indices) if index in basket.picks},
+        errors={i: basket.errors[index] for i, index in enumerate(indices) if index in basket.errors},
+    )
+
+
 def quantity_control(amount, unit, *, increment=None):
     increment = increment or (100 if unit in DISPLAY_UNITS else 1)
     can_decrease = amount > increment

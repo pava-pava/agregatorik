@@ -24,7 +24,7 @@ from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, Purc
 from .services.live_search import (
     PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill,
 )
-from .services.quantities import DEMO_BASE, effective_needs, quantity_control, quantity_increment
+from .services.quantities import DEMO_BASE, effective_needs, included_basket, quantity_control, quantity_increment, removal_key
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -54,6 +54,8 @@ def _saved_test_fee_choices(purchase, store):
     for line_id, quantities in purchase.lines.values_list("pk", "quantities"):
         if store in quantities:
             choices[f"quantity:{line_id}"] = quantities[store]
+        if quantities.get(removal_key(store)):
+            choices[f"removed:{line_id}"] = True
     return choices
 
 
@@ -797,6 +799,8 @@ def purchase_comparison(request, purchase_id):
     for store, basket in baskets.items():
         requested = effective_needs(purchase.text, lines, store)
         for i, target in enumerate(requested):
+            if i < len(lines) and lines[i].quantities.get(removal_key(store)):
+                basket.picks[i] = None
             selected = basket.at(i)
             if selected is None:
                 continue
@@ -863,6 +867,10 @@ def refresh_live_comparison(request, purchase_id):
         if any(PurchaseOfferChoice.LIVE_STORES[store] in line.quantities for line in lines):
             custom["needs"] = effective_needs(purchase.text, lines, PurchaseOfferChoice.LIVE_STORES[store])
         basket = search_live_comparison(purchase.text, store, purchase.address, **custom)
+        if [line.text for line in lines] == split_list(purchase.text):
+            for index, line in enumerate(lines):
+                if line.quantities.get(removal_key(PurchaseOfferChoice.LIVE_STORES[store])):
+                    basket.picks[index] = None
     except (ValueError, StoreError):
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
     else:
@@ -986,6 +994,9 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if live_stores and (state := live_stores[key]["status"]) != "ready":
             return {"problem": live_labels[state], "unresolved": state in ("expired", "failed"),
                     "action": "retry" if state in ("expired", "failed") else "waiting", "store": key}
+        if basket.picks.get(index, 0) is None:
+            request_id = live_stores[key]["snapshot"].ticket.request_id if live_stores else ""
+            return {"removed": True, "unresolved": False, "request_id": request_id}
         offer = basket.at(index)
         if index in basket.errors:
             problem = (PIN_UNVERIFIED if basket.errors[index] == PIN_UNVERIFIED
@@ -1047,8 +1058,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if live_stores is not None:
             left_substitutes = _live_substitute_options(lenta, i) if line_id else []
             right_substitutes = _live_substitute_options(vv, i) if line_id else []
-            selected_keys = {store: basket.at(i).pid for store, basket in (("lenta", lenta), ("vv", vv))
-                             if i in basket.picks and line_id}
+            selected_keys = {store: selected.pid for store, basket in (("lenta", lenta), ("vv", vv))
+                             if i in basket.picks and line_id and (selected := basket.at(i))}
         else:
             right_substitutes = _test_substitute_options(need, i, "vv", i == len(needs) - 1, right.get("cost"))
             left_substitutes = _test_substitute_options(need, i, "lenta", current_cost=left.get("cost"))
@@ -1124,7 +1135,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             line_id = line_ids[position] if line_ids and position < len(line_ids) else ""
             selected_key = (choice_options or {}).get(line_id, {}).get(store_key, "") if line_id else ""
             options = row["left_substitute_options" if side == "left" else "substitute_options"]
-            action = offer_details.get("action") != "retry"
+            action = not offer_details.get("removed") and offer_details.get("action") != "retry"
             picker = {
                 "demo_substitute": purchase is None and action,
                 "substitute_store": store_key,
@@ -1139,7 +1150,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             if not offer_details.get("name"):
                 missing.append({
                     "label": row["label"],
-                    "reason": offer_details["problem"] or "Предложение не найдено",
+                    "reason": ("Убрано из этой корзины" if offer_details.get("removed")
+                               else offer_details.get("problem") or "Предложение не найдено"),
                     **picker,
                 })
                 continue
@@ -1193,9 +1205,10 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             request.session[key] = record
         feedback = request.session.pop(key + ":feedback", {}) if fee_error_side == side else {}
         fees = record.get("fees", [None, None, None]) if record else [None, None, None]
-        priced = Basket(basket.store, needs, basket.choices, errors=basket.errors, fees=tuple(fees), picks=basket.picks)
-        products_complete = len(basket.selected) == len(needs) and all(offer.cost is not None for offer in basket.selected)
-        products_issue = Basket(basket.store, needs, basket.choices, errors=basket.errors, picks=basket.picks).issue
+        included = included_basket(basket)
+        priced = replace(included, fees=tuple(fees))
+        products_complete = bool(included.selected) and len(included.selected) == len(included.needs) and all(offer.cost is not None for offer in included.selected)
+        products_issue = included.issue
         products_clear = products_complete and not products_issue
         short = max(0, fees[2] - basket.subtotal) if fees[2] is not None and products_clear else 0
         active = bool(record and record.get("signature") == signature and not record.get("needs_review"))
@@ -1231,6 +1244,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
 
 
 def _live_substitute_options(basket, index):
+    if basket.picks.get(index, 0) is None:
+        return []
     current = basket.at(index)
     alternatives = []
     for candidate in basket.choices[index][1:]:
@@ -1239,7 +1254,8 @@ def _live_substitute_options(basket, index):
             packaging = f"{candidate.count:g} уп. · всего {packaging}"
         option = {"key": candidate.pid, "name": candidate.name, "packaging": packaging,
                   "price": rub(candidate.cost) if candidate.cost is not None else "Цена не подтверждена",
-                  "availability_unknown": candidate.stock is None, "promotion": candidate.promotion}
+                  "availability_unknown": candidate.stock is None, "promotion": candidate.promotion,
+                  "image": candidate.image}
         if current and current.cost is not None and candidate.cost is not None:
             delta = candidate.cost - current.cost
             option["price_direction"] = "up" if delta > 0 else "down" if delta < 0 else "equal"
