@@ -96,22 +96,36 @@
   let changingQuantity = false;
   document.addEventListener("submit", async event => {
     const form = event.target;
-    if (!form.matches(".quantity-form, .quantity-restore")) return;
+    const analog = forms.length > 0 && form.matches('form[action$="/live/choose/"]');
+    if (!analog && !form.matches(".quantity-form, .quantity-restore")) return;
+    const lineId = form.elements.line_id?.value;
+    const group = form.closest(".product-group") || (lineId && document.getElementById(`product-${lineId}`)?.closest(".product-group"));
+    if (!group) return;
     event.preventDefault();
     if (changingQuantity) return;
-    const group = form.closest(".product-group");
     const heading = group.querySelector(".product-heading th");
     const store = form.elements.store.value;
-    const status = document.createElement("p");
-    status.setAttribute("role", "status");
-    status.textContent = inFlight.size ? "Дождитесь окончания проверки и повторите." : "Пересчитываем…";
-    form.append(status);
-    if (inFlight.size) return;
+    const cell = store === "all" ? heading : columns(group, store)[0];
+    function showError(text, parent = cell) {
+      parent.querySelector("[data-inline-error]")?.remove();
+      const status = document.createElement("p");
+      status.dataset.inlineError = "";
+      status.setAttribute("role", "alert");
+      status.textContent = text;
+      parent.append(status);
+    }
+    if (inFlight.size) {
+      showError("Дождитесь окончания проверки и повторите.", form);
+      return;
+    }
     changingQuantity = true;
     generation += 1;
     const body = new FormData(form, event.submitter || undefined);
     const submit = event.submitter;
     const wasOpen = form.closest("details.quantity-editor")?.open;
+    const dialog = analog ? form.closest("dialog") : null;
+    dialog?.close();
+    form.setAttribute("aria-busy", "true");
     if (submit) submit.disabled = true;
     try {
       const fresh = await comparisonDocument(await fetch(form.action, {method: "POST", body}));
@@ -148,9 +162,11 @@
       }
       document.querySelector(".common-summary").replaceChildren(...fresh.querySelector(".common-summary").childNodes);
     } catch {
-      status.textContent = "Не удалось обновить количество. Обновите сравнение и повторите.";
+      showError(analog ? "Не удалось применить замену. Обновите сравнение и повторите."
+                       : "Не удалось обновить количество. Обновите сравнение и повторите.");
     } finally {
       changingQuantity = false;
+      form.removeAttribute("aria-busy");
       if (submit) submit.disabled = false;
       forms.filter(item => item.dataset.liveState === "idle").forEach(item => refresh(item, true));
     }

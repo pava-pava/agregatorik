@@ -466,5 +466,19 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .quantity-stepper button[name="step"]:disabled { opacity: .48; }
 .quantity-stepper-value { min-width: 0; display: grid; align-content: center; text-align: center; }
 .quantity-stepper input { min-height: 24px; font-size: var(--text-sm); font-weight: 700; }
+.quantity-stepper-value input { grid-area: 1 / 1; }
+.quantity-form[aria-busy="true"] .quantity-stepper-value input { color: transparent; }
+.quantity-form[aria-busy="true"] .quantity-stepper-value::after {
+  content: "↻";
+  grid-area: 1 / 1;
+  place-self: center;
+  line-height: 1;
+  pointer-events: none;
+  animation: quantity-refresh .85s linear infinite;
+}
+@keyframes quantity-refresh { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .quantity-form[aria-busy="true"] .quantity-stepper-value::after { animation: none; }
+}
 .quantity-stepper .quantity-stepper-value small { margin: 0; color: inherit; font-size: var(--text-xs); }
 @media (max-width: 40rem) { .comparison-issue-link { min-height: 44px; } }
