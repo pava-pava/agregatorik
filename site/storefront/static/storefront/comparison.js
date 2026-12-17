@@ -123,6 +123,17 @@
   }
 
   bindControls(document);
+  const fitPhoto = image => {
+    const frame = image.closest('.offer-card-photo');
+    frame.classList.add('has-photo');
+    frame.classList.toggle('landscape-photo', image.naturalWidth > image.naturalHeight);
+  };
+  document.addEventListener?.('load', event => {
+    if (event.target.matches?.('.offer-card-photo img')) fitPhoto(event.target);
+  }, true);
+  document.querySelectorAll('.offer-card-photo img').forEach(image => {
+    if (image.complete && image.naturalWidth) fitPhoto(image);
+  });
   document.addEventListener?.('error', event => {
     const image = event.target;
     if (!image.matches?.('.offer-card-photo img')) return;
@@ -131,6 +142,7 @@
       delete image.dataset.photoLookup;
       image.src = lookup;
     } else {
+      image.closest('.offer-card-photo').classList.remove('has-photo', 'landscape-photo');
       image.remove();
     }
   }, true);

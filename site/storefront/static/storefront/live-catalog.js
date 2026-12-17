@@ -70,7 +70,11 @@
       image.alt = "";
       image.loading = "lazy";
       image.referrerPolicy = "no-referrer";
-      image.addEventListener("load", () => { photo.classList.add("has-photo"); placeholder.hidden = true; }, {once: true});
+      image.addEventListener("load", () => {
+        photo.classList.add("has-photo");
+        photo.classList.toggle("landscape-photo", image.naturalWidth > image.naturalHeight);
+        placeholder.hidden = true;
+      }, {once: true});
       image.addEventListener("error", () => image.remove(), {once: true});
       photo.append(image);
       image.src = item.image;
