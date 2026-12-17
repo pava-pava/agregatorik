@@ -78,33 +78,48 @@ const CatalogPairs = (() => {
       .concat(right.filter((_, index) => !usedRight.has(index)).map((item) => [null, item]));
   }
 
+  function storeCell(store, nodes) {
+    const cell = document.createElement("div");
+    cell.dataset.pairStore = store;
+    cell.setAttribute("role", "group");
+    cell.setAttribute("aria-label", labels[store]);
+    const label = document.createElement("p");
+    label.className = "catalog-pair-label";
+    label.setAttribute("aria-hidden", "true");
+    label.textContent = labels[store];
+    cell.append(label, ...nodes);
+    return cell;
+  }
+
   function render(container, results) {
     const focused = container.contains(document.activeElement) ? document.activeElement : null;
     const fragment = document.createDocumentFragment();
-    for (const pair of pairItems(results.lenta.items, results.vv.items)) {
+    if (!document.getElementById("catalog-pair-toggle").checked) {
+      const columns = document.createElement("div");
+      columns.className = "catalog-independent";
+      for (const store of stores) {
+        const nodes = results[store].items.map((item) => item.node);
+        const cell = storeCell(store, nodes);
+        cell.hidden = !nodes.length;
+        columns.append(cell);
+      }
+      if (stores.some((store) => results[store].items.length)) fragment.append(columns);
+    } else for (const pair of pairItems(results.lenta.items, results.vv.items)) {
       const row = document.createElement("div");
       row.className = "catalog-pair";
       row.dataset.catalogPair = "";
       stores.forEach((store, index) => {
-        const cell = document.createElement("div");
-        cell.dataset.pairStore = store;
-        cell.setAttribute("role", "group");
-        cell.setAttribute("aria-label", labels[store]);
-        const label = document.createElement("p");
-        label.className = "catalog-pair-label";
-        label.setAttribute("aria-hidden", "true");
-        label.textContent = labels[store];
-        cell.append(label);
         const item = pair[index];
+        let content;
         if (item) {
-          cell.append(item.node);
+          content = item.node;
         } else {
           const placeholder = document.createElement("p");
           placeholder.className = "catalog-pair-missing";
           placeholder.textContent = missing[results[store].state];
-          cell.append(placeholder);
+          content = placeholder;
         }
-        row.append(cell);
+        row.append(storeCell(store, [content]));
       });
       fragment.append(row);
     }

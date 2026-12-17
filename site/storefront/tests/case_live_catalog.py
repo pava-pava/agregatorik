@@ -23,7 +23,7 @@ class PublicCatalogTests(TestCase):
         response = self.client.post(self.endpoint, {"q": "  молоко  ", "address": "Москва"})
         self.assertEqual(response.status_code, 200)
         make_client.assert_called_once_with(VV)
-        source.search.assert_called_once_with("молоко")
+        source.search.assert_called_once_with("молоко", include_images=True)
         self.assertEqual(response.json(), {"items": [{
             "id": 36296, "name": "Молоко 2,5%, 900 мл", "price": "100 ₽",
             "pack": "", "condition": "По карте",

@@ -92,7 +92,7 @@ class Client:
                     return alias_id, data["addressUsed"]
         raise StoreError("для этого адреса не найден продуктовый магазин")
 
-    def search(self, query, store_id=None):
+    def search(self, query, store_id=None, *, include_images=False):
         if self.store == LENTA:
             valid_store_id = (
                 type(store_id) is int
@@ -105,13 +105,16 @@ class Client:
             if type(response_store_id) is not type(store_id) or response_store_id != store_id:
                 raise StoreError("сменился магазин")
         else:
+            fields = ["id", "name", "price", "unit", "weight", "available_quantity", "url"]
+            if include_images:
+                fields.append("images")
             data = self.call(
                 "vkusvill_products_search",
                 q=query,
                 limit=10,
                 vvonly=0,
                 mode="custom",
-                fields=["id", "name", "price", "unit", "weight", "available_quantity", "url"],
+                fields=fields,
             )
         return data["items"]
 

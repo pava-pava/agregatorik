@@ -7,10 +7,10 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=28">
-  <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=1"></script>
-  <script defer src="{% static 'storefront/shopping.js' %}?v=14"></script>
-  <script defer src="{% static 'storefront/live-catalog.js' %}?v=3"></script>
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=29">
+  <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=2"></script>
+  <script defer src="{% static 'storefront/shopping.js' %}?v=15"></script>
+  <script defer src="{% static 'storefront/live-catalog.js' %}?v=4"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
   <script defer src="{% static 'storefront/signin.js' %}?v=2"></script>
 </head>
@@ -169,6 +169,7 @@
     <div id="demo-catalog-panel">
     <p id="catalog-note">Демонстрационный каталог. Цены вымышлены.</p>
     <label for="catalog-search">Поиск по названию</label><input id="catalog-search" type="search" autocomplete="off" placeholder="Например, молоко">
+    <div id="demo-catalog-options"><label class="catalog-pair-option"><input id="catalog-pair-toggle" type="checkbox" autocomplete="off"> Сопоставить одинаковые товары</label></div>
     <div class="catalog-categories" role="group" aria-label="Быстрые категории">{% for key, label in catalog_categories %}<button type="button" data-catalog-category="{{ key }}" aria-pressed="{% if key == 'all' %}true{% else %}false{% endif %}">{{ label }}</button>{% endfor %}</div>
     <div id="catalog-results">
       {% for store in store_catalogs %}
@@ -178,9 +179,9 @@
         <button type="button" data-catalog-retry hidden>Повторить</button>
         {% for item in store.items %}
         <article class="catalog-product" data-catalog-product data-category="{{ item.category }}" data-name="{{ item.name }}" data-pack="{{ item.pack }}" data-search="{{ item.name }} {{ item.pack }} {{ item.keywords }}" hidden>
-          <span class="catalog-product-image catalog-product-image--{{ item.id }}" aria-hidden="true"></span>
+          <div class="catalog-product-photo"><span class="catalog-product-image catalog-product-image--{{ item.id }}" aria-hidden="true"></span></div>
           <div class="catalog-product-info">
-            <h4>{{ item.name }}</h4><p>{{ item.pack }}</p><strong>{{ item.price }}</strong>
+            <strong>{{ item.price }}</strong><h4>{{ item.name }}</h4><p>{{ item.pack }}</p>
             {% if item.unknown %}<p class="catalog-availability">Наличие неизвестно</p>{% endif %}
             <button type="button" data-add-product="{{ item.name }} {{ item.pack }}" data-catalog-key="catalog-{{ item.id }}" aria-label="Выбрать {{ item.name }} {{ item.pack }} в {{ store.name }}">Выбрать</button>
             <span data-product-add-status role="status"></span>
@@ -201,6 +202,7 @@
           <button type="submit">Найти</button>
         </div>
       </form>
+      <div id="live-catalog-options"></div>
       <div class="live-catalog-stores">
         <section class="live-catalog-store" data-live-store="lenta" data-endpoint="{% url 'lenta_catalog_search' %}" aria-labelledby="live-lenta-title">
           <h3 id="live-lenta-title">Лента</h3>

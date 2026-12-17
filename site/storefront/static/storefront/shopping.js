@@ -61,6 +61,7 @@ function refreshCatalog() {
   const request = ++catalogRequest;
   for (const section of catalogStores) searchCatalogStore(section, request);
 }
+document.getElementById("catalog-pair-toggle")?.addEventListener("change", () => CatalogPairs.render(demoPairs, demoResults));
 
 document.getElementById("catalog-open")?.addEventListener("click", () => {
   catalogDialog.showModal();

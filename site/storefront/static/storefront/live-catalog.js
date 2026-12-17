@@ -8,6 +8,7 @@
   const form = document.getElementById("live-catalog-form");
   const input = document.getElementById("live-catalog-query");
   const pairs = document.getElementById("live-catalog-pairs");
+  const toggle = document.getElementById("catalog-pair-toggle");
   const sections = Object.fromEntries([...livePanel.querySelectorAll("[data-live-store]")].map((element) => [element.dataset.liveStore, {
     store: element.dataset.liveStore,
     endpoint: element.dataset.endpoint,
@@ -47,6 +48,7 @@
     resetAll();
     demoPanel.hidden = live;
     livePanel.hidden = !live;
+    document.getElementById(live ? "live-catalog-options" : "demo-catalog-options").append(toggle.parentElement);
     demoButton.setAttribute("aria-pressed", String(!live));
     liveButton.setAttribute("aria-pressed", String(live));
     if (live) dialog.removeAttribute("aria-describedby");
@@ -57,14 +59,30 @@
   function productCard(item, store) {
     const card = document.createElement("article");
     card.dataset.productId = item.id;
+    const photo = document.createElement("div");
+    photo.className = "catalog-product-photo";
+    const placeholder = document.createElement("span");
+    placeholder.textContent = "Нет фото";
+    photo.append(placeholder);
+    if (item.image) {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.loading = "lazy";
+      image.referrerPolicy = "no-referrer";
+      image.addEventListener("load", () => { photo.classList.add("has-photo"); placeholder.hidden = true; }, {once: true});
+      image.addEventListener("error", () => image.remove(), {once: true});
+      photo.append(image);
+      image.src = item.image;
+    }
+    card.append(photo);
     function append(tag, text) {
       const field = document.createElement(tag);
       field.textContent = text;
       card.append(field);
     }
+    append("strong", item.price || "Цена не подтверждена");
     append("h4", item.name);
     if (item.pack) append("p", item.pack);
-    append("strong", item.price || "Цена не подтверждена");
     if (item.condition) append("p", item.condition);
     let availability = "Наличие по адресу неизвестно";
     if (store === "lenta" && item.stock != null) {
@@ -134,6 +152,7 @@
   }
 
   liveButton.addEventListener("click", () => setMode(true));
+  toggle.addEventListener("change", () => CatalogPairs.render(pairs, sections));
   demoButton.addEventListener("click", () => setMode(false));
   document.getElementById("catalog-open").addEventListener("click", () => {
     if (!livePanel.hidden) {

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from html import unescape
 from math import isfinite
 import re
+from urllib.parse import urlsplit
 
 from agregatorik.model import Basket, Need, parse
 from agregatorik.service import Market
@@ -57,6 +58,16 @@ def _include_barcode(item, source):
     return item
 
 
+def _image_url(value, host):
+    if not isinstance(value, str) or len(value) > 2000:
+        return ""
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return ""
+    return value if url.scheme == "https" and url.netloc == host and url.path else ""
+
+
 def search_public_lenta(query, address):
     """Use a fresh resolution for the public, address-scoped product search."""
     client = Client(LENTA)
@@ -99,6 +110,8 @@ def search_public_lenta(query, address):
             "id": product_id, "name": name, "pack": _catalog_text(row.get("package"), 80),
             "price": _catalog_price(row.get("price")), "condition": condition, "stock": stock,
         }, row))
+        if image := _image_url(row.get("image"), "cdn.api.lenta.com"):
+            items[-1]["image"] = image
     if rows and not items:
         raise StoreError("Некорректные карточки каталога")
     return {"items": items, "address": _catalog_text(resolved, 250), "store_id": store_id}
@@ -107,7 +120,7 @@ def search_public_lenta(query, address):
 def search_public_vkusvill(query):
     """Return display fields from the public product search, before basket matching."""
     try:
-        rows = Client(VV).search(query)
+        rows = Client(VV).search(query, include_images=True)
     except (KeyError, TypeError) as exc:
         raise StoreError("Некорректный ответ каталога") from exc
     if not isinstance(rows, list):
@@ -137,6 +150,12 @@ def search_public_vkusvill(query):
             "id": product_id, "name": name, "pack": pack, "price": price_label,
             "condition": _catalog_text(price.get("discount_info"), 240),
         }, row))
+        images = row.get("images")
+        if isinstance(images, list):
+            image = next((_image_url(entry.get("medium") or entry.get("small"), "img.vkusvill.ru")
+                          for entry in images if isinstance(entry, dict)), "")
+            if image:
+                items[-1]["image"] = image
     if rows and not items:
         raise StoreError("Некорректные карточки каталога")
     return items
