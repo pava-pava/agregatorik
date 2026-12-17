@@ -4,13 +4,13 @@ This module deliberately has no view, session, database, or logging integration.
 Each call owns a fresh Market so Lenta's resolved store cannot leak across requests.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import unescape
 from math import isfinite
 import re
 from urllib.parse import urlsplit
 
-from agregatorik.model import Basket, Need, parse
+from agregatorik.model import Basket, Need, options, parse
 from agregatorik.service import Market
 from agregatorik.stores import Client, LENTA, StoreError, VV
 
@@ -187,6 +187,27 @@ def search_store(text: str, store: str, *, address=None, market_factory=None) ->
         resolved_address = market.place
         store_id = market.sid
     return LiveStoreSearchResult(tuple(needs), basket, resolved_address, store_id)
+
+
+def search_live_comparison(text, store, address):
+    seller = LENTA if store == "lenta" else VV
+    if seller == LENTA and address and not _MOSCOW.search(address):
+        address = f"Москва, {address}"
+    result = search_store(text, seller, address=address if seller == LENTA else None)
+    if seller == VV:
+        client = Client(VV)
+        for index, candidates in enumerate(result.basket.choices):
+            if not candidates:
+                continue
+            try:
+                data = client.call("vkusvill_product_analogs", id=candidates[0].pid)
+                alternatives = options(VV, result.needs[index], data["products"], None)
+            except (StoreError, KeyError, TypeError, ValueError, AttributeError):
+                break
+            seen = {candidate.pid for candidate in candidates}
+            candidates.extend(candidate for candidate in alternatives if candidate.pid not in seen)
+        result.basket.choices[:] = [[replace(candidate, stock=None) for candidate in row] for row in result.basket.choices]
+    return Basket(store, list(result.needs), result.basket.choices, errors=result.basket.errors)
 
 
 def compare_list(text: str, address: str, *, market_factory=None) -> LiveSearchResult:

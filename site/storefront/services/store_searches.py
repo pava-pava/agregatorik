@@ -5,9 +5,10 @@ Addresses, list text, links, credentials, and raw error messages are not stored.
 """
 
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 import uuid
 
-from agregatorik.model import Basket, Need, Offer, parse
+from agregatorik.model import Basket, Need, Offer, parse, split_list
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -151,10 +152,10 @@ def _is_full_failure(basket: Basket) -> bool:
 
 
 def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
-    if not isinstance(payload, dict) or set(payload) != {"choices", "errors"}:
+    if not isinstance(payload, dict) or set(payload) - {"choices", "errors", "picks"}:
         return None
-    choices_payload = payload["choices"]
-    errors_payload = payload["errors"]
+    choices_payload = payload.get("choices")
+    errors_payload = payload.get("errors")
     if not isinstance(choices_payload, list) or len(choices_payload) != len(needs):
         return None
     if not isinstance(errors_payload, dict):
@@ -180,7 +181,49 @@ def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
         if str(index) != raw_index or index >= len(needs):
             return None
         errors[index] = _ERROR_MESSAGES[code]
-    return Basket(store, needs, choices, errors=errors)
+    picks = {}
+    picks_payload = payload.get("picks", {})
+    if not isinstance(picks_payload, dict):
+        return None
+    for position, index in picks_payload.items():
+        if not position.isascii() or not position.isdecimal() or len(position) > 2:
+            return None
+        position = int(position)
+        if position >= len(choices) or type(index) is not int or not 0 < index < len(choices[position]):
+            return None
+        picks[position] = index
+    return Basket(store, needs, choices, errors=errors, picks=picks)
+
+
+def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, line_id, product_id):
+    slots = PurchaseStoreSearch.objects.filter(
+        purchase_id=purchase_id, purchase__owner=owner_id, purchase__revision=revision,
+        store=store, request_id=request_id, revision=revision, status="ready",
+        last_success_revision=revision, last_success_request_id=request_id,
+        last_success_at__gte=timezone.now() - timedelta(minutes=15),
+    )
+    slot = slots.select_related("purchase").first()
+    if slot is None:
+        return False
+    lines = list(slot.purchase.lines.values_list("pk", "text"))
+    line_ids = [pk for pk, _ in lines]
+    if line_id not in line_ids or [text for _, text in lines] != split_list(slot.purchase.text):
+        return False
+    position = line_ids.index(line_id)
+    basket = _decode_basket(store, parse(slot.purchase.text), slot.last_success_payload)
+    if basket is None or position >= len(basket.choices):
+        return False
+    options = basket.choices[position]
+    choice = 0 if product_id is None else next((i for i, offer in enumerate(options) if offer.pid == product_id), None)
+    if choice is None or not options:
+        return False
+    payload = slot.last_success_payload
+    picks = dict(payload.get("picks", {}))
+    if choice:
+        picks[str(position)] = choice
+    else:
+        picks.pop(str(position), None)
+    return slots.filter(last_success_payload=payload).update(last_success_payload={**payload, "picks": picks}) == 1
 
 
 def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:
