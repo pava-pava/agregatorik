@@ -151,7 +151,7 @@ dialog#catalog-dialog::backdrop { background: #13251f66; }
 .catalog-store > [data-catalog-retry] { justify-self: start; }
 @media (max-width: 42rem) {
   #catalog-results, .live-catalog-stores, .catalog-independent { grid-template-columns: 1fr; }
-  .catalog-pair { grid-template-columns: 1fr; gap: var(--space-xs); padding: var(--space-xs); border: 1px solid var(--color-rule); border-radius: var(--radius-card); }
+  .catalog-pair { gap: var(--space-xs); padding-block: var(--space-xs); border-bottom: 1px solid var(--color-rule); }
   .catalog-pair-label { display: block; font-size: var(--text-sm); font-weight: 600; padding-block-end: var(--space-2xs); }
 }
 #catalog-results .catalog-product[hidden] { display: none; }
@@ -408,16 +408,19 @@ main > .saved-purchases { grid-column: 1 / -1; }
   .compare-table > tbody.product-group { display: block; width: 100%; }
   .compare-table .product-heading { display: block; width: 100%; }
   .compare-table .product-heading th { display: block; width: 100%; }
-  .compare-table .product-offers { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
-  .product-offers { display: block; }
+  .compare-table .product-offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .product-offers td { display: block; width: 100%; min-width: 0; }
-  .product-offers td + td { border-left: 0; border-top: 1px solid var(--color-rule); }
   .product-offers .mobile-store { display: block; color: var(--color-muted); font-weight: 700; margin: 0 0 var(--space-xs); }
   .product-offers .offer-card-price { font-size: var(--text-md); }
 }
 .purchase-substitute-action, .composition-substitute-action { display: inline-block; margin-block: var(--space-xs); color: var(--color-accent); font-size: var(--text-sm); }
 .purchase-substitute-form { margin-top: var(--space-xs); padding: var(--space-sm); border: 1px solid var(--color-rule); background: var(--color-paper-3); }
 .purchase-substitute-form fieldset { margin: 0 0 var(--space-xs); padding: 0; border: 0; }
+@media (max-width: 40rem) {
+  .product-offers .purchase-substitute-form { padding: var(--space-xs); }
+  .product-offers .purchase-substitute-form fieldset { min-width: 0; }
+  .product-offers :is(button, input[type="search"]) { max-width: 100%; white-space: normal; }
+}
 .purchase-substitute-form legend { font-weight: 700; }
 .purchase-substitute-option { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2xs) var(--space-sm); margin-top: var(--space-xs); padding: var(--space-xs); border: 1px solid var(--color-rule); background: var(--color-paper-2); cursor: pointer; }
 .purchase-substitute-option input { grid-row: span 3; }
