@@ -1,4 +1,5 @@
 import uuid
+from django.conf import settings
 from django.db import models
 
 class Purchase(models.Model):
@@ -68,3 +69,10 @@ class PurchaseStoreSearch(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["purchase", "store"], name="unique_purchase_store_search")]
+
+
+class AccountOwner(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    owner_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    addresses = models.JSONField(default=list)
+    primary_address = models.CharField(max_length=200, blank=True)

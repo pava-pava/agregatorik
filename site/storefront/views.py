@@ -11,12 +11,13 @@ from django.utils import timezone
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub
 from agregatorik.stores import StoreError
 from .catalog import CATEGORIES, catalog_offer, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
-from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
+from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
 from .services.live_search import LentaAddressError, search_public_lenta, search_public_vkusvill
 
 
@@ -84,6 +85,8 @@ def delivery_fees(request, purchase_id=None):
 
 
 def owner(request):
+    if request.user.is_authenticated:
+        return str(AccountOwner.objects.get_or_create(user=request.user)[0].owner_id)
     if "site_owner" not in request.session:
         request.session["site_owner"] = str(uuid.uuid4())
     return request.session["site_owner"]
@@ -178,7 +181,7 @@ def current_purchase(request, current_owner):
     return purchases.first()
 
 
-def sync_lines(purchase):
+def sync_lines(purchase, *, retain_all_choices=False):
     """Keep identities for unchanged rows and pair edited rows in place."""
     old = list(purchase.lines.all())
     new = split_list(purchase.text)
@@ -207,14 +210,15 @@ def sync_lines(purchase):
     for position, item in enumerate(result):
         item.position = position
         item.save()
-    PurchaseOfferChoice.objects.filter(
-        line_id__in=unchanged, revision=purchase.revision - 1, offer_key__startswith="catalog-",
-    ).update(revision=purchase.revision)
+    choices = PurchaseOfferChoice.objects.filter(line_id__in=unchanged, revision=purchase.revision - 1)
+    if not retain_all_choices:
+        choices = choices.filter(offer_key__startswith="catalog-")
+    choices.update(revision=purchase.revision)
     return result
 
 
-def save_catalog_choices(request, purchase, lines):
-    for value in request.POST.getlist("catalog_choice")[:30]:
+def save_catalog_choices(values, purchase, lines):
+    for value in values[:30]:
         position, separator, selection = value.partition(":")
         store, _, key = selection.partition(":")
         if not separator or not position.isascii() or not position.isdecimal() or len(position) > 2:
@@ -265,6 +269,17 @@ def health(request):
     return HttpResponse("ok", content_type="text/plain")
 
 
+def save_address_book(request, account, addresses, primary):
+    if account is None:
+        request.session["site_addresses"] = addresses
+        request.session["site_primary_address"] = primary
+        return True
+    return AccountOwner.objects.filter(pk=account.pk, addresses=account.addresses,
+                                       primary_address=account.primary_address).update(
+        addresses=addresses, primary_address=primary,
+    ) == 1
+
+
 @require_POST
 def public_catalog_search(request, store):
     query = " ".join(request.POST.get("q", "").split())
@@ -298,8 +313,10 @@ def public_catalog_search(request, store):
     return JsonResponse(result)
 
 
+@never_cache
 def home(request):
     current_owner = owner(request)
+    account = AccountOwner.objects.get(user=request.user) if request.user.is_authenticated else None
     requested_purchase_id = request.GET.get("purchase_id", "")
     if requested_purchase_id:
         if not requested_purchase_id.isdecimal():
@@ -314,13 +331,13 @@ def home(request):
         error = list_error or ("Проверьте название и количество в отмеченных строках." if line_errors else "")
     form_text = purchase.text if purchase else ""
     form_address = purchase.address if purchase else ""
-    address_book = request.session.get("site_addresses", [])
+    address_book = [entry.copy() for entry in account.addresses] if account else request.session.get("site_addresses", [])
     address_book_error = ""
     address_form_label = "Дом"
     address_form_new = ""
     if request.method == "GET" and "site_address_form" in request.session:
         form_text, form_address, address_book_error, address_form_label, address_form_new = request.session.pop("site_address_form")
-    primary_address = request.session.get("site_primary_address", "")
+    primary_address = account.primary_address if account else request.session.get("site_primary_address", "")
     if request.method == "POST":
         action = request.POST.get("intent", "")
         selected_address = request.POST.get("select_address", "")
@@ -336,9 +353,9 @@ def home(request):
         elif deleted_address:
             action = "delete_address"
         if action in ("save_address", "select_address", "set_primary", "rename_address", "delete_address"):
-            address_book = request.session.get("site_addresses", [])
             text = request.POST.get("text", "")[:4000]
             current_address = request.POST.get("address", "")[:200].strip()
+            address_book_changed = False
             if action == "save_address":
                 new_address = request.POST.get("new_address", "")[:200].strip()
                 label = request.POST.get("label", "")[:40].strip() or new_address or "Адрес"
@@ -350,9 +367,12 @@ def home(request):
                 elif duplicate:
                     address_book_error = "Этот адрес уже сохранён."
                 else:
+                    first_address = not address_book
                     address_book.append({"address": new_address, "label": label})
-                    request.session["site_addresses"] = address_book
+                    address_book_changed = True
                     current_address = new_address
+                    if (account and first_address) or (not account and "site_primary_address" not in request.session):
+                        primary_address = new_address
             elif action == "select_address":
                 chosen = selected_address or request.POST.get("chosen_address", "")
                 if any(x.get("address") == chosen for x in address_book):
@@ -360,31 +380,28 @@ def home(request):
             elif action == "set_primary":
                 chosen = primary_choice or request.POST.get("chosen_address", "")
                 if any(x.get("address") == chosen for x in address_book):
-                    request.session["site_primary_address"] = chosen
                     primary_address = chosen
-                request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
-                return redirect("home")
+                    address_book_changed = True
             elif action == "rename_address":
                 for item in address_book:
                     if item.get("address") == renamed_address:
                         item["label"] = request.POST.get(f"rename_label_{renamed_address}", "").strip()[:40] or item["address"]
-                        request.session["site_addresses"] = address_book
+                        address_book_changed = True
                         break
-                request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
-                return redirect("home")
             elif action == "delete_address":
-                request.session["site_addresses"] = [item for item in address_book if item.get("address") != deleted_address]
-                if request.session.get("site_primary_address") == deleted_address:
-                    request.session["site_primary_address"] = ""
-                request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
-                return redirect("home")
+                address_book = [item for item in address_book if item.get("address") != deleted_address]
+                if primary_address == deleted_address:
+                    primary_address = ""
+                address_book_changed = True
+            if address_book_changed and not save_address_book(request, account, address_book, primary_address):
+                address_book_error = "Адресная книга изменилась в другой вкладке. Проверьте её и повторите действие."
             if action != "set_primary" and current_address:
                 form_text, form_address = text, current_address
-            if action == "save_address" and not address_book_error and "site_primary_address" not in request.session:
-                request.session["site_primary_address"] = current_address
-                primary_address = current_address
             if address_book_error:
                 request.session["site_address_form"] = [text, current_address, address_book_error, request.POST.get("label", "Дом"), request.POST.get("new_address", "")]
+                return redirect("home")
+            if action in ("set_primary", "rename_address", "delete_address"):
+                request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
                 return redirect("home")
         posted_id = request.POST.get("purchase_id", "")
         if action in ("resolve_conflict", "discard_conflict"):
@@ -458,7 +475,7 @@ def home(request):
             else:
                 with transaction.atomic():
                     purchase = Purchase.objects.create(owner=current_owner, address=form_address, text=form_text, revision=1)
-                    save_catalog_choices(request, purchase, sync_lines(purchase))
+                    save_catalog_choices(request.POST.getlist("catalog_choice"), purchase, sync_lines(purchase))
                 request.session["site_purchase"] = purchase.pk
                 if action in ("save_address", "select_address"):
                     return redirect("home")
@@ -488,7 +505,7 @@ def home(request):
                         purchase.address = form_address
                         purchase.text = form_text
                         purchase.revision = expected_revision + 1
-                        save_catalog_choices(request, purchase, sync_lines(purchase))
+                        save_catalog_choices(request.POST.getlist("catalog_choice"), purchase, sync_lines(purchase))
                     else:
                         purchase.refresh_from_db()
             if changed:
@@ -633,6 +650,7 @@ def choose_demo_test_offer(request):
 
 
 @require_GET
+@never_cache
 def purchase_comparison(request, purchase_id):
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
     requested_revision = request.GET.get("refresh_revision")

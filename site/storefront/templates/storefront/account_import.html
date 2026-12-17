@@ -1,0 +1,35 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Гостевой список | Agregatorik</title>
+  <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=28">
+  <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
+</head>
+<body>
+  <header class="container">
+    <a class="brand-home" href="{% url 'home' %}"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span></a>
+    <span class="city">Москва</span>
+    {% include "storefront/_account_signin.html" %}
+  </header>
+  <main class="container account-import">
+    <section>
+      <h1>Добавить гостевой список?</h1>
+      <p class="lead">Он появится в «Моих списках» отдельным черновиком.</p>
+      {% if snapshot.address %}<p class="account-import-address"><strong>Адрес доставки</strong> {{ snapshot.address }}</p>{% endif %}
+      <ul class="account-import-items">
+        {% for line in lines %}<li>{{ line }}</li>{% endfor %}
+      </ul>
+      {% if error %}<p class="account-signin-error" role="alert">{{ error }}</p>{% endif %}
+      <form method="post" class="account-signin-actions">
+        {% csrf_token %}
+        <button class="submit" type="submit" name="decision" value="add"{% if error %} disabled{% endif %}>Добавить в мои списки</button>
+        <button type="submit" name="decision" value="skip">Пропустить</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,61 +1,53 @@
 (() => {
-  const trigger = document.getElementById("demo-signin-trigger");
-  const dialog = document.getElementById("demo-signin-dialog");
+  const trigger = document.getElementById("account-signin-trigger");
+  if (!trigger) return;
+  const dialog = document.getElementById("account-signin-dialog");
   const form = dialog.querySelector("form");
-  const login = document.getElementById("demo-login");
-  const password = document.getElementById("demo-password");
-  const error = document.getElementById("demo-signin-error");
-  const status = document.getElementById("demo-signin-status");
-  const key = "agregatorik-demo-signed-in";
-  let signedIn = false;
+  const error = document.getElementById("account-signin-error");
+  const password = document.getElementById("account-password");
+  const submit = form.querySelector('button[type="submit"]');
+  const guest = document.getElementById("account-signin-guest");
 
-  function update() {
-    trigger.textContent = signedIn ? "Выйти" : "Войти";
-    trigger.setAttribute("aria-haspopup", signedIn ? "false" : "dialog");
-    trigger.hidden = false;
-  }
-
-  function restore() {
-    try { signedIn = sessionStorage.getItem(key) === "1"; }
-    catch { /* Continue in memory for this page. */ }
-    update();
-  }
-
-  function setSignedIn(value) {
-    signedIn = value;
-    try {
-      if (value) sessionStorage.setItem(key, "1");
-      else sessionStorage.removeItem(key);
-    } catch { /* Continue in memory for this page. */ }
-    update();
-    status.textContent = value ? "Демо-вход выполнен." : "Вы вышли из демо-режима.";
-  }
-
+  trigger.hidden = false;
   trigger.addEventListener("click", () => {
-    if (signedIn) {
-      setSignedIn(false);
-      return;
-    }
     error.hidden = true;
     dialog.showModal();
   });
-
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (event.submitter?.value === "guest") {
-      dialog.close();
-      return;
-    }
-    if (login.value !== "demo" || password.value !== "demo123") {
-      error.hidden = false;
-      password.focus();
-      return;
-    }
-    dialog.close();
-    setSignedIn(true);
+  guest.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => { password.value = ""; });
+  dialog.addEventListener("cancel", (event) => {
+    if (submit.disabled) event.preventDefault();
   });
 
-  dialog.addEventListener("close", () => form.reset());
-  window.addEventListener("pageshow", restore);
-  restore();
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const body = new URLSearchParams(new FormData(form));
+    const editor = document.getElementById("purchase-editor");
+    if (editor) {
+      const current = new FormData(editor);
+      for (const field of ["purchase_id", "revision", "text", "address"]) body.set(field, current.get(field) ?? "");
+      for (const choice of current.getAll("catalog_choice")) body.append("catalog_choice", choice);
+    }
+    error.hidden = true;
+    submit.disabled = true;
+    guest.disabled = true;
+    try {
+      const response = await fetch(form.action, {method: "POST", body});
+      const result = await response.json();
+      if (response.ok && result.next) {
+        window.location.assign(result.next);
+        return;
+      }
+      error.textContent = result.error || "Не удалось войти. Повторите попытку.";
+    } catch {
+      error.textContent = "Не удалось войти. Повторите попытку.";
+    } finally {
+      submit.disabled = false;
+      guest.disabled = false;
+    }
+    error.hidden = false;
+    password.value = "";
+    password.focus();
+  });
 })();

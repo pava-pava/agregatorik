@@ -1,8 +1,11 @@
 from django.urls import path
-from storefront import views
+from storefront import account_views, views
 
 urlpatterns = [
     path("", views.home, name="home"),
+    path("account/login/", account_views.account_login, name="account_login"),
+    path("account/import/", account_views.import_guest_purchase, name="import_guest_purchase"),
+    path("account/logout/", account_views.account_logout, name="account_logout"),
     path("catalog/lenta/", views.public_catalog_search, {"store": "lenta"}, name="lenta_catalog_search"),
     path("catalog/vkusvill/", views.public_catalog_search, {"store": "vv"}, name="vkusvill_catalog_search"),
     path("compare-test/", views.compare_test, name="compare_test"),

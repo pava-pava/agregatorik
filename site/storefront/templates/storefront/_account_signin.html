@@ -1,0 +1,28 @@
+{% if request.user.is_authenticated %}
+<form method="post" action="{% url 'account_logout' %}">
+  {% csrf_token %}
+  <button class="account-signin-trigger" type="submit">Выйти</button>
+</form>
+{% else %}
+<button class="account-signin-trigger" id="account-signin-trigger" type="button" aria-haspopup="dialog" hidden>Войти</button>
+<dialog class="account-signin" id="account-signin-dialog" aria-labelledby="account-signin-title">
+  <form method="post" action="{% url 'account_login' %}" class="account-signin-form">
+    {% csrf_token %}
+    {% if purchase %}
+      <input type="hidden" name="purchase_id" value="{{ purchase.pk }}">
+      <input type="hidden" name="revision" value="{{ purchase.revision }}">
+    {% endif %}
+    <h2 id="account-signin-title">Вход в Agregatorik</h2>
+    <p>Войдите с логином и паролем, которые выдал администратор.</p>
+    <label for="account-username">Логин</label>
+    <input id="account-username" name="username" autocomplete="username" maxlength="150" required autofocus>
+    <label for="account-password">Пароль</label>
+    <input id="account-password" name="password" type="password" autocomplete="current-password" required>
+    <p class="account-signin-error" id="account-signin-error" role="alert" hidden></p>
+    <div class="account-signin-actions">
+      <button class="submit" type="submit">Войти</button>
+      <button type="button" id="account-signin-guest">Продолжить гостем</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}

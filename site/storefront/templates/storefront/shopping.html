@@ -11,14 +11,14 @@
   <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=1"></script>
   <script defer src="{% static 'storefront/shopping.js' %}?v=14"></script>
   <script defer src="{% static 'storefront/live-catalog.js' %}?v=3"></script>
-  <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=1">
-  <script defer src="{% static 'storefront/signin.js' %}?v=1"></script>
+  <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
+  <script defer src="{% static 'storefront/signin.js' %}?v=2"></script>
 </head>
 <body>
   <header class="container">
     <a class="brand-home" href="{% url 'home' %}"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span></a>
     <a class="city" href="#address-book" id="address-book-open" title="Москва · {{ header_address_label }}">Москва · {{ header_address_label }}</a><a href="#saved-title" class="header-lists">Мои списки</a>
-    {% include "storefront/_demo_signin.html" %}
+    {% include "storefront/_account_signin.html" %}
   </header>
 
   <main class="container">
