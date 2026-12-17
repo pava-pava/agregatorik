@@ -1,9 +1,9 @@
 import hashlib
 
 from django.contrib.auth import login, logout
-from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
@@ -54,36 +54,82 @@ def _guest_snapshot(request):
     }
 
 
-@require_POST
-@never_cache
-def account_login(request):
-    if request.user.is_authenticated:
-        return JsonResponse({"next": reverse("import_guest_purchase" if request.session.get(_PENDING) else "home")})
+class RegistrationForm(UserCreationForm):
+    def clean_username(self):
+        self.cleaned_data["username"] = self.cleaned_data["username"].casefold()
+        return super().clean_username()
 
-    username = request.POST.get("username", "")[:150].strip().casefold()
-    throttle = "account-login:" + hashlib.sha256(username.encode()).hexdigest()
+
+def _attempts(throttle):
     cache.add(throttle, 0, timeout=300)
     try:
         attempts = cache.incr(throttle)
     except ValueError:
         cache.add(throttle, 1, timeout=300)
         attempts = 1
-    if attempts > 8:
+    return attempts
+
+
+def _next_account_page(request):
+    return JsonResponse({"next": reverse("import_guest_purchase" if request.session.get(_PENDING) else "home")})
+
+
+def _start_account_session(request, user, snapshot):
+    request.session.flush()
+    login(request, user)
+    if snapshot:
+        request.session[_PENDING] = snapshot
+    return _next_account_page(request)
+
+
+@require_POST
+@never_cache
+def account_login(request):
+    if request.user.is_authenticated:
+        return _next_account_page(request)
+    raw_username = request.POST.get("username", "")
+    username = raw_username[:150].strip().casefold()
+    throttle = "account-login:" + hashlib.sha256(username.encode()).hexdigest()
+    if _attempts(throttle) > 8:
         return JsonResponse({"error": "Слишком много попыток. Повторите вход через несколько минут."}, status=429)
     form = AuthenticationForm(request, data=request.POST)
+    if not form.is_valid() and len(raw_username) <= 150 and raw_username.strip() != username:
+        form = AuthenticationForm(request, data={**request.POST.dict(), "username": username})
     if not form.is_valid():
         return JsonResponse({"error": "Проверьте логин и пароль и повторите вход."}, status=400)
     cache.delete(throttle)
-
     try:
         snapshot = _guest_snapshot(request)
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=409)
-    request.session.flush()
-    login(request, form.get_user())
-    if snapshot:
-        request.session[_PENDING] = snapshot
-    return JsonResponse({"next": reverse("import_guest_purchase" if snapshot else "home")})
+    return _start_account_session(request, form.get_user(), snapshot)
+
+
+@require_POST
+@never_cache
+def account_register(request):
+    if request.user.is_authenticated:
+        return _next_account_page(request)
+    username = request.POST.get("username", "")[:150].strip().casefold()
+    throttle = "account-register:" + hashlib.sha256(username.encode()).hexdigest()
+    # The preview proxy can put multiple browsers behind one source address.
+    source = request.META.get("REMOTE_ADDR", "")
+    if _attempts(throttle) > 8 or _attempts("account-register-source:" + source) > 60:
+        return JsonResponse({"error": "Слишком много попыток. Повторите регистрацию через несколько минут."}, status=429)
+    if any(len(request.POST.get(field, "")) > 256 for field in ("password1", "password2")):
+        return JsonResponse({"error": "Пароль должен содержать не более 256 символов."}, status=400)
+    form = RegistrationForm(request.POST)
+    if not form.is_valid():
+        return JsonResponse({"error": " ".join(error for errors in form.errors.values() for error in errors)}, status=400)
+    try:
+        with transaction.atomic():
+            user = form.save()
+            snapshot = _guest_snapshot(request)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=409)
+    except IntegrityError:
+        return JsonResponse({"error": "Этот логин уже занят. Выберите другой."}, status=409)
+    return _start_account_session(request, user, snapshot)
 
 
 @require_http_methods(["GET", "POST"])

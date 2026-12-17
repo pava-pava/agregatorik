@@ -4,6 +4,7 @@ from storefront import account_views, handoff_views, views
 urlpatterns = [
     path("", views.home, name="home"),
     path("account/login/", account_views.account_login, name="account_login"),
+    path("account/register/", account_views.account_register, name="account_register"),
     path("account/import/", account_views.import_guest_purchase, name="import_guest_purchase"),
     path("account/logout/", account_views.account_logout, name="account_logout"),
     path("catalog/lenta/", views.public_catalog_search, {"store": "lenta"}, name="lenta_catalog_search"),

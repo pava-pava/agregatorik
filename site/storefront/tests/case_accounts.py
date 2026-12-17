@@ -91,3 +91,62 @@ class IssuedAccountTests(TestCase):
         self.assertEqual(client.get(self.login_url).status_code, 405)
         self.assertEqual(self.signin(client).status_code, 403)
         self.assertEqual(client.post(self.import_url, {"decision": "add"}).status_code, 403)
+
+
+class RegistrationTests(TestCase):
+    register_url = "/account/register/"
+    password = "Tidal-arrow-Orchard-407"
+
+    def register(self, username, client=None, **fields):
+        return (client or self.client).post(self.register_url, {
+            "username": username, "password1": self.password, "password2": self.password, **fields,
+        })
+
+    def test_registration_validates_password_and_rejects_duplicate_login(self):
+        self.assertEqual(self.register("new-owner", password2="different").status_code, 400)
+        self.assertEqual(self.register("new-owner", password1="12345678", password2="12345678").status_code, 400)
+        self.assertEqual(get_user_model().objects.count(), 0)
+        self.assertEqual(self.register("New-Owner").json()["next"], "/")
+        account = get_user_model().objects.get(username="new-owner")
+        self.assertTrue(account.check_password(self.password))
+        self.assertFalse(account.is_staff)
+        self.assertEqual(self.register("another-user").json()["next"], "/")
+        self.assertEqual(self.register("NEW-OWNER", client=Client()).status_code, 400)
+        self.assertEqual(get_user_model().objects.count(), 1)
+
+    def test_registration_preserves_unsaved_guest_list_only_after_confirmation(self):
+        self.client.get("/")
+        guest_owner = self.client.session["site_owner"]
+        response = self.register("New-Shopper", purchase_id="", text="Яблоки 1 кг", address="Тверская, 13",
+                                 catalog_choice="0:lenta:live-123")
+        self.assertEqual(response.json()["next"], "/account/import/")
+        purchase = Purchase.objects.get(owner=guest_owner)
+        comparison = f"/purchases/{purchase.pk}/comparison/"
+        self.assertContains(self.client.get("/account/import/"), "Яблоки 1 кг")
+        self.assertEqual(self.client.get(comparison).status_code, 404)
+        self.assertRedirects(self.client.post("/account/import/", {"decision": "add"}), "/")
+        self.assertEqual(PurchaseOfferChoice.objects.get().offer_key, "live-123")
+        self.assertEqual(self.client.get(comparison).status_code, 200)
+
+        other = Client()
+        self.assertEqual(other.get(comparison).status_code, 404)
+        credentials = {"username": "New-Shopper", "password": self.password}
+        self.assertEqual(other.post("/account/login/", credentials).status_code, 200)
+        self.client.post("/account/logout/")
+        self.assertEqual(self.client.get(comparison).status_code, 404)
+        self.assertEqual(other.get(comparison).status_code, 200)
+
+    def test_skip_keeps_guest_owner_and_stale_signup_does_not_create_account(self):
+        self.client.post("/", {"text": "Яблоки 1 кг", "address": "Тверская, 13"})
+        purchase = Purchase.objects.get()
+        self.assertEqual(self.register("stale-shopper", purchase_id=purchase.pk, revision=0).status_code, 409)
+        self.assertEqual(get_user_model().objects.count(), 0)
+        self.assertEqual(self.register("skip-shopper", purchase_id=purchase.pk, revision=purchase.revision).status_code, 200)
+        self.assertRedirects(self.client.post("/account/import/", {"decision": "skip"}), "/")
+        self.assertTrue(Purchase.objects.filter(pk=purchase.pk, owner=purchase.owner).exists())
+        self.assertFalse(self.client.get("/").context["form_text"])
+
+    def test_registration_is_post_and_csrf_protected(self):
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(client.get(self.register_url).status_code, 405)
+        self.assertEqual(self.register("forged", client=client).status_code, 403)
