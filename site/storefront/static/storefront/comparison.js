@@ -76,6 +76,26 @@
     scope.querySelectorAll('[data-substitute-dialog]').forEach((dialog) => {
       const query = dialog.querySelector('[data-substitute-query]');
       const empty = dialog.querySelector('[data-substitute-empty]');
+      const search = dialog.querySelector('[data-analog-search]');
+      const results = dialog.querySelector('[data-analog-results]');
+      search?.addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = search.querySelector('button');
+        if (button.disabled) return;
+        const status = search.querySelector('[data-analog-status]');
+        button.disabled = true;
+        results.replaceChildren();
+        status.textContent = 'Ищем в магазине…';
+        try {
+          const response = await fetch(search.action, {method: 'POST', body: new FormData(search)});
+          if (!response.ok) throw new Error();
+          const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
+          const cards = [...fragment.querySelectorAll('article[data-substitute-option]')];
+          results.replaceChildren(...cards);
+          status.textContent = cards.length ? `Найдено: ${cards.length}` : 'Подходящих товаров не найдено.';
+        } catch { status.textContent = 'Не удалось выполнить поиск. Повторите запрос.'; }
+        finally { button.disabled = false; }
+      });
       dialog.querySelector('[data-substitute-close]')?.addEventListener('click', () => dialog.close());
       dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
       query?.addEventListener('input', () => {

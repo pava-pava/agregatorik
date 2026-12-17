@@ -1,4 +1,5 @@
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from django.test import Client, TestCase
 
@@ -17,6 +18,28 @@ class LiveSubstituteTests(TestCase):
 
     def refresh(self, store):
         return self.client.post(self.base + "live/refresh/", {"store": store, "revision": self.revision})
+
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
+    def test_search_replacement_outside_suggestions_preserves_quantity(self, compare, search):
+        needs = parse(self.purchase.text)
+        first = Offer(1, "Молоко 1 л", 1, 11500, 1000, "мл", None)
+        compare.return_value = Basket("vv", needs, [[first]])
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        self.assertContains(page, 'data-analog-search')
+        ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+        kefir = Offer(900, "Кефир 1 л", 1, 13000, 1000, "мл", None)
+        search.return_value = SimpleNamespace(basket=Basket("vv", needs, [[kefir]]))
+        data = {"store": "vv", "revision": self.revision, "request_id": ticket.request_id, "line_id": self.line.pk}
+        result = self.client.post(self.base + "live/analogs/", {**data, "q": "Кефир"})
+        self.assertContains(result, "Кефир 1 л")
+        self.assertEqual(search.call_args.kwargs["needs"][0].amount, 1000)
+        self.assertEqual(search.call_args.kwargs["needs"][0].query, "кефир")
+        token = result.context["substitute_options"][0]["token"]
+        response = self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}, follow=True)
+        self.assertContains(response, "Кефир 1 л")
+        self.assertEqual(response.context["live_stores"]["vv"]["snapshot"].basket.quantities, {900: 1})
 
     def test_demo_comparison_uses_catalogue_illustrations(self):
         self.assertContains(self.client.get("/demo/"), "catalog-product-image--milk-liter")

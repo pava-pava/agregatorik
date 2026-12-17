@@ -218,7 +218,7 @@ def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
     return Basket(store, effective, choices, errors=errors, picks=picks)
 
 
-def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, line_id, product_id):
+def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, line_id, product_id, searched=None):
     slots = PurchaseStoreSearch.objects.filter(
         purchase_id=purchase_id, purchase__owner=owner_id, purchase__revision=revision,
         store=store, request_id=request_id, revision=revision, status="ready",
@@ -240,6 +240,12 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         return False
     options = basket.choices[position]
     choice = 0 if product_id is None else next((i for i, offer in enumerate(options) if offer.pid == product_id), None)
+    if searched is not None and options:
+        if choice is None:
+            choice = len(options)
+            options.append(searched)
+        else:
+            options[choice] = searched
     if choice is None or not options:
         return False
     payload = slot.last_success_payload
@@ -248,10 +254,13 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         picks[str(position)] = choice
     else:
         picks.pop(str(position), None)
-    if picks == payload.get("picks", {}):
+    if searched is None and picks == payload.get("picks", {}):
         return True
+    update = {**payload, "picks": picks}
+    if searched is not None:
+        update["choices"] = _encode_basket(basket)["choices"]
     return slots.filter(last_success_payload=payload).update(
-        last_success_payload={**payload, "picks": picks}, handoff=None,
+        last_success_payload=update, handoff=None,
     ) == 1
 
 

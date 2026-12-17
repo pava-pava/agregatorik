@@ -1,6 +1,5 @@
 (() => {
   const forms = [...document.querySelectorAll("[data-live-refresh]")];
-  if (!forms.length) return;
   const original = new URL(location.href);
   const inFlight = new Set();
   let generation = 0;
@@ -15,7 +14,7 @@
     return new DOMParser().parseFromString(await response.text(), "text/html");
   }
 
-  function applyStore(form, fresh) {
+  function applyStore(form, fresh, onlyLine = "") {
     const store = form.dataset.liveRefresh;
     const freshForm = fresh.getElementById(form.id);
     const side = store === "lenta" ? "left" : "right";
@@ -33,13 +32,29 @@
     form.dataset.liveState = freshForm.dataset.liveState;
     form.querySelector("[role=status]").textContent = freshForm.querySelector("[role=status]").textContent;
     document.getElementById(header.id).replaceChildren(...header.childNodes);
+    const updatedCells = [];
     for (const cell of currentCells) {
       const replacement = freshCells.get(cell.getAttribute("headers"));
+      if (onlyLine && !cell.getAttribute("headers").startsWith(`${onlyLine} `)) {
+        const requestId = replacement.querySelector('input[name="request_id"]')?.value;
+        if (requestId) cell.querySelectorAll('input[name="request_id"]').forEach(input => { input.value = requestId; });
+        continue;
+      }
+      if (onlyLine) {
+        const information = cell.querySelector(".offer-information");
+        const nextInformation = replacement.querySelector(".offer-information");
+        const photo = information?.querySelector(".offer-card-photo");
+        const nextPhoto = nextInformation?.querySelector(".offer-card-photo");
+        if (information && nextInformation) nextInformation.open = information.open;
+        if (photo && nextPhoto && photo.querySelector("img")?.getAttribute("src")
+            === nextPhoto.querySelector("img")?.getAttribute("src")) nextPhoto.replaceWith(photo);
+      }
       cell.replaceChildren(...replacement.childNodes);
+      updatedCells.push(cell);
     }
     freshBasket.open = currentBasket.open;
     currentBasket.replaceWith(freshBasket);
-    document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [...currentCells, freshBasket]}));
+    document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [...updatedCells, freshBasket]}));
   }
 
   async function updateCommon(version) {
@@ -52,7 +67,7 @@
   }
 
   async function refresh(form, first = false) {
-    if (inFlight.has(form)) return;
+    if (inFlight.has(form) || changingQuantity) return;
     const body = new FormData(form);
     if (first) body.set("first", "1");
     const status = form.querySelector("[role=status]");
@@ -77,6 +92,69 @@
       if (!inFlight.size) updateCommon(generation);
     }
   }
+
+  let changingQuantity = false;
+  document.addEventListener("submit", async event => {
+    const form = event.target;
+    if (!form.matches(".quantity-form, .quantity-restore")) return;
+    event.preventDefault();
+    if (changingQuantity) return;
+    const group = form.closest(".product-group");
+    const heading = group.querySelector(".product-heading th");
+    const store = form.elements.store.value;
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    status.textContent = inFlight.size ? "Дождитесь окончания проверки и повторите." : "Пересчитываем…";
+    form.append(status);
+    if (inFlight.size) return;
+    changingQuantity = true;
+    generation += 1;
+    const body = new FormData(form, event.submitter || undefined);
+    const submit = event.submitter;
+    const wasOpen = form.closest("details.quantity-editor")?.open;
+    if (submit) submit.disabled = true;
+    try {
+      const fresh = await comparisonDocument(await fetch(form.action, {method: "POST", body}));
+      const freshHeading = fresh.getElementById(heading.id);
+      if (!freshHeading) throw new Error("Missing row");
+      if (store === "all" || !forms.length) {
+        heading.replaceChildren(...freshHeading.childNodes);
+        const editor = heading.querySelector(".quantity-editor");
+        if (editor && wasOpen) editor.open = true;
+      }
+      if (forms.length) {
+        const affected = forms.filter(item => store === "all" || item.dataset.liveRefresh === store);
+        for (const refreshForm of affected) {
+          if (store === "all") refreshForm.elements.revision.value = fresh.getElementById(refreshForm.id).elements.revision.value;
+          applyStore(refreshForm, fresh, store === "all" ? "" : heading.id);
+        }
+      } else {
+        const freshCell = freshHeading.closest(".product-group");
+        for (const name of ["lenta", "vv"]) {
+          if (store !== "all" && store !== name) continue;
+          const current = columns(group, name)[0];
+          current.replaceChildren(...columns(freshCell, name)[0].childNodes);
+          const header = document.querySelector(`#store-${name}`);
+          header.replaceChildren(...fresh.querySelector(`#store-${name}`).childNodes);
+        }
+        document.querySelector(".basket-composition").replaceChildren(...fresh.querySelector(".basket-composition").childNodes);
+        document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [group, document.querySelector(".basket-composition")]}));
+      }
+      if (store === "all") {
+        const revision = freshHeading.querySelector('input[name="revision"]').value;
+        document.querySelectorAll('input[name="revision"]').forEach(input => { input.value = revision; });
+        const snapshot = fresh.querySelector('input[name="snapshot"]')?.value;
+        if (snapshot) document.querySelectorAll('input[name="snapshot"]').forEach(input => { input.value = snapshot; });
+      }
+      document.querySelector(".common-summary").replaceChildren(...fresh.querySelector(".common-summary").childNodes);
+    } catch {
+      status.textContent = "Не удалось обновить количество. Обновите сравнение и повторите.";
+    } finally {
+      changingQuantity = false;
+      if (submit) submit.disabled = false;
+      forms.filter(item => item.dataset.liveState === "idle").forEach(item => refresh(item, true));
+    }
+  });
 
   for (const form of forms) {
     form.addEventListener("submit", event => {

@@ -1,26 +1,18 @@
-{% if substitute_options %}
+{% if ticket %}
 <button type="button" class="purchase-substitute-action" data-substitute-open>Заменить на аналог</button>
 <dialog class="substitute-dialog" data-substitute-dialog aria-label="Выбор аналога">
   <div class="substitute-dialog-heading"><h2>Аналоги из каталога продавца</h2><button type="button" data-substitute-close aria-label="Закрыть">Закрыть</button></div>
   <label class="substitute-search">Поиск по вариантам<input type="search" data-substitute-query autocomplete="off"></label>
   <p data-substitute-empty role="status" hidden>Вариантов не найдено</p>
+  <form method="post" action="{% url 'search_live_analog' purchase.pk %}" data-analog-search>
+    {% csrf_token %}{% include "storefront/_live_substitute_fields.html" %}
+    <label class="substitute-search">Поиск по каталогу выбранной сети<input name="q" type="search" maxlength="70" required autocomplete="off"></label>
+    <button type="submit">Найти в магазине</button>
+    <p role="status" data-analog-status></p>
+  </form>
+  <div class="substitute-options" data-analog-results></div>
   <div class="substitute-options">
-    {% for option in substitute_options %}
-    <article class="catalog-product" data-substitute-option data-name="{{ option.name|lower }}">
-      <div class="catalog-product-photo"><span aria-hidden="true">Нет фото</span>{% if option.image %}<img src="{{ option.image }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
-      <div class="catalog-product-info">
-        <strong>{{ option.price }}</strong>
-        <h4>{{ option.name }}</h4>
-        <p>{{ option.packaging }}</p>
-        <p class="substitute-stock">{% if option.availability_unknown %}Наличие неизвестно{% else %}В наличии{% endif %}{% if option.promotion %} · {{ option.promotion }}{% endif %}</p>
-        {% include "storefront/_price_change.html" with option=option %}
-        <form method="post" action="{% url 'choose_live_offer' purchase.pk %}">
-          {% csrf_token %}{% include "storefront/_live_substitute_fields.html" %}
-          <button type="submit" name="offer_key" value="{{ option.key }}" aria-label="Выбрать {{ option.name }}">Выбрать</button>
-        </form>
-      </div>
-    </article>
-    {% endfor %}
+    {% include "storefront/_analog_cards.html" %}
   </div>
 </dialog>
 {% endif %}

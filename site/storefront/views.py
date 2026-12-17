@@ -3,11 +3,12 @@ import hashlib
 import secrets
 import json
 import re
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from django.core.cache import cache
+from django.core import signing
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -20,9 +21,9 @@ from agregatorik.model import Basket, Offer, parse, split_list, rub, size
 from agregatorik.stores import LENTA, VV, StoreError
 from .catalog import CATEGORIES, catalog_offer, demo_catalog_photo, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
-from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
+from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import (
-    PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill,
+    PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
 )
 from .services.quantities import DEMO_BASE, effective_needs, included_basket, quantity_control, quantity_increment, removal_key
 from .services.store_searches import (
@@ -887,16 +888,72 @@ def choose_live_offer(request, purchase_id):
     store = request.POST.get("store")
     if store not in ("lenta", "vv") or request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
+    searched = None
     try:
         request_id = uuid.UUID(request.POST.get("request_id", ""))
         line_id = uuid.UUID(request.POST.get("line_id", ""))
-        product_id = None if request.POST.get("action") == "undo" else int(request.POST.get("offer_key", ""))
-    except ValueError:
+        if token := request.POST.get("searched_offer"):
+            scope, data = signing.loads(token, salt="comparison-analog", max_age=900)
+            if scope != [purchase.pk, store, str(request_id), str(line_id)]:
+                return HttpResponse(status=409)
+            searched = Offer(**data)
+            product_id = searched.pid
+        else:
+            product_id = None if request.POST.get("action") == "undo" else int(request.POST.get("offer_key", ""))
+    except (ValueError, signing.BadSignature, TypeError):
         return HttpResponse(status=400)
     if not choose_store_offer(owner_id=current_owner, purchase_id=purchase.pk, revision=purchase.revision,
-                              store=store, request_id=request_id, line_id=line_id, product_id=product_id):
+                              store=store, request_id=request_id, line_id=line_id, product_id=product_id, searched=searched):
         return HttpResponse("Выдача изменилась. Обновите предложения.", status=409)
     return redirect(f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1#product-{line_id}")
+
+
+@require_POST
+@never_cache
+def search_live_analog(request, purchase_id):
+    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
+    store = request.POST.get("store", "")
+    if store not in ("lenta", "vv") or request.POST.get("revision") != str(purchase.revision):
+        return HttpResponse(status=409)
+    snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
+    line_ids = [str(line.pk) for line in purchase.lines.all()]
+    line_id = request.POST.get("line_id", "")
+    if not snapshot or str(snapshot.ticket.request_id) != request.POST.get("request_id") or line_id not in line_ids:
+        return HttpResponse(status=409)
+    index = line_ids.index(line_id)
+    if snapshot.basket.at(index) is None:
+        return HttpResponse(status=409)
+    query = " ".join(request.POST.get("q", "").split()).casefold()
+    if not query or len(query) > 70:
+        return HttpResponse(status=400)
+    address = purchase.address
+    if store == "lenta" and not re.search(r"\bмосква\b", address, re.I):
+        address = f"Москва, {address}"
+    need = replace(snapshot.basket.needs[index], query=query)
+    try:
+        result = search_store(purchase.text, LENTA if store == "lenta" else VV,
+                              address=address if store == "lenta" else None,
+                              include_images=store == "vv", needs=[need]).basket
+    except (StoreError, ValueError):
+        return HttpResponse(status=502)
+    if result.errors:
+        return HttpResponse(status=502)
+    if not PurchaseStoreSearch.objects.filter(
+        purchase__owner=purchase.owner, purchase__revision=purchase.revision,
+        purchase=purchase, store=store, request_id=snapshot.ticket.request_id, status="ready",
+    ).exists():
+        return HttpResponse(status=409)
+    scope = [purchase.pk, store, str(snapshot.ticket.request_id), line_id]
+    alternatives = []
+    for candidate in result.choices[0]:
+        if store == "vv":
+            candidate = replace(candidate, stock=None)
+        alternatives.append({**_analog_card(candidate),
+                             "token": signing.dumps([scope, asdict(candidate)], salt="comparison-analog", compress=True)})
+    return render(request, "storefront/_analog_cards.html", {
+        "substitute_options": alternatives, "purchase": purchase, "store": store,
+        "row": {"line_id": line_id}, "ticket": snapshot.ticket, "offer_revision": purchase.revision,
+    })
 
 
 @require_GET
@@ -1243,19 +1300,23 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     return render(request, "storefront/demo.html", {"quantity_feedback": quantity_feedback, "live_stores": live_stores, "common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "announce_result": bool(updated_line or restore_focus or demo_banana_selected or fee_open_side or (purchase is None and focus_product)), "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target, "substitute_line": substitute_line, "substitute_store": substitute_store})
 
 
+def _analog_card(candidate):
+    packaging = size(candidate.amount, candidate.unit)
+    if not candidate.weighted and candidate.count > 1:
+        packaging = f"{candidate.count:g} уп. · всего {packaging}"
+    return {"key": candidate.pid, "name": candidate.name, "packaging": packaging,
+            "price": rub(candidate.cost) if candidate.cost is not None else "Цена не подтверждена",
+            "availability_unknown": candidate.stock is None, "promotion": candidate.promotion,
+            "image": candidate.image}
+
+
 def _live_substitute_options(basket, index):
     if basket.picks.get(index, 0) is None:
         return []
     current = basket.at(index)
     alternatives = []
     for candidate in basket.choices[index][1:]:
-        packaging = size(candidate.amount, candidate.unit)
-        if not candidate.weighted and candidate.count > 1:
-            packaging = f"{candidate.count:g} уп. · всего {packaging}"
-        option = {"key": candidate.pid, "name": candidate.name, "packaging": packaging,
-                  "price": rub(candidate.cost) if candidate.cost is not None else "Цена не подтверждена",
-                  "availability_unknown": candidate.stock is None, "promotion": candidate.promotion,
-                  "image": candidate.image}
+        option = _analog_card(candidate)
         if current and current.cost is not None and candidate.cost is not None:
             delta = candidate.cost - current.cost
             option["price_direction"] = "up" if delta > 0 else "down" if delta < 0 else "equal"

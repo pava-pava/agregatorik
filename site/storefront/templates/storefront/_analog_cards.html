@@ -1,0 +1,17 @@
+    {% for option in substitute_options %}
+    <article class="catalog-product" data-substitute-option data-name="{{ option.name|lower }}">
+      <div class="catalog-product-photo"><span aria-hidden="true">Нет фото</span>{% if option.image %}<img src="{{ option.image }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
+      <div class="catalog-product-info">
+        <strong>{{ option.price }}</strong>
+        <h4>{{ option.name }}</h4>
+        <p>{{ option.packaging }}</p>
+        <p class="substitute-stock">{% if option.availability_unknown %}Наличие неизвестно{% else %}В наличии{% endif %}{% if option.promotion %} · {{ option.promotion }}{% endif %}</p>
+        {% include "storefront/_price_change.html" with option=option %}
+        <form method="post" action="{% url 'choose_live_offer' purchase.pk %}">
+          {% csrf_token %}{% include "storefront/_live_substitute_fields.html" %}
+          {% if option.token %}<input type="hidden" name="searched_offer" value="{{ option.token }}">{% endif %}
+          <button type="submit" name="offer_key" value="{{ option.key }}" aria-label="Выбрать {{ option.name }}">Выбрать</button>
+        </form>
+      </div>
+    </article>
+    {% endfor %}

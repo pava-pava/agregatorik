@@ -1,5 +1,5 @@
 {% if live_stores %}
-{% if row.line_id and substitute_options or row.line_id and selected_key %}
+{% if row.line_id and substitute_options or row.line_id and selected_key or row.line_id and scope and offer.name or row.line_id and composition and row.offer_name %}
 {% if store == 'lenta' %}{% include "storefront/_live_substitute.html" with ticket=live_stores.lenta.snapshot.ticket %}{% else %}{% include "storefront/_live_substitute.html" with ticket=live_stores.vv.snapshot.ticket %}{% endif %}
 {% endif %}
 {% else %}
