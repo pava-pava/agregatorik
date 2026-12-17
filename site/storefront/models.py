@@ -36,7 +36,11 @@ class PurchaseConflict(models.Model):
 
 
 class PurchaseOfferChoice(models.Model):
-    STORE_CHOICES = [("lenta", "Лента"), ("vv", "ВкусВилл")]
+    LIVE_STORES = {"lenta": "lv-lenta", "vv": "lv-vv"}
+    STORE_CHOICES = [
+        ("lenta", "Лента"), ("vv", "ВкусВилл"),
+        ("lv-lenta", "Лента · живой каталог"), ("lv-vv", "ВкусВилл · живой каталог"),
+    ]
     line = models.ForeignKey(PurchaseLine, related_name="offer_choices", on_delete=models.CASCADE)
     store = models.CharField(max_length=8, choices=STORE_CHOICES)
     offer_key = models.CharField(max_length=40)

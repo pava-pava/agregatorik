@@ -3,7 +3,8 @@ from unittest.mock import patch
 from django.test import Client, TestCase
 
 from agregatorik.stores import LENTA, StoreError, VV
-from storefront.models import Purchase
+from storefront.models import Purchase, PurchaseOfferChoice
+from storefront.services.store_searches import read_store_search
 
 
 class PublicCatalogTests(TestCase):
@@ -26,10 +27,10 @@ class PublicCatalogTests(TestCase):
         source.search.assert_called_once_with("молоко", include_images=True)
         self.assertEqual(response.json(), {"items": [{
             "id": 36296, "name": "Молоко 2,5%, 900 мл", "price": "100 ₽",
-            "pack": "", "condition": "По карте",
+            "pack": "", "condition": "По карте", "line": "Молоко 2,5% 900 мл",
         }, {
             "id": 2, "name": "Развесной товар", "price": "160,5 ₽/кг",
-            "pack": "", "condition": "",
+            "pack": "", "condition": "", "line": "Развесной товар 1000 г",
         }]})
 
     @patch("storefront.views.search_public_vkusvill")
@@ -74,9 +75,45 @@ class PublicCatalogTests(TestCase):
         self.assertEqual(result["address"], "Россия, Москва, Тверская улица, 13")
         self.assertEqual(result["items"][0], {
             "id": 891993, "name": "Молоко NEO 950г", "pack": "950г", "price": "179,99 ₽",
-            "condition": "Акция. Обычная цена 244,99 ₽", "stock": 15,
+            "condition": "Акция. Обычная цена 244,99 ₽", "stock": 15, "line": "Молоко NEO 950г",
         })
         self.assertEqual([item["stock"] for item in result["items"]], [15, 0, None])
+
+    @patch("storefront.services.live_search.Client")
+    @patch("agregatorik.service.Client")
+    def test_selected_live_offer_persists_and_does_not_fall_back_to_another_article(self, market_client, search_client):
+        response = self.client.post("/", {
+            "text": "Молоко NEO 950г", "address": "Тверская, 13",
+            "catalog_choice": ["0:vv:live-20"], "intent": "compare",
+        })
+        self.assertEqual(response.status_code, 302)
+        purchase = Purchase.objects.get()
+        self.assertEqual(PurchaseOfferChoice.objects.get(store="lv-vv").offer_key, "live-20")
+        route = f"/purchases/{purchase.pk}/comparison/"
+        self.assertRedirects(response, route + "?live=1")
+        self.assertContains(self.client.get(route), "Товары и цены вымышлены")
+
+        def row(pid, price):
+            return {"id": pid, "name": "Молоко NEO 950г", "unit": "шт",
+                    "price": {"current": price, "currency": "RUB"}}
+
+        market_client.return_value.search.return_value = [row(10, 100)]
+        search_client.return_value.call.side_effect = lambda method, **kwargs: (
+            {"products": []} if method == "vkusvill_product_analogs" else row(20, 130)
+        )
+        data = {"store": "vv", "revision": purchase.revision}
+        self.assertEqual(self.client.post(route + "live/refresh/", data).status_code, 302)
+        snapshot = read_store_search(owner_id=purchase.owner, purchase_id=purchase.pk, store="vv")
+        self.assertEqual(snapshot.basket.at(0).pid, 20)
+        self.assertEqual(snapshot.basket.at(0).cost, 13000)
+
+        search_client.return_value.call.side_effect = lambda method, **kwargs: (
+            {"products": []} if method == "vkusvill_product_analogs" else row(10, 100)
+        )
+        self.assertEqual(self.client.post(route + "live/refresh/", data).status_code, 302)
+        snapshot = read_store_search(owner_id=purchase.owner, purchase_id=purchase.pk, store="vv")
+        self.assertIsNone(snapshot.basket.at(0))
+        self.assertContains(self.client.get(route + "?live=1"), "Не удалось подтвердить выбранный товар")
 
     @patch("storefront.services.live_search.Client")
     def test_lenta_rejects_missing_or_unconfirmed_moscow_address(self, make_client):

@@ -14,6 +14,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseStoreSearch
+from .live_search import PIN_UNVERIFIED
 
 
 class StaleStoreSearch(Exception):
@@ -106,6 +107,8 @@ def begin_store_search(*, owner_id, purchase_id, store) -> StoreSearchTicket:
 
 def _error_code(message) -> str:
     text = str(message).casefold()
+    if text == PIN_UNVERIFIED.casefold():
+        return "pinned_unverified"
     if "429" in text:
         return "rate_limited"
     if text.startswith("http "):
@@ -116,6 +119,7 @@ def _error_code(message) -> str:
 
 
 _ERROR_MESSAGES = {
+    "pinned_unverified": PIN_UNVERIFIED,
     "rate_limited": "Сервис ограничил частоту запросов.",
     "http_error": "Сервис вернул ошибку.",
     "unavailable": "Не удалось связаться с сервисом.",
@@ -149,6 +153,7 @@ def _is_full_failure(basket: Basket) -> bool:
         and len(basket.choices) == size
         and all(not row for row in basket.choices)
         and set(basket.errors) == set(range(size))
+        and all(_error_code(message) != "pinned_unverified" for message in basket.errors.values())
     )
 
 

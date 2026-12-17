@@ -22,7 +22,7 @@
     <p><a href="{% url 'purchase_comparison' purchase.pk %}">Тестовое сравнение</a></p>
     <div class="actions">
       {% for store, result in live_stores.items %}
-      <form method="post" action="{% url 'refresh_live_comparison' purchase.pk %}">
+      <form id="refresh-live-{{ store }}" method="post" action="{% url 'refresh_live_comparison' purchase.pk %}">
         {% csrf_token %}<input type="hidden" name="store" value="{{ store }}"><input type="hidden" name="revision" value="{{ purchase.revision }}">
         <button type="submit">Проверить {% if store == 'lenta' %}Ленту{% else %}ВкусВилл{% endif %}</button>
         {% if result.snapshot %}<p role="status">Проверено {{ result.snapshot.last_success_at|date:"H:i" }} (МСК)</p>{% elif result.status == 'failed' %}<p role="status">Не удалось проверить. Повторите запрос.</p>{% elif result.status == 'pending' %}<p role="status">Идёт проверка.</p>{% else %}<p role="status">Требуется проверка.</p>{% endif %}

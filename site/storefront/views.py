@@ -8,7 +8,7 @@ from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -20,7 +20,7 @@ from agregatorik.stores import LENTA, VV, StoreError
 from .catalog import CATEGORIES, catalog_offer, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
-from .services.live_search import LentaAddressError, search_live_comparison, search_public_lenta, search_public_vkusvill
+from .services.live_search import PIN_UNVERIFIED, LentaAddressError, search_live_comparison, search_public_lenta, search_public_vkusvill
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -239,7 +239,7 @@ def sync_lines(purchase, *, retain_all_choices=False):
         item.save()
     choices = PurchaseOfferChoice.objects.filter(line_id__in=unchanged, revision=purchase.revision - 1)
     if not retain_all_choices:
-        choices = choices.filter(offer_key__startswith="catalog-")
+        choices = choices.filter(Q(offer_key__startswith="catalog-") | Q(store__in=PurchaseOfferChoice.LIVE_STORES.values()))
     choices.update(revision=purchase.revision)
     return result
 
@@ -251,12 +251,25 @@ def save_catalog_choices(values, purchase, lines):
         if not separator or not position.isascii() or not position.isdecimal() or len(position) > 2:
             continue
         index = int(position)
-        if index >= len(lines) or catalog_offer(store, key, lines[index].text) is None:
+        if index >= len(lines):
+            continue
+        if store in PurchaseOfferChoice.LIVE_STORES and re.fullmatch(r"live-[1-9][0-9]{0,17}", key):
+            store = PurchaseOfferChoice.LIVE_STORES[store]
+        elif catalog_offer(store, key, lines[index].text) is None:
             continue
         PurchaseOfferChoice.objects.update_or_create(
             line=lines[index], store=store,
             defaults={"offer_key": key, "revision": purchase.revision},
         )
+
+
+def redirect_to_purchase_comparison(purchase):
+    destination = reverse("purchase_comparison", args=[purchase.pk])
+    if PurchaseOfferChoice.objects.filter(
+        line__purchase=purchase, revision=purchase.revision, store__in=PurchaseOfferChoice.LIVE_STORES.values(),
+    ).exists():
+        destination += "?live=1"
+    return redirect(destination)
 
 
 def validate_purchase_input(address, text):
@@ -468,7 +481,7 @@ def home(request):
                 if address_error or line_errors or list_error:
                     error = address_error or list_error or "Исправьте отмеченные строки списка."
                 if request.POST.get("after_resolve") == "compare" and not error:
-                    return redirect("purchase_comparison", purchase_id=purchase.pk)
+                    return redirect_to_purchase_comparison(purchase)
                 if error:
                     return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&saved_invalid=1#result")
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#result")
@@ -510,7 +523,7 @@ def home(request):
                 if address_error or line_errors or list_error:
                     error = address_error or list_error or "Исправьте отмеченные строки списка."
                 if action == "compare" and not error:
-                    return redirect("purchase_comparison", purchase_id=purchase.pk)
+                    return redirect_to_purchase_comparison(purchase)
         else:
             purchase = target
             request.session["site_purchase"] = purchase.pk
@@ -542,7 +555,7 @@ def home(request):
                 if address_error or line_errors or list_error:
                     error = address_error or list_error or "Исправьте отмеченные строки списка."
                 if action == "compare" and not error:
-                    return redirect("purchase_comparison", purchase_id=purchase.pk)
+                    return redirect_to_purchase_comparison(purchase)
             else:
                 purchase.refresh_from_db()
                 # Persist each conflict independently: concurrent requests with the
@@ -742,7 +755,7 @@ def purchase_comparison(request, purchase_id):
     lines_by_position = {line.position: line for line in lines}
     choices_by_position = {}
     for pos, line in lines_by_position.items():
-        for choice in line.offer_choices.filter(revision=purchase.revision):
+        for choice in line.offer_choices.filter(revision=purchase.revision, store__in=("lenta", "vv")):
             choices_by_position[(pos, choice.store)] = choice.offer_key
     alternative_rows = {}
     active_store = request.GET.get("store", "")
@@ -803,7 +816,14 @@ def refresh_live_comparison(request, purchase_id):
         finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
         return HttpResponse(status=409)
     try:
-        basket = search_live_comparison(purchase.text, store, purchase.address)
+        pinned = {
+            position: int(key.removeprefix("live-"))
+            for position, key in PurchaseOfferChoice.objects.filter(
+                line__purchase=purchase, revision=purchase.revision, store=PurchaseOfferChoice.LIVE_STORES[store],
+            ).values_list("line__position", "offer_key")
+        }
+        basket = (search_live_comparison(purchase.text, store, purchase.address, pinned=pinned)
+                  if pinned else search_live_comparison(purchase.text, store, purchase.address))
     except (ValueError, StoreError):
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
     else:
@@ -898,7 +918,10 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     def details(basket, index):
         offer = basket.at(index)
         if index in basket.errors:
-            return {"problem": "Не удалось проверить предложение", "unresolved": True, "action": "retry"}
+            problem = (PIN_UNVERIFIED if basket.errors[index] == PIN_UNVERIFIED
+                       else "Не удалось проверить предложение")
+            return {"problem": problem, "unresolved": True, "action": "retry",
+                    "store": "lenta" if basket.store == LENTA else "vv"}
         if offer is None:
             return {"problem": "Не найдено", "unresolved": True}
         metadata = (offer_metadata or {}).get((basket.store, offer.pid, offer.name), {})

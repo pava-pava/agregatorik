@@ -22,7 +22,7 @@
   const storeSections = Object.values(sections);
   const lenta = sections.lenta;
   const addressInput = editor.elements.namedItem("address");
-  const editorVersion = () => ["purchase_id", "revision", "text"]
+  const editorVersion = () => ["purchase_id", "revision"]
     .map((field) => editor.elements.namedItem(field).value).join("\u0000");
   let submittedQuery = "";
 
@@ -59,6 +59,7 @@
   function productCard(item, store) {
     const card = document.createElement("article");
     card.dataset.productId = item.id;
+    card.dataset.catalogProduct = "";
     const photo = document.createElement("div");
     photo.className = "catalog-product-photo";
     const placeholder = document.createElement("span");
@@ -89,6 +90,18 @@
       availability = item.stock === 0 ? "Нет в наличии" : `Остаток по каталогу: ${item.stock}`;
     }
     append("p", availability);
+    const select = document.createElement("button");
+    select.type = "button";
+    select.textContent = "Выбрать";
+    select.dataset.addProduct = item.line;
+    select.dataset.catalogKey = `live-${item.id}`;
+    select.disabled = !item.line || store === "lenta" && item.stock === 0;
+    select.setAttribute("aria-label", `Выбрать ${item.name} в ${store === "lenta" ? "Ленте" : "ВкусВилле"}`);
+    const result = document.createElement("span");
+    result.dataset.productAddStatus = "";
+    result.setAttribute("role", "status");
+    if (!item.line) result.textContent = "Добавьте название вручную.";
+    card.append(select, result);
     return card;
   }
 

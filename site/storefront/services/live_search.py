@@ -10,7 +10,7 @@ from math import isfinite
 import re
 from urllib.parse import urlsplit
 
-from agregatorik.model import Basket, Need, options, parse
+from agregatorik.model import AMOUNT, PACK, Basket, Need, offer, options, parse
 from agregatorik.service import Market
 from agregatorik.stores import Client, LENTA, StoreError, VV
 
@@ -31,6 +31,7 @@ class LiveStoreSearchResult:
 
 _PACK_IN_NAME = re.compile(r"\d\s*(?:кг|г|мл|л|шт)\b", re.IGNORECASE)
 _MOSCOW = re.compile(r"\bмосква\b", re.IGNORECASE)
+PIN_UNVERIFIED = "Не удалось подтвердить выбранный товар."
 
 
 class LentaAddressError(ValueError):
@@ -56,6 +57,31 @@ def _include_barcode(item, source):
     if type(value) in (str, int) and re.fullmatch(r"(?:[0-9]{8}|[0-9]{12,14})", str(value)):
         item["ean"] = str(value)
     return item
+
+
+def _catalog_line(name, pack, weight=None):
+    """Make one editable list row. Seller names often contain list separators."""
+    label = re.sub(r";|(?<!\d),|,(?!\d)", " ", name)
+    label = " ".join(label.split())
+    if weight:
+        quantity = f"{weight:g} г".replace(".", ",")
+    elif match := PACK.search(pack):
+        quantity = match[0] if not match[1] else "1 уп"
+    else:
+        quantity = "1 уп"
+    matches = list(AMOUNT.finditer(label))
+    if weight or len(matches) != 1:
+        label = f"{AMOUNT.sub(' ', label).strip(' ,.-')[:65]} {quantity}"
+    try:
+        parse(label)
+        return label
+    except ValueError:
+        label = f"{AMOUNT.sub(' ', label).strip(' ,.-')[:65]} {quantity}"
+        try:
+            parse(label)
+        except ValueError:
+            return ""
+        return label
 
 
 def _image_url(value, host):
@@ -106,8 +132,11 @@ def search_public_lenta(query, address):
         if row.get("priceType") == "promo":
             regular = _catalog_price(row.get("priceRegular"))
             condition = f"Акция. Обычная цена {regular}" if regular else "Акционная цена"
+        pack = _catalog_text(row.get("package"), 80)
+        weight = row.get("weightGrams")
         items.append(_include_barcode({
-            "id": product_id, "name": name, "pack": _catalog_text(row.get("package"), 80),
+            "id": product_id, "name": name, "pack": pack,
+            "line": _catalog_line(name, pack, (weight if _positive_number(weight) else 1000) if row.get("isWeight") else None),
             "price": _catalog_price(row.get("price")), "condition": condition, "stock": stock,
         }, row))
         if image := _image_url(row.get("image"), "cdn.api.lenta.com"):
@@ -148,6 +177,7 @@ def search_public_vkusvill(query):
                 pack = f"Вес или объём по каталогу: {value:g} {unit}".replace(".", ",")
         items.append(_include_barcode({
             "id": product_id, "name": name, "pack": pack, "price": price_label,
+            "line": _catalog_line(name, pack, 1000 if row.get("unit") == "кг" else None),
             "condition": _catalog_text(price.get("discount_info"), 240),
         }, row))
         images = row.get("images")
@@ -189,7 +219,7 @@ def search_store(text: str, store: str, *, address=None, market_factory=None) ->
     return LiveStoreSearchResult(tuple(needs), basket, resolved_address, store_id)
 
 
-def search_live_comparison(text, store, address):
+def search_live_comparison(text, store, address, *, pinned=None):
     seller = LENTA if store == "lenta" else VV
     if seller == LENTA and address and not _MOSCOW.search(address):
         address = f"Москва, {address}"
@@ -207,7 +237,36 @@ def search_live_comparison(text, store, address):
             seen = {candidate.pid for candidate in candidates}
             candidates.extend(candidate for candidate in alternatives if candidate.pid not in seen)
         result.basket.choices[:] = [[replace(candidate, stock=None) for candidate in row] for row in result.basket.choices]
+    if pinned and (seller == VV or result.store_id is not None):
+        _apply_catalog_pins(result, seller, pinned)
     return Basket(store, list(result.needs), result.basket.choices, errors=result.basket.errors)
+
+
+def _apply_catalog_pins(result, seller, pinned):
+    client = Client(seller)
+    for index, product_id in pinned.items():
+        if not 0 <= index < len(result.needs):
+            continue
+        candidates = result.basket.choices[index]
+        selected = next((candidate for candidate in candidates if candidate.pid == product_id), None)
+        if selected is None:
+            try:
+                row = (client.details(product_id, result.store_id) if seller == LENTA
+                       else client.call("vkusvill_product_details", id=product_id))
+                if type(row["id"]) is int and row["id"] == product_id:
+                    if seller == VV:
+                        if row["price"]["currency"] != "RUB":
+                            raise ValueError("unexpected currency")
+                        row = {**row, "available_quantity": None}
+                    selected = offer(seller, result.needs[index], row)
+            except (StoreError, AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+                selected = None
+        if selected is None:
+            result.basket.choices[index] = []
+            result.basket.errors[index] = PIN_UNVERIFIED
+        else:
+            result.basket.errors.pop(index, None)
+            result.basket.choices[index] = [selected, *(candidate for candidate in candidates if candidate.pid != product_id)]
 
 
 def compare_list(text: str, address: str, *, market_factory=None) -> LiveSearchResult:

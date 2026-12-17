@@ -81,7 +81,9 @@ document.querySelectorAll("[data-catalog-category]").forEach((button) => button.
   refreshCatalog();
 }));
 
-document.querySelectorAll("[data-add-product]").forEach((button) => button.addEventListener("click", () => {
+catalogDialog.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-add-product]");
+  if (!button) return;
   const status = button.closest("[data-catalog-product]").querySelector("[data-product-add-status]");
   const line = button.dataset.addProduct;
   const store = button.closest("[data-pair-store]").dataset.pairStore;
@@ -100,11 +102,15 @@ document.querySelectorAll("[data-add-product]").forEach((button) => button.addEv
     list.value += addition;
     index = entries.length;
   }
-  if (!catalogChoices.some((choice) => choice.index === index && choice.store === store && choice.line === line)) {
-    catalogChoices.push({index, line, store, key: button.dataset.catalogKey});
-  }
-  status.textContent = "Выбрано для сравнения.";
-}));
+  const key = button.dataset.catalogKey;
+  const live = key.startsWith("live-");
+  const previous = catalogChoices.findIndex((choice) => choice.index === index && choice.store === store
+    && choice.line === line && choice.key.startsWith("live-") === live);
+  const choice = {index, line, store, key};
+  if (previous < 0) catalogChoices.push(choice);
+  else catalogChoices[previous] = choice;
+  status.textContent = live ? "Добавлено в список." : "Выбрано для сравнения.";
+});
 
 purchaseEditor?.addEventListener("formdata", ({formData}) => {
   const entries = listLines().map(searchText);
