@@ -1,0 +1,34 @@
+import re
+from dataclasses import replace
+
+from agregatorik.model import base, parse, split_list
+
+
+DISPLAY_UNITS = {"г": "кг", "мл": "л"}
+DEMO_BASE = "demo-base"
+
+
+def quantity_control(amount, unit):
+    display = DISPLAY_UNITS.get(unit, unit)
+    if display != unit:
+        amount /= 1000
+    return {"value": f"{amount:g}".replace(".", ","), "unit": display}
+
+
+def parse_quantity(value, unit):
+    if not re.fullmatch(r"[0-9]{1,6}(?:[.,][0-9]{1,3})?", value.strip()):
+        raise ValueError("Введите положительное количество.")
+    return base(value.strip(), unit)
+
+
+def effective_needs(text, lines, store):
+    needs = parse(text)
+    lines = list(lines)
+    if [line.text for line in lines] != split_list(text):
+        return needs
+    for index, line in enumerate(lines):
+        quantity = line.quantities.get(store)
+        if quantity:
+            amount, unit = quantity
+            needs[index] = replace(needs[index], amount=amount, unit=unit)
+    return needs

@@ -435,4 +435,8 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .purchase-substitute-option input[type="radio"] { align-self: start; width: 20px; min-width: 20px; min-height: 20px; height: 20px; margin: 2px 0 0; padding: 0; }
 
 .comparison-issue-link { display: inline-flex; align-items: center; }
+.quantity-editor { margin-block: var(--space-xs); font-size: var(--text-sm); font-weight: 400; }
+.quantity-editor summary { min-height: 44px; align-content: center; color: var(--color-accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.quantity-editor form { display: grid; gap: var(--space-2xs); width: min(100%, 12rem); margin-block-start: var(--space-xs); }
+.quantity-editor :is(input, button) { width: 100%; min-width: 0; min-height: 44px; }
 @media (max-width: 40rem) { .comparison-issue-link { min-height: 44px; } }

@@ -1,3 +1,5 @@
+from math import ceil
+
 from agregatorik.model import Offer, parse, rub
 
 
@@ -49,7 +51,7 @@ def store_catalogs():
     ]
 
 
-def catalog_offer(store, key, line):
+def catalog_offer(store, key, line, *, quantity_changed=False):
     if not key.startswith("catalog-"):
         return None
     product_key = key.removeprefix("catalog-")
@@ -60,9 +62,14 @@ def catalog_offer(store, key, line):
             if item_key != product_key:
                 continue
             item = _PRODUCTS[item_key]
-            if line.casefold() != f"{item['name']} {item['pack']}".casefold():
+            fixture = f"{item['name']} {item['pack']}"
+            if not quantity_changed and line.casefold() != fixture.casefold():
                 return None
             need = parse(line)[0]
-            return Offer(80000 + i, item["name"], 1, cost, need.amount, need.unit,
+            pack = parse(fixture)[0]
+            if (need.query, need.unit) != (pack.query, pack.unit):
+                return None
+            count = ceil(need.amount / pack.amount)
+            return Offer(80000 + i, item["name"], count, cost * count, pack.amount * count, pack.unit,
                          None if item_key == "buckwheat" else 99)
     return None

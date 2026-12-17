@@ -18,6 +18,7 @@ class PurchaseLine(models.Model):
     purchase = models.ForeignKey(Purchase, related_name="lines", on_delete=models.CASCADE)
     position = models.PositiveIntegerField()
     text = models.CharField(max_length=4000)
+    quantities = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["position", "id"]

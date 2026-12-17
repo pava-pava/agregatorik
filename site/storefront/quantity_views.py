@@ -1,0 +1,151 @@
+import uuid
+from dataclasses import replace
+
+from django.db import transaction
+from django.db.models import F
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from agregatorik.model import parse, split_list
+from agregatorik.stores import StoreError
+from .models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
+from .services.live_search import search_live_comparison
+from .services.quantities import DEMO_BASE, DISPLAY_UNITS, parse_quantity
+from .services.store_searches import _decode_basket, _encode_basket
+from .views import _fresh_live_snapshot, owner
+
+
+_STALE = "Список или предложение изменились. Обновите сравнение и повторите правку."
+_STORES = PurchaseOfferChoice.LIVE_STORES
+
+
+def _update_common(purchase, lines, position, amount, unit):
+    line = lines[position]
+    needs = parse(purchase.text)
+    if needs[position].amount == amount and not set(line.quantities) - {DEMO_BASE}:
+        return True
+    tokens = split_list(purchase.text)
+    tokens[position] = f"{needs[position].query} {amount} {unit}"
+    text = "\n".join(tokens)
+    if len(text) > 4000:
+        raise ValueError("Список достиг предельной длины 4000 символов.")
+    if parse(text)[position] != replace(needs[position], amount=amount, unit=unit):
+        raise ValueError("Не удалось изменить количество в этой строке.")
+
+    with transaction.atomic():
+        if not Purchase.objects.filter(pk=purchase.pk, owner=purchase.owner, revision=purchase.revision).update(
+            revision=F("revision") + 1, text=text, updated=timezone.now(),
+        ):
+            return False
+        # Capture the selected articles from the old baskets before the new revision is searched.
+        revision = purchase.revision + 1
+        PurchaseOfferChoice.objects.filter(line__purchase=purchase, revision=purchase.revision).update(revision=revision)
+        slots = PurchaseStoreSearch.objects.filter(
+            purchase=purchase, last_success_revision=purchase.revision, last_success_payload__isnull=False,
+        )
+        for slot in slots:
+            basket = _decode_basket(slot.store, needs, slot.last_success_payload)
+            if basket is None:
+                continue
+            for index, row in enumerate(lines):
+                selected = basket.at(index)
+                if selected:
+                    PurchaseOfferChoice.objects.update_or_create(
+                        line=row, store=_STORES[slot.store],
+                        defaults={"revision": revision, "offer_key": f"live-{selected.pid}"},
+                    )
+        original = line.quantities.get(DEMO_BASE, [needs[position].amount, unit])
+        PurchaseLine.objects.filter(pk=line.pk).update(text=tokens[position], quantities={DEMO_BASE: original})
+    return True
+
+
+def _refresh_single_quantity(purchase, line, position, store, request_id, raw_quantity):
+    snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
+    if not snapshot or str(snapshot.ticket.request_id) != request_id:
+        return False
+    chosen = snapshot.basket.at(position)
+    if chosen is None:
+        return False
+    amount, unit = parse_quantity(raw_quantity, "кг" if chosen.weighted else "уп")
+    slots = PurchaseStoreSearch.objects.filter(
+        purchase=purchase, purchase__owner=purchase.owner, purchase__revision=purchase.revision,
+        revision=purchase.revision, store=store, request_id=snapshot.ticket.request_id,
+        last_success_request_id=snapshot.ticket.request_id, status="ready",
+    )
+    saved = slots.values_list("last_success_payload", flat=True).first()
+    if saved is None:
+        return False
+    base_needs = parse(purchase.text)
+    basket = _decode_basket(store, base_needs, saved)
+    if basket is None or basket.at(position) != chosen or basket.needs != snapshot.basket.needs:
+        return False
+    target = replace(basket.needs[position], amount=amount, unit=unit)
+    fresh = search_live_comparison(line.text, store, purchase.address, pinned={0: chosen.pid}, needs=[target])
+    selected = fresh.at(0)
+    if not selected or selected.pid != chosen.pid:
+        raise ValueError("Магазин не подтвердил это количество выбранного товара. Попробуйте уменьшить количество.")
+    basket.needs[position] = target
+    basket.choices[position] = fresh.choices[0]
+    basket.picks.pop(position, None)
+    basket.errors.pop(position, None)
+    payload = _encode_basket(basket, base_needs)
+    if basket.picks:
+        payload["picks"] = {str(index): value for index, value in basket.picks.items()}
+    ticket = uuid.uuid4()
+    with transaction.atomic():
+        if not slots.filter(last_success_payload=saved).update(
+            request_id=ticket, last_success_request_id=ticket, last_success_payload=payload, handoff=None,
+        ):
+            return False
+        current = PurchaseLine.objects.get(pk=line.pk)
+        current.quantities[_STORES[store]] = [amount, unit]
+        current.save(update_fields=["quantities"])
+        PurchaseOfferChoice.objects.update_or_create(
+            line=current, store=_STORES[store],
+            defaults={"offer_key": f"live-{chosen.pid}", "revision": purchase.revision},
+        )
+    return True
+
+
+@require_POST
+def comparison_quantity(request, purchase_id, line_id):
+    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
+    line = get_object_or_404(PurchaseLine, pk=line_id, purchase=purchase)
+    if request.POST.get("revision") != str(purchase.revision):
+        return HttpResponse(_STALE, status=409)
+    lines = list(purchase.lines.all())
+    if [row.text for row in lines] != split_list(purchase.text):
+        return HttpResponse(_STALE, status=409)
+    position = next(i for i, row in enumerate(lines) if row.pk == line.pk)
+    store = request.POST.get("store", "")
+    raw_quantity = request.POST.get("quantity", "")
+    live = request.POST.get("live") == "1"
+    destination = reverse("purchase_comparison", args=[purchase.pk])
+    try:
+        if store == "all":
+            unit = parse(line.text)[0].unit
+            amount, unit = parse_quantity(raw_quantity, DISPLAY_UNITS.get(unit, unit))
+            stored = _update_common(purchase, lines, position, amount, unit)
+        elif store in _STORES and live:
+            stored = _refresh_single_quantity(
+                purchase, line, position, store, request.POST.get("request_id", ""), raw_quantity,
+            )
+        elif store in _STORES:
+            amount, unit = parse_quantity(raw_quantity, "уп")
+            stored = PurchaseLine.objects.filter(
+                pk=line.pk, purchase__owner=purchase.owner, purchase__revision=purchase.revision,
+                quantities=line.quantities,
+            ).update(quantities={**line.quantities, store: [amount, unit]})
+        else:
+            return HttpResponse(status=400)
+    except (ValueError, StoreError) as exc:
+        message = str(exc) if isinstance(exc, ValueError) else "Не удалось проверить количество. Повторите попытку."
+        request.session["quantity_feedback"] = {"purchase": purchase.pk, "line": str(line.pk), "store": store,
+                                                "message": message}
+    else:
+        if not stored:
+            return HttpResponse(_STALE, status=409)
+    return redirect(f"{destination}{'?live=1' if live else ''}#product-{line.pk}")

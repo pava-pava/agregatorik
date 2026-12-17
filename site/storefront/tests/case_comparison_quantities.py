@@ -1,0 +1,102 @@
+from unittest.mock import patch
+
+from django.test import Client, TestCase
+
+from agregatorik.model import Basket, Offer, parse
+from storefront.models import Purchase
+from storefront.services.store_searches import read_store_search
+
+
+class ComparisonQuantityTests(TestCase):
+    def setUp(self):
+        self.client.post("/", {"text": "Молоко 1 л", "address": "Тверская, 13"})
+        self.purchase = Purchase.objects.get()
+        self.line = self.purchase.lines.get()
+        self.base = f"/purchases/{self.purchase.pk}/comparison/"
+        self.endpoint = f"/purchases/{self.purchase.pk}/lines/{self.line.pk}/quantity/"
+        self.search = self.enterContext(patch("storefront.views.search_live_comparison"))
+        self.single = self.enterContext(patch("storefront.quantity_views.search_live_comparison"))
+        self.search.side_effect = self.single.side_effect = self.result
+
+    @staticmethod
+    def result(text, store, address, *, needs=None, pinned=None):
+        needs = parse(text) if needs is None else needs
+        rows = []
+        for index, need in enumerate(needs):
+            ids = [12, 11] if (pinned or {}).get(index) == 12 else [11, 12]
+            row = []
+            for article in ids:
+                count = need.amount if need.unit == "уп" else (need.amount + 999) // 1000
+                if count <= 5:
+                    row.append(Offer(article, f"Молоко {article}", count, count * article * 1000,
+                                     count * 1000, "мл", 5))
+            rows.append(row)
+        return Basket(store, needs, rows)
+
+    def refresh(self, store):
+        return self.client.post(self.base + "live/refresh/", {"store": store, "revision": self.purchase.revision})
+
+    def snapshot(self, store):
+        return read_store_search(owner_id=self.purchase.owner, purchase_id=self.purchase.pk, store=store)
+
+    def edit(self, store, value, *, request_id="", live=True):
+        return self.client.post(self.endpoint, {
+            "store": store, "quantity": value, "request_id": request_id,
+            "revision": self.purchase.revision, "live": "1" if live else "",
+        }, follow=True)
+
+    def test_isolated_quantity_survives_refresh_and_common_quantity_keeps_article(self):
+        self.refresh("lenta")
+        self.refresh("vv")
+        ticket = self.snapshot("vv").ticket
+        self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "12",
+        })
+        review = self.edit("vv", "3", request_id=ticket.request_id)
+        self.assertContains(review, "Упаковок: 3")
+        self.assertEqual(self.snapshot("vv").basket.quantities, {12: 3})
+        self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 1})
+        self.assertEqual(self.edit("vv", "4", request_id=ticket.request_id).status_code, 409)
+        self.purchase.refresh_from_db()
+        self.assertEqual(parse(self.purchase.text)[0].amount, 1000)
+        self.refresh("vv")
+        self.assertEqual(self.snapshot("vv").basket.quantities, {12: 3})
+        self.assertContains(self.edit("all", "2"), "молоко · 2 л")
+        self.purchase.refresh_from_db()
+        self.line.refresh_from_db()
+        self.assertNotIn("lv-vv", self.line.quantities)
+        self.refresh("lenta")
+        self.refresh("vv")
+        self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 2})
+        self.assertEqual(self.snapshot("vv").basket.quantities, {12: 2})
+
+    def test_unavailable_quantity_keeps_previous_offer_and_foreign_session_cannot_write(self):
+        self.refresh("lenta")
+        ticket = self.snapshot("lenta").ticket
+        self.assertContains(self.edit("lenta", "6", request_id=ticket.request_id), "Магазин не подтвердил это количество")
+        self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 1})
+        self.assertEqual(Client().post(self.endpoint, {"store": "all", "quantity": "2"}).status_code, 404)
+
+    def test_demo_saved_comparison_has_independent_quantities(self):
+        response = self.edit("lenta", "3", live=False)
+        self.assertContains(response, "Упаковок: 3")
+        self.assertContains(response, "300 ₽")
+        response = self.edit("all", "2", live=False)
+        self.assertContains(response, "200 ₽")
+
+    @patch("storefront.handoff_views.Market")
+    @patch("storefront.services.handoff.Client")
+    def test_seller_receives_new_pack_count(self, retailer, market):
+        self.refresh("vv")
+        self.edit("vv", "3", request_id=self.snapshot("vv").ticket.request_id)
+        route = self.base + "live/vv/handoff/"
+        retailer.return_value.call.return_value = {
+            "id": 11, "name": "Молоко 1 л", "unit": "шт", "price": {"current": 110, "currency": "RUB"},
+        }
+        data = {"action": "review", "revision": self.purchase.revision}
+        preview = self.client.post(route, data, follow=True)
+        self.assertContains(preview, "Упаковок: 3")
+        market.return_value.share.return_value = "https://vkusvill.ru/preview/"
+        self.client.post(route, {**data, "action": "confirm", "review_id": preview.context["review"]["id"]})
+        self.assertEqual(market.return_value.share.call_args.args[0].quantities, {11: 3})
