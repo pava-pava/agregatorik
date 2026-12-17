@@ -123,8 +123,8 @@ dialog#catalog-dialog::backdrop { background: #13251f66; }
 .catalog-product-photo { position: relative; display: grid; place-items: center; width: 100%; min-width: 0; aspect-ratio: 1 / 1; overflow: hidden; border-radius: var(--radius-field); background: var(--color-paper-2); color: var(--color-muted); font-size: var(--text-sm); }
 .catalog-product-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 .catalog-product-photo.has-photo img { opacity: 1; }
-.catalog-product-photo.landscape-photo img { object-fit: contain; }
-.catalog-product-photo.landscape-photo { background: transparent; }
+.catalog-product-photo.portrait-photo img { object-fit: contain; }
+.catalog-product-photo.portrait-photo { background: transparent; }
 .catalog-pair-label { display: none; }
 .catalog-pair-missing { padding: var(--space-sm); border: 1px dashed var(--color-rule); border-radius: var(--radius-card); color: var(--color-muted); font-size: var(--text-sm); }
 .live-catalog-results article { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; align-content: start; gap: var(--space-2xs); min-width: 0; }

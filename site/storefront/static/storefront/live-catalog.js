@@ -72,7 +72,7 @@
       image.referrerPolicy = "no-referrer";
       image.addEventListener("load", () => {
         photo.classList.add("has-photo");
-        photo.classList.toggle("landscape-photo", image.naturalWidth > image.naturalHeight);
+        photo.classList.toggle("portrait-photo", image.naturalHeight > image.naturalWidth);
         placeholder.hidden = true;
       }, {once: true});
       image.addEventListener("error", () => image.remove(), {once: true});

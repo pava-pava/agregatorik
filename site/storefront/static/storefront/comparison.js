@@ -126,7 +126,7 @@
   const fitPhoto = image => {
     const frame = image.closest('.offer-card-photo');
     frame.classList.add('has-photo');
-    frame.classList.toggle('landscape-photo', image.naturalWidth > image.naturalHeight);
+    frame.classList.toggle('portrait-photo', image.naturalHeight > image.naturalWidth);
   };
   document.addEventListener?.('load', event => {
     if (event.target.matches?.('.offer-card-photo img')) fitPhoto(event.target);
@@ -142,7 +142,7 @@
       delete image.dataset.photoLookup;
       image.src = lookup;
     } else {
-      image.closest('.offer-card-photo').classList.remove('has-photo', 'landscape-photo');
+      image.closest('.offer-card-photo').classList.remove('has-photo', 'portrait-photo');
       image.remove();
     }
   }, true);
