@@ -8,9 +8,8 @@ from dataclasses import dataclass, replace
 from html import unescape
 from math import isfinite
 import re
-from urllib.parse import urlsplit
 
-from agregatorik.model import AMOUNT, PACK, Basket, Need, offer, options, parse
+from agregatorik.model import AMOUNT, PACK, Basket, Need, catalog_photo_url, offer, options, parse
 from agregatorik.service import Market
 from agregatorik.stores import Client, LENTA, StoreError, VV
 
@@ -84,14 +83,22 @@ def _catalog_line(name, pack, weight=None):
         return label
 
 
-def _image_url(value, host):
-    if not isinstance(value, str) or len(value) > 2000:
-        return ""
+def live_product_photo(store, product_id, address):
+    """Find a missing catalogue photo by the already selected seller article."""
+    seller = LENTA if store == "lenta" else VV
+    client = Client(seller)
     try:
-        url = urlsplit(value)
-    except ValueError:
+        if seller == LENTA:
+            lookup = address if _MOSCOW.search(address) else f"Москва, {address}"
+            store_id, resolved = client.resolve(lookup)
+            if not _MOSCOW.search(resolved):
+                return ""
+            row = client.details(product_id, store_id)
+        else:
+            row = client.call("vkusvill_product_details", id=product_id)
+        return catalog_photo_url(row, seller == VV) if row["id"] == product_id else ""
+    except (StoreError, AttributeError, KeyError, TypeError, ValueError):
         return ""
-    return value if url.scheme == "https" and url.netloc == host and url.path else ""
 
 
 def search_public_lenta(query, address):
@@ -139,7 +146,7 @@ def search_public_lenta(query, address):
             "line": _catalog_line(name, pack, (weight if _positive_number(weight) else 1000) if row.get("isWeight") else None),
             "price": _catalog_price(row.get("price")), "condition": condition, "stock": stock,
         }, row))
-        if image := _image_url(row.get("image"), "cdn.api.lenta.com"):
+        if image := catalog_photo_url(row, vv=False):
             items[-1]["image"] = image
     if rows and not items:
         raise StoreError("Некорректные карточки каталога")
@@ -180,12 +187,8 @@ def search_public_vkusvill(query):
             "line": _catalog_line(name, pack, 1000 if row.get("unit") == "кг" else None),
             "condition": _catalog_text(price.get("discount_info"), 240),
         }, row))
-        images = row.get("images")
-        if isinstance(images, list):
-            image = next((_image_url(entry.get("medium") or entry.get("small"), "img.vkusvill.ru")
-                          for entry in images if isinstance(entry, dict)), "")
-            if image:
-                items[-1]["image"] = image
+        if image := catalog_photo_url(row, vv=True):
+            items[-1]["image"] = image
     if rows and not items:
         raise StoreError("Некорректные карточки каталога")
     return items

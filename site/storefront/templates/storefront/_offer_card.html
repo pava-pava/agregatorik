@@ -1,6 +1,13 @@
 <details class="offer-card">
   <summary class="offer-card-summary">
-    <span class="offer-card-photo"><span aria-hidden="true">Фото нет</span>{% if offer.image %}<img src="{{ offer.image }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</span>
+    <span class="offer-card-photo catalog-product-photo">
+      {% if offer.demo_photo %}
+        <span class="catalog-product-image catalog-product-image--{{ offer.demo_photo }}" aria-hidden="true"></span>
+      {% else %}
+        <span aria-hidden="true">Нет фото</span>
+        {% if offer.image or offer.photo_lookup %}<img src="{{ offer.image|default:offer.photo_lookup }}"{% if offer.image and offer.photo_lookup %} data-photo-lookup="{{ offer.photo_lookup }}"{% endif %} alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
+      {% endif %}
+    </span>
     <strong class="offer-card-price{% if not offer.price %} offer-card-price-unknown{% endif %}">{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</strong>
     <span class="offer-card-title">{{ offer.name }}</span>
     {% if offer.packaging %}<small class="offer-card-pack">{{ offer.packaging }}</small>{% endif %}

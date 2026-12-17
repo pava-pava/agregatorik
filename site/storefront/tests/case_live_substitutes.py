@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import Client, TestCase
 
 from agregatorik.model import Basket, Offer, parse
 from agregatorik.stores import StoreError
@@ -17,6 +17,27 @@ class LiveSubstituteTests(TestCase):
 
     def refresh(self, store):
         return self.client.post(self.base + "live/refresh/", {"store": store, "revision": self.revision})
+
+    def test_demo_comparison_uses_catalogue_illustrations(self):
+        self.assertContains(self.client.get("/demo/"), "catalog-product-image--milk-liter")
+        self.assertContains(self.client.get(self.base), "catalog-product-image--milk-liter")
+
+    @patch("storefront.services.live_search.Client")
+    @patch("storefront.views.search_live_comparison")
+    def test_photo_fallback_looks_up_the_exact_selected_article(self, search, retailer):
+        needs = parse(self.purchase.text)
+        item = Offer(4275, "Молоко 3,2%, 1 л", 1, 11500, 1000, "мл", None)
+        search.return_value = Basket("vv", needs, [[item]])
+        self.refresh("vv")
+        path = self.base + "live/vv/photo/4275/"
+        self.assertContains(self.client.get(self.base + "?live=1"), f'src="{path}"')
+        self.assertEqual(Client().get(path).status_code, 404)
+        self.assertEqual(self.client.get(self.base + "live/vv/photo/4276/").status_code, 404)
+        retailer.assert_not_called()
+        url = "https://img.vkusvill.ru/pim/milk.webp"
+        retailer.return_value.call.return_value = {"id": 4275, "images": [{"medium": url}]}
+        self.assertRedirects(self.client.get(path), url, fetch_redirect_response=False)
+        retailer.return_value.call.assert_called_once_with("vkusvill_product_details", id=4275)
 
     @patch("storefront.views.search_live_comparison")
     def test_initial_state_then_independent_check_failure_and_retry(self, search):

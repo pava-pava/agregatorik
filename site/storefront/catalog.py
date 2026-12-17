@@ -27,6 +27,18 @@ STORE_CATALOGS = (
 _PRODUCTS = {item["id"]: item for item in CATALOG}
 
 
+def demo_catalog_photo(need, offer):
+    """Use the matching catalogue illustration for a known demo product."""
+    if offer.name == "Тестовая позиция":
+        name = need.query.split()[0].casefold()
+    else:
+        name = offer.name.split()[0].strip(",").casefold()
+    if name == "молоко" and offer.unit == "мл":
+        size = offer.amount / offer.count if offer.count else 0
+        return {930: "milk-930", 1000: "milk-liter"}.get(size, "")
+    return {"яйца": "eggs", "бананы": "bananas", "хлеб": "bread", "гречка": "buckwheat"}.get(name, "")
+
+
 def store_catalogs():
     return [
         {"key": store, "name": label, "items": [

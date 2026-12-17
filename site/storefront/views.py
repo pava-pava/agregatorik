@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -17,10 +18,12 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub, size
 from agregatorik.stores import LENTA, VV, StoreError
-from .catalog import CATEGORIES, catalog_offer, store_catalogs
+from .catalog import CATEGORIES, catalog_offer, demo_catalog_photo, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
-from .services.live_search import PIN_UNVERIFIED, LentaAddressError, search_live_comparison, search_public_lenta, search_public_vkusvill
+from .services.live_search import (
+    PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill,
+)
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -858,6 +861,21 @@ def choose_live_offer(request, purchase_id):
     return redirect(f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1#product-{line_id}")
 
 
+@require_GET
+@never_cache
+def comparison_product_photo(request, purchase_id, store, product_id):
+    current_owner = owner(request)
+    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
+    if store not in ("lenta", "vv"):
+        return HttpResponse(status=404)
+    snapshot = _fresh_live_snapshot(current_owner, purchase, store)
+    if not snapshot or not any(item.pid == product_id for item in snapshot.basket.selected):
+        return HttpResponse(status=404)
+    key = f"catalog-photo:{purchase.pk}:{purchase.revision}:{store}:{product_id}"
+    url = cache.get_or_set(key, lambda: live_product_photo(store, product_id, purchase.address), timeout=300)
+    return redirect(url) if url else HttpResponse(status=404)
+
+
 @require_POST
 def refresh_comparison(request, purchase_id):
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
@@ -964,7 +982,10 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         elif offer_details["quantity_problem"]:
             problems.append("Количество нельзя сопоставить с запросом")
         action = "edit" if offer_details["shortage"] or offer_details["quantity_problem"] else ""
+        photo_lookup = (reverse("comparison_product_photo", args=[purchase.pk, key, offer.pid])
+                        if live_stores else "")
         return {"name": offer.name, "brand": metadata.get("brand"), "image": offer.image if live_stores else "",
+                "photo_lookup": photo_lookup, "demo_photo": "" if live_stores else demo_catalog_photo(needs[index], offer),
                 "packaging": metadata.get("packaging"), **offer_details,
                 "cost": offer.cost,
                 "price": rub(offer.cost) if offer.cost is not None else None,

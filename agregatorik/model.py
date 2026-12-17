@@ -290,7 +290,7 @@ def vv_price(price, count, weighted):
     return (current if Decimal(str(count)) >= minimum else None), condition
 
 
-def _offer_image(row, vv):
+def catalog_photo_url(row, vv):
     images = [row.get("image")]
     if vv and isinstance(row.get("images"), list):
         for item in row["images"]:
@@ -383,7 +383,7 @@ def offer(store, need, row):
         weighted,
         row.get("ean", ""),
         promotion,
-        _offer_image(row, vv),
+        catalog_photo_url(row, vv),
     )
 
 

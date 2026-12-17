@@ -124,7 +124,15 @@
 
   bindControls(document);
   document.addEventListener?.('error', event => {
-    if (event.target.matches?.('.offer-card-photo img')) event.target.remove();
+    const image = event.target;
+    if (!image.matches?.('.offer-card-photo img')) return;
+    const lookup = image.dataset.photoLookup;
+    if (lookup) {
+      delete image.dataset.photoLookup;
+      image.src = lookup;
+    } else {
+      image.remove();
+    }
   }, true);
 
   const control = document.querySelector('.comparison-filter');
