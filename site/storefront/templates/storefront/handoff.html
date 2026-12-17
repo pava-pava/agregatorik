@@ -1,0 +1,79 @@
+{% load static %}<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Состав для магазина «{{ seller }}» | Agregatorik</title>
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=24">
+  <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
+  <script defer src="{% static 'storefront/signin.js' %}?v=2"></script>
+</head>
+<body>
+  <header class="container">
+    <a class="brand-home" href="{% url 'home' %}"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span></a>
+    <span class="city">Москва</span>
+    {% include "storefront/_account_signin.html" %}
+  </header>
+  <main class="container demo-page">
+    <div class="demo-content">
+      <a class="demo-back" href="{% url 'purchase_comparison' purchase.pk %}?live=1#basket-composition">К сравнению</a>
+      <h1>Состав для магазина «{{ seller }}»</h1>
+      <p>Адрес: {{ review.address|default:purchase.address }}</p>
+      <p>Профиль магазина: гостевой</p>
+      {% if message %}<p role="alert" class="form-error">{{ message }}</p>{% endif %}
+      {% if review.rows %}
+      <section class="basket-composition-store" aria-labelledby="review-title">
+        <div class="basket-composition-body">
+          <h2 id="review-title">Проверенные позиции</h2>
+          <ul class="basket-composition-list">
+            {% for row in review.rows %}
+            <li>
+              <span class="composition-request">{{ row.name|default:row.need }}</span>
+              {% if row.price %}<strong class="composition-price">{{ row.price }}</strong>{% endif %}
+              <small class="composition-actual">{{ row.need }}{% if row.amount %} · {{ row.amount }}{% endif %}</small>
+              {% if row.changed %}<small class="composition-actual">Было: {{ row.old_price|default:"цена неизвестна" }}. Стало: {{ row.price|default:"цена неизвестна" }}.</small>{% endif %}
+              {% if row.issue %}<small class="composition-problem">{{ row.issue }}</small>{% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% if review.subtotal %}<p>Товары: <strong>{{ review.subtotal }}</strong></p>{% endif %}
+          <p>Доставка: {{ review.fees.0|default:"неизвестна" }}. Сборы: {{ review.fees.1|default:"неизвестны" }}. Минимум: {{ review.fees.2|default:"неизвестен" }}.</p>
+          {% if review.total %}<p>Расчётный итог: <strong>{{ review.total }}</strong></p>{% endif %}
+          {% if review.stock_unknown %}<p>Остатки по адресу уточнит продавец.</p>{% endif %}
+        </div>
+      </section>
+      {% endif %}
+      {% if review.issue %}<p role="status">Передача недоступна: {{ review.issue }}</p>{% endif %}
+      {% if link %}
+        <p><a href="{{ link }}" target="_blank" rel="noopener noreferrer">Открыть состав у продавца <span>(новая вкладка)</span></a></p>
+        <p>Проверьте состав и условия у продавца. Заказ оформляется в магазине.</p>
+      {% elif review.status == "failed" %}
+        <p role="alert">Магазин не подтвердил создание ссылки. Проверьте состав заново, чтобы повторить передачу.</p>
+      {% elif busy %}
+        <p role="status">Запрос выполняется. <a href="{% url 'seller_handoff' purchase.pk store %}">Обновить статус</a></p>
+      {% elif review.status == "sent" or review.status == "sending" %}
+        <p role="status">Ссылка этой проверки недоступна. Проверьте состав заново.</p>
+      {% elif not available %}
+        <p role="status">Обновите предложения выбранной сети в сравнении.</p>
+      {% endif %}
+      {% if available and not busy and not link %}
+      <div class="actions">
+        {% if review.status == "reviewed" and not review.issue %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="revision" value="{{ purchase.revision }}">
+          <input type="hidden" name="review_id" value="{{ review.id }}">
+          <button class="submit" type="submit" name="action" value="confirm">Подтвердить состав</button>
+        </form>
+        {% endif %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="revision" value="{{ purchase.revision }}">
+          <button type="submit" name="action" value="review">{% if review %}Проверить заново{% else %}Проверить цены и наличие{% endif %}</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </main>
+</body>
+</html>

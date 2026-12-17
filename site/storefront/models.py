@@ -66,6 +66,7 @@ class PurchaseStoreSearch(models.Model):
     last_success_at = models.DateTimeField(null=True, blank=True)
     started_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    handoff = models.JSONField(null=True, blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["purchase", "store"], name="unique_purchase_store_search")]

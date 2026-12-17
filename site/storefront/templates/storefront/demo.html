@@ -66,8 +66,8 @@
       </tbody>{% endfor %}
     </table>
     <section class="basket-composition" id="basket-composition" aria-labelledby="basket-composition-title">
-      <h2 id="basket-composition-title">Состав тестовых корзин</h2>
-      <p>Откройте корзину, чтобы посмотреть позиции. Это только тестовые данные, без покупки и перехода к продавцу.</p>
+      <h2 id="basket-composition-title">{% if live_stores %}Состав корзин{% else %}Состав тестовых корзин{% endif %}</h2>
+      {% if not live_stores %}<p>Откройте корзину, чтобы посмотреть позиции. Это только тестовые данные, без покупки и перехода к продавцу.</p>{% endif %}
       {% for review in basket_reviews %}<details class="basket-composition-store" name="basket-composition"{% if review.fees_open %} open{% endif %}>
         <summary id="basket-action-{{ review.side }}">
           <strong>{% if review.remaining %}Посмотреть корзину{% elif review.has_issues %}Посмотреть состав{% else %}Выбрать корзину{% endif %}</strong>
@@ -89,6 +89,11 @@
             <button id="fee-submit-{{ review.side }}" type="submit"{% if live_stores and review.side == "left" and not live_stores.lenta.snapshot or live_stores and review.side == "right" and not live_stores.vv.snapshot %} disabled{% endif %}>Сохранить суммы</button>
             <p id="fees-result-{{ review.side }}" tabindex="-1" role="{% if review.fees.error %}alert{% else %}status{% endif %}" aria-live="polite">{% if review.fees.error %}{{ review.fees.error }}{% elif review.fees.stale %}Адрес или состав изменился. Сверьте условия заново.{% elif review.fees.total is not None %}Расчётный итог: <strong class="fee-total">{{ review.fees.total }}</strong>{% elif review.fees.shortage %}До минимальной суммы товаров не хватает {{ review.fees.shortage }}. {{ review.fees.product_sum }}{% elif review.fees.issue %}Условия сохранены; итог недоступен: {{ review.fees.issue }}. {{ review.fees.product_sum }}{% elif review.fees.saved %}Условия сохранены, но не все три суммы известны. {{ review.fees.product_sum }}{% else %}Доставка, сборы и минимум неизвестны. {% if review.known_sum %}Товары: {{ review.known_sum }}{% else %}Сумма товаров неизвестна.{% endif %}{% endif %}</p>
           </form>
+          {% if live_stores and review.side == "left" and live_stores.lenta.snapshot %}
+          <p><a href="{% url 'seller_handoff' purchase.pk 'lenta' %}">Подготовить состав для Ленты</a></p>
+          {% elif live_stores and review.side == "right" and live_stores.vv.snapshot %}
+          <p><a href="{% url 'seller_handoff' purchase.pk 'vv' %}">Подготовить состав для ВкусВилла</a></p>
+          {% endif %}
           <a class="basket-composition-return" href="#basket-action-{{ review.side }}" data-composition-return>К сравнению</a>
         </div>
       </details>{% endfor %}

@@ -1,0 +1,104 @@
+from dataclasses import asdict, replace
+from decimal import Decimal
+
+from agregatorik.model import Basket, offer, rub, size
+from agregatorik.stores import Client, LENTA, VV, StoreError
+
+
+SELLERS = {"lenta": LENTA, "vv": VV}
+
+
+def recheck(purchase, source, fees):
+    """Reprice the exact chosen articles. A different pack needs a new choice."""
+    seller = SELLERS[source.store]
+    client = Client(seller)
+    address = purchase.address.strip()
+    if not address:
+        raise StoreError("Сохраните адрес списка.")
+    if seller == LENTA:
+        lookup = address if "москва" in address.casefold() else f"Москва, {address}"
+        store_id, address = client.resolve(lookup)
+        if "москва" not in address.casefold():
+            raise StoreError("Не удалось подтвердить московский адрес.")
+
+    articles = {}
+    rows = []
+    choices = []
+    for index, need in enumerate(source.needs):
+        chosen = source.at(index)
+        current = None
+        issue = "Позиция не подобрана."
+        if chosen:
+            if chosen.pid not in articles:
+                try:
+                    articles[chosen.pid] = (
+                        client.details(chosen.pid, store_id) if seller == LENTA
+                        else client.call("vkusvill_product_details", id=chosen.pid)
+                    )
+                except (StoreError, KeyError, TypeError, ValueError):
+                    articles[chosen.pid] = {}
+            raw = articles[chosen.pid]
+            issue = "Не удалось подтвердить выбранный товар, его цену или количество."
+            try:
+                if isinstance(raw, dict) and type(raw.get("id")) is int and raw["id"] == chosen.pid:
+                    if seller == VV and raw["price"].get("currency") != "RUB":
+                        raise ValueError("unexpected currency")
+                    if seller == VV:
+                        raw = {**raw, "available_quantity": None}
+                    current = offer(seller, need, raw)
+            except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+                current = None
+            if current and (current.count, current.amount, current.unit, current.weighted) != (
+                chosen.count, chosen.amount, chosen.unit, chosen.weighted
+            ):
+                current = None
+                issue = "Фасовка или единица продажи изменилась. Выберите товар заново."
+            if current and seller == VV and chosen.promotion and not current.promotion:
+                issue = "Условия прежней скидки не подтверждены."
+                current = replace(current, cost=None)
+
+        choices.append([current] if current else [])
+        amount = ""
+        if current:
+            if current.weighted:
+                amount = size(current.amount, current.unit)
+                if seller == LENTA:
+                    amount += f" · порций: {current.count:g}"
+            else:
+                amount = f"Упаковок: {current.count:g}"
+                if current.unit != "уп":
+                    amount += f" · всего {size(current.amount, current.unit)}"
+        rows.append({
+            "need": need.label(),
+            "name": current.name if current else chosen.name if chosen else "",
+            "amount": amount,
+            "old_price": rub(chosen.cost) if chosen and chosen.cost is not None else "",
+            "price": rub(current.cost) if current and current.cost is not None else "",
+            "changed": bool(current and chosen.cost != current.cost),
+            "issue": issue if current is None or current.cost is None else "",
+        })
+
+    basket = Basket(seller, source.needs, choices, fees=fees)
+    issue = basket.issue
+    if seller == LENTA:
+        for article_id, count in basket.quantities.items():
+            limits = articles[article_id].get("saleLimit") or {}
+            minimum, maximum, step = limits.get("min"), limits.get("max"), limits.get("step")
+            if ((minimum is not None and count < minimum) or (maximum is not None and count > maximum)
+                    or (step and Decimal(str(count)) % Decimal(str(step)))):
+                issue = "Суммарное количество одного из товаров выходит за лимит продажи."
+                break
+    if len(basket.quantities) > 100:
+        issue = "В ссылке продавца может быть до 100 разных товаров."
+    # Fees were checked for the original composition. A price change can change the tariff.
+    fees_current = not any(row["changed"] or row["issue"] for row in rows)
+    return {
+        "address": address,
+        "rows": rows,
+        "issue": issue,
+        "subtotal": rub(basket.subtotal) if any(row["price"] for row in rows) else "",
+        "fees": [rub(value) if fees_current and value is not None else "" for value in fees],
+        "total": rub(basket.total) if fees_current and not issue and basket.total is not None else "",
+        "stock_unknown": any(item.stock is None for item in basket.selected),
+        "offers": [asdict(item) for item in basket.selected] if not issue else [],
+    }

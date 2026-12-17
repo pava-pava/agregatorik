@@ -81,6 +81,7 @@ def begin_store_search(*, owner_id, purchase_id, store) -> StoreSearchTicket:
                 revision=purchase.revision,
                 status="pending",
                 failure_code="",
+                handoff=None,
                 started_at=timezone.now(),
                 finished_at=None,
             )
@@ -223,7 +224,11 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         picks[str(position)] = choice
     else:
         picks.pop(str(position), None)
-    return slots.filter(last_success_payload=payload).update(last_success_payload={**payload, "picks": picks}) == 1
+    if picks == payload.get("picks", {}):
+        return True
+    return slots.filter(last_success_payload=payload).update(
+        last_success_payload={**payload, "picks": picks}, handoff=None,
+    ) == 1
 
 
 def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:

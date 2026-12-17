@@ -1,5 +1,5 @@
 from django.urls import path
-from storefront import account_views, views
+from storefront import account_views, handoff_views, views
 
 urlpatterns = [
     path("", views.home, name="home"),
@@ -18,6 +18,7 @@ urlpatterns = [
     path("purchases/<int:purchase_id>/comparison/refresh/", views.refresh_comparison, name="refresh_comparison"),
     path("purchases/<int:purchase_id>/comparison/live/refresh/", views.refresh_live_comparison, name="refresh_live_comparison"),
     path("purchases/<int:purchase_id>/comparison/live/choose/", views.choose_live_offer, name="choose_live_offer"),
+    path("purchases/<int:purchase_id>/comparison/live/<str:store>/handoff/", handoff_views.seller_handoff, name="seller_handoff"),
     path("purchases/<int:purchase_id>/lines/<uuid:line_id>/", views.change_line, name="change_line"),
     path("purchases/<int:purchase_id>/offers/choose/", views.choose_test_offer, name="choose_test_offer"),
     path("healthz", views.health, name="health"),

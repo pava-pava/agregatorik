@@ -103,7 +103,10 @@ def delivery_fees(request, purchase_id=None):
     if error:
         request.session[key + ":feedback"] = {"values": values, "error": error}
     else:
-        request.session[key] = {"fees": fees, "signature": signature, "needs_review": False}
+        prior = request.session.get(key, {})
+        version = prior.get("version") if prior.get("fees") == fees and prior.get("signature") == signature else None
+        request.session[key] = {"fees": fees, "signature": signature, "needs_review": False,
+                                "version": version or uuid.uuid4().hex}
         request.session.pop(key + ":feedback", None)
     return redirect(f"{destination}?{'live=1&' if live else ''}fees_{'error' if error else 'saved'}={side}#basket-action-{side}")
 
