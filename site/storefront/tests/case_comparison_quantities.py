@@ -85,6 +85,18 @@ class ComparisonQuantityTests(TestCase):
         response = self.edit("all", "2", live=False)
         self.assertContains(response, "200 ₽")
 
+    def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
+        self.refresh("vv")
+        for step, expected in (("1", 2), ("-1", 1)):
+            ticket = self.snapshot("vv").ticket
+            response = self.client.post(self.endpoint, {
+                "store": "vv", "step": step, "quantity": "99", "request_id": ticket.request_id,
+                "live": "1", "revision": self.purchase.revision,
+            })
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(self.snapshot("vv").basket.quantities, {11: expected})
+        self.assertEqual(Purchase.objects.get().text, self.purchase.text)
+
     @patch("storefront.handoff_views.Market")
     @patch("storefront.services.handoff.Client")
     def test_seller_receives_new_pack_count(self, retailer, market):

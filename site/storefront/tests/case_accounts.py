@@ -26,7 +26,7 @@ class IssuedAccountTests(TestCase):
             "text": "Молоко 930 мл", "address": "Тверская, 13", "intent": "compare",
             "catalog_choice": "0:lenta:catalog-milk-930",
         })
-        return Purchase.objects.get(owner=self.client.session["site_owner"]), result["Location"]
+        return Purchase.objects.get(owner=self.client.session["site_owner"]), result["Location"].split("?", 1)[0]
 
     def test_import_moves_current_list_once_and_restores_it_in_a_second_session(self):
         purchase, url = self.guest_purchase()

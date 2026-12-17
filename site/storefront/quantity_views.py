@@ -13,7 +13,7 @@ from agregatorik.model import parse, split_list
 from agregatorik.stores import StoreError
 from .models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import search_live_comparison
-from .services.quantities import DEMO_BASE, DISPLAY_UNITS, parse_quantity
+from .services.quantities import DEMO_BASE, DISPLAY_UNITS, parse_quantity, quantity_increment, step_quantity
 from .services.store_searches import _decode_basket, _encode_basket
 from .views import _fresh_live_snapshot, owner
 
@@ -62,14 +62,18 @@ def _update_common(purchase, lines, position, amount, unit):
     return True
 
 
-def _refresh_single_quantity(purchase, line, position, store, request_id, raw_quantity):
+def _refresh_single_quantity(purchase, line, position, store, request_id, raw_quantity, step):
     snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
     if not snapshot or str(snapshot.ticket.request_id) != request_id:
         return False
     chosen = snapshot.basket.at(position)
     if chosen is None:
         return False
-    amount, unit = parse_quantity(raw_quantity, "кг" if chosen.weighted else "уп")
+    if step:
+        amount, unit = step_quantity(chosen.amount if chosen.weighted else chosen.count,
+                                     "г" if chosen.weighted else "уп", step, quantity_increment(chosen, store))
+    else:
+        amount, unit = parse_quantity(raw_quantity, "кг" if chosen.weighted else "уп")
     slots = PurchaseStoreSearch.objects.filter(
         purchase=purchase, purchase__owner=purchase.owner, purchase__revision=purchase.revision,
         revision=purchase.revision, store=store, request_id=snapshot.ticket.request_id,
@@ -122,19 +126,25 @@ def comparison_quantity(request, purchase_id, line_id):
     position = next(i for i, row in enumerate(lines) if row.pk == line.pk)
     store = request.POST.get("store", "")
     raw_quantity = request.POST.get("quantity", "")
+    step = request.POST.get("step", "")
+    if step not in ("", "-1", "1"):
+        return HttpResponse(status=400)
     live = request.POST.get("live") == "1"
     destination = reverse("purchase_comparison", args=[purchase.pk])
     try:
         if store == "all":
-            unit = parse(line.text)[0].unit
-            amount, unit = parse_quantity(raw_quantity, DISPLAY_UNITS.get(unit, unit))
+            need = parse(line.text)[0]
+            amount, unit = (step_quantity(need.amount, need.unit, step) if step else
+                            parse_quantity(raw_quantity, DISPLAY_UNITS.get(need.unit, need.unit)))
             stored = _update_common(purchase, lines, position, amount, unit)
         elif store in _STORES and live:
             stored = _refresh_single_quantity(
-                purchase, line, position, store, request.POST.get("request_id", ""), raw_quantity,
+                purchase, line, position, store, request.POST.get("request_id", ""), raw_quantity, step,
             )
         elif store in _STORES:
             amount, unit = parse_quantity(raw_quantity, "уп")
+            if step:
+                amount, unit = step_quantity(amount, unit, step)
             stored = PurchaseLine.objects.filter(
                 pk=line.pk, purchase__owner=purchase.owner, purchase__revision=purchase.revision,
                 quantities=line.quantities,

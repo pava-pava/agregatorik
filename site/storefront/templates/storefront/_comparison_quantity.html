@@ -1,19 +1,25 @@
 {% if purchase and row.line_id and control %}
-<details class="quantity-editor" data-quantity-scope="{{ scope }}"{% if quantity_feedback.line == row.line_id and quantity_feedback.store == scope %} open{% endif %}>
-  <summary>{% if scope == "all" %}Количество для обеих сетей{% elif scope == "lenta" %}Количество в Ленте{% else %}Количество во ВкусВилле{% endif %}</summary>
-  <form method="post" action="{% url 'comparison_quantity' purchase.pk row.line_id %}">
+{% if scope == "all" %}<details class="quantity-editor"{% if quantity_feedback.line == row.line_id and quantity_feedback.store == scope %} open{% endif %}><summary>Количество для обеих сетей</summary>{% endif %}
+  <form class="quantity-form" data-quantity-scope="{{ scope }}" method="post" action="{% url 'comparison_quantity' purchase.pk row.line_id %}">
     {% csrf_token %}
     <input type="hidden" name="revision" value="{{ purchase.revision }}">
     <input type="hidden" name="store" value="{{ scope }}">
     {% if control.request_id %}<input type="hidden" name="request_id" value="{{ control.request_id }}">{% endif %}
     {% if live_stores %}<input type="hidden" name="live" value="1">{% endif %}
-    <label for="quantity-{{ scope }}-{{ row.line_id }}">Количество, {{ control.unit }}</label>
-    <input id="quantity-{{ scope }}-{{ row.line_id }}" name="quantity" value="{{ control.value }}"
-      inputmode="{% if control.unit == 'кг' or control.unit == 'л' %}decimal{% else %}numeric{% endif %}" maxlength="10" required>
+    <div class="quantity-stepper" role="group" aria-label="{% if scope == 'all' %}Количество для обеих сетей{% elif scope == 'lenta' %}Количество в Ленте{% else %}Количество во ВкусВилле{% endif %}">
+      <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Сохранить количество</button>
+      <button type="submit" name="step" value="-1" aria-label="Уменьшить количество"{% if not control.can_decrease %} disabled{% endif %}>−</button>
+      <label class="quantity-stepper-value">
+        <span class="visually-hidden">Количество, {{ control.unit }}</span>
+        <input name="quantity" value="{{ control.value }}" enterkeyhint="done"
+          inputmode="{% if control.unit == 'кг' or control.unit == 'л' %}decimal{% else %}numeric{% endif %}" maxlength="10" required>
+        <small aria-hidden="true">{{ control.unit }}</small>
+      </label>
+      <button type="submit" name="step" value="1" aria-label="Увеличить количество">+</button>
+    </div>
     {% if quantity_feedback.line == row.line_id and quantity_feedback.store == scope %}
     <p role="alert" class="form-error">{{ quantity_feedback.message }}</p>
     {% endif %}
-    <button type="submit">Сохранить</button>
   </form>
-</details>
+{% if scope == "all" %}</details>{% endif %}
 {% endif %}

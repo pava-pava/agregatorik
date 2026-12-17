@@ -24,7 +24,7 @@ from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, Purc
 from .services.live_search import (
     PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill,
 )
-from .services.quantities import DEMO_BASE, effective_needs, quantity_control
+from .services.quantities import DEMO_BASE, effective_needs, quantity_control, quantity_increment
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -279,11 +279,7 @@ def save_catalog_choices(values, purchase, lines):
 
 def redirect_to_purchase_comparison(purchase):
     destination = reverse("purchase_comparison", args=[purchase.pk])
-    if PurchaseOfferChoice.objects.filter(
-        line__purchase=purchase, revision=purchase.revision, store__in=PurchaseOfferChoice.LIVE_STORES.values(),
-    ).exists():
-        destination += "?live=1"
-    return redirect(destination)
+    return redirect(f"{destination}?live=1")
 
 
 def validate_purchase_input(address, text):
@@ -1020,12 +1016,14 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         action = "edit" if offer_details["shortage"] or offer_details["quantity_problem"] else ""
         photo_lookup = (reverse("comparison_product_photo", args=[purchase.pk, key, offer.pid])
                         if live_stores else "")
-        control = quantity_control(offer.amount, "г") if offer.weighted else quantity_control(offer.count, "уп")
+        increment = quantity_increment(offer, key)
+        control = quantity_control(offer.amount if offer.weighted else offer.count,
+                                   "г" if offer.weighted else "уп", increment=increment)
         if live_stores:
             control["request_id"] = live_stores[key]["snapshot"].ticket.request_id
         return {"name": offer.name, "brand": metadata.get("brand"), "image": offer.image if live_stores else "",
                 "photo_lookup": photo_lookup, "demo_photo": "" if live_stores else demo_catalog_photo(needs[index], offer),
-                "quantity_control": control,
+                "quantity_control": control, "stock": offer.stock if live_stores and not offer.weighted else None,
                 "packaging": metadata.get("packaging"), **offer_details,
                 "cost": offer.cost,
                 "price": rub(offer.cost) if offer.cost is not None else None,

@@ -43,7 +43,7 @@ class GuestPurchaseTests(TestCase):
         choice = PurchaseOfferChoice.objects.get()
         self.assertEqual((choice.line.position, choice.store, choice.offer_key),
                          (1, "lenta", "catalog-milk-930"))
-        url = response["Location"]
+        url = response["Location"].split("?", 1)[0]
         self.assertContains(client.get(url), "89 ₽")
         post_home(client, "Тверская, 13", "Молоко 930 мл", "compare")
         self.assertContains(client.get(url), "89 ₽")
@@ -946,6 +946,7 @@ class LineEditingTests(TestCase):
         comparison_url = f'/purchases/{self.purchase.pk}/comparison/'
         page = post_home(self.client, 'Тверская 13', 'молоко 1 л\nмолоко 2 л', 'compare', follow=True)
         self.assertEqual(page.request['PATH_INFO'], comparison_url)
+        page = self.client.get(comparison_url)
         self.assertNotContains(page, 'Тестовое сравнение обновлено после изменения списка')
         self.assertContains(page, f'?edit_line={self.first.pk}#edit-{self.first.pk}')
         self.assertContains(page, f'?edit_line={self.second.pk}#edit-{self.second.pk}')
@@ -1120,7 +1121,8 @@ class CommonTotalsTests(TestCase):
 class MainComparisonTests(TestCase):
     def test_compare_from_unsaved_list_saves_then_compares(self):
         page = post_home(self.client, 'Тверская 13', 'молоко 2 л\nяйца 10 шт', 'compare', follow=True)
-        self.assertContains(page, 'Товары и цены вымышлены')
+        self.assertContains(page, 'Живое сравнение')
+        self.assertContains(page, '>Тестовое сравнение</a>')
         self.assertContains(page, 'молоко')
         self.assertEqual(Purchase.objects.get().text, 'молоко 2 л\nяйца 10 шт')
 

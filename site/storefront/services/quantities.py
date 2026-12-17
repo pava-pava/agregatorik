@@ -1,5 +1,6 @@
 import re
 from dataclasses import replace
+from decimal import Decimal
 
 from agregatorik.model import base, parse, split_list
 
@@ -8,11 +9,27 @@ DISPLAY_UNITS = {"г": "кг", "мл": "л"}
 DEMO_BASE = "demo-base"
 
 
-def quantity_control(amount, unit):
+def quantity_control(amount, unit, *, increment=None):
+    increment = increment or (100 if unit in DISPLAY_UNITS else 1)
+    can_decrease = amount > increment
     display = DISPLAY_UNITS.get(unit, unit)
     if display != unit:
         amount /= 1000
-    return {"value": f"{amount:g}".replace(".", ","), "unit": display}
+    return {"value": f"{amount:g}".replace(".", ","), "unit": display, "can_decrease": can_decrease}
+
+
+def quantity_increment(offer, store):
+    if not offer.weighted:
+        return 1
+    return max(1, round(offer.amount / offer.count)) if store == "lenta" else 100
+
+
+def step_quantity(amount, unit, direction, increment=None):
+    interval = increment or (100 if unit in DISPLAY_UNITS else 1)
+    target = max(interval, amount + interval * int(direction))
+    display = DISPLAY_UNITS.get(unit, unit)
+    value = Decimal(str(target)) / (1000 if display != unit else 1)
+    return parse_quantity(format(value, "f"), display)
 
 
 def parse_quantity(value, unit):

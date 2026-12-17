@@ -1,4 +1,5 @@
-<details class="offer-card">
+<article class="offer-card">
+<details class="offer-information">
   <summary class="offer-card-summary">
     <span class="offer-card-photo catalog-product-photo">
       {% if offer.demo_photo %}
@@ -11,9 +12,11 @@
     <strong class="offer-card-price{% if not offer.price %} offer-card-price-unknown{% endif %}">{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</strong>
     <span class="offer-card-title">{{ offer.name }}</span>
     {% if offer.packaging %}<small class="offer-card-pack">{{ offer.packaging }}</small>{% endif %}
+    {% if offer.stock is not None %}<small class="offer-card-pack">В наличии: {{ offer.stock }} уп.</small>{% elif live_stores and offer.availability_unknown %}<small class="offer-card-pack">Наличие уточняется</small>{% endif %}
   </summary>
   <div class="offer-card-details">
     <dl class="offer-card-facts">
+      <div><dt>Товар</dt><dd>{{ offer.name }}</dd></div>
       {% if offer.brand or not live_stores %}<div><dt>Марка</dt><dd>{{ offer.brand|default:"Не указана в тестовых данных" }}</dd></div>{% endif %}
       <div><dt>Фасовка</dt><dd>{% if live_stores %}{{ offer.packaging|default:"Не указана" }}{% else %}{{ offer.packaging|default:"Не указана в тестовых данных" }}{% endif %}</dd></div>
       <div><dt>Сумма позиции</dt><dd>{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</dd></div>
@@ -21,3 +24,5 @@
     {% if offer.availability_unknown %}<small>Наличие по адресу не подтверждено.</small>{% endif %}
   </div>
 </details>
+{% include "storefront/_comparison_quantity.html" with control=offer.quantity_control %}
+</article>
