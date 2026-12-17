@@ -721,12 +721,14 @@ def purchase_comparison(request, purchase_id):
         for store, label in (("lenta", LENTA), ("vv", VV)):
             snapshot = _fresh_live_snapshot(current_owner, purchase, store)
             status = read_store_search_status(owner_id=current_owner, purchase_id=purchase.pk, store=store)
-            live_stores[store] = {"snapshot": snapshot, "status": status.status if status else ""}
+            state = "ready" if snapshot else status.status if status else "idle"
+            if not snapshot and state == "ready":
+                state = "expired"
+            live_stores[store] = {"snapshot": snapshot, "status": state}
             if snapshot:
                 baskets.append(replace(snapshot.basket, store=label))
             else:
-                message = "Не удалось проверить" if status and status.status == "failed" else "Требуется проверка"
-                baskets.append(Basket(label, needs, [[] for _ in needs], errors=dict.fromkeys(range(len(needs)), message)))
+                baskets.append(Basket(label, needs, [[] for _ in needs]))
         return render_demo(request, needs, *baskets, purchase=purchase, line_ids=line_ids,
                            edit_available=bool(line_ids), offer_revision=purchase.revision, live_stores=live_stores)
     edit_line = request.GET.get("edit_line", "")
@@ -808,10 +810,14 @@ def refresh_live_comparison(request, purchase_id):
     store = request.POST.get("store")
     if store not in ("lenta", "vv") or request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
+    destination = f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1"
     try:
-        ticket = begin_store_search(owner_id=current_owner, purchase_id=purchase.pk, store=store)
+        ticket = begin_store_search(owner_id=current_owner, purchase_id=purchase.pk, store=store,
+                                    first_only=request.POST.get("first") == "1")
     except (StaleStoreSearch, Purchase.DoesNotExist):
         return HttpResponse(status=409)
+    if ticket is None:
+        return redirect(destination)
     if ticket.revision != purchase.revision:
         finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
         return HttpResponse(status=409)
@@ -830,7 +836,7 @@ def refresh_live_comparison(request, purchase_id):
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, basket=basket)
     if not accepted:
         return HttpResponse(status=409)
-    return redirect(f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1")
+    return redirect(destination)
 
 
 @require_POST
@@ -915,13 +921,27 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "rate": per_unit, "difference": difference, "sale_count": sale_count,
                 "quantity_problem": quantity_problem, "shortage": shortage}
 
+    live_labels = {
+        "idle": "Ожидает проверки",
+        "pending": "Идёт проверка",
+        "expired": "Нужна повторная проверка",
+        "failed": "Не удалось проверить предложение",
+    }
+
+    def basket_store_key(basket):
+        return "lenta" if basket.store == LENTA else "vv"
+
     def details(basket, index):
+        key = basket_store_key(basket)
+        if live_stores and (state := live_stores[key]["status"]) != "ready":
+            return {"problem": live_labels[state], "unresolved": state in ("expired", "failed"),
+                    "action": "retry" if state in ("expired", "failed") else "waiting", "store": key}
         offer = basket.at(index)
         if index in basket.errors:
             problem = (PIN_UNVERIFIED if basket.errors[index] == PIN_UNVERIFIED
                        else "Не удалось проверить предложение")
             return {"problem": problem, "unresolved": True, "action": "retry",
-                    "store": "lenta" if basket.store == LENTA else "vv"}
+                    "store": key}
         if offer is None:
             return {"problem": "Не найдено", "unresolved": True}
         metadata = (offer_metadata or {}).get((basket.store, offer.pid, offer.name), {})
@@ -944,7 +964,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         elif offer_details["quantity_problem"]:
             problems.append("Количество нельзя сопоставить с запросом")
         action = "edit" if offer_details["shortage"] or offer_details["quantity_problem"] else ""
-        return {"name": offer.name, "brand": metadata.get("brand"),
+        return {"name": offer.name, "brand": metadata.get("brand"), "image": offer.image if live_stores else "",
                 "packaging": metadata.get("packaging"), **offer_details,
                 "cost": offer.cost,
                 "price": rub(offer.cost) if offer.cost is not None else None,
@@ -996,10 +1016,14 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                      "banana_selected": banana_demo_row and bool(demo_banana_selected),
                      "focus": str(i + 1) == str(focus_product),
                      "unresolved": left["unresolved"] or right["unresolved"]})
-    rows.sort(key=lambda row: not row["unresolved"])
+    if not live_stores:
+        rows.sort(key=lambda row: not row["unresolved"])
     unresolved_count = sum(row["unresolved"] for row in rows)
 
     def summary(basket):
+        if live_stores and (state := live_stores[basket_store_key(basket)]["status"]) != "ready":
+            return {"selected": 0, "known": 0, "sum": None, "failed": state == "failed",
+                    "coverage_label": live_labels[state], "sum_label": "—", "known_label": "Известно цен: 0"}
         selected = [basket.at(i) for i in range(len(needs))
                     if i not in basket.errors and basket.at(i) is not None]
         prices = [offer.cost for offer in selected if offer.cost is not None]

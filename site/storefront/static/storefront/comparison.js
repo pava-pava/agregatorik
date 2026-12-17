@@ -66,59 +66,66 @@
     });
   }
 
-  document.querySelectorAll('[data-composition-return]').forEach((link) => {
-    link.addEventListener('click', (event) => {
-      const details = link.closest('.basket-composition-store');
-      const target = document.getElementById(link.hash.slice(1));
-      if (!details || !target) return;
-      event.preventDefault();
-      details.open = false;
-      target.scrollIntoView({ block: 'center' });
-      requestAnimationFrame(() => target.focus({ preventScroll: true }));
-    });
-  });
-
-  document.querySelectorAll('.purchase-substitute-form').forEach((form) => {
-    const more = form.querySelector('[data-substitute-more]');
-    const search = form.querySelector('[data-substitute-search]');
-    const query = form.querySelector('[data-substitute-query]');
-    const empty = form.querySelector('[data-substitute-empty]');
-    const confirm = form.querySelector('button[type="submit"]');
-    const options = [...form.querySelectorAll('[data-substitute-option]')];
-    if (!more || !search || !query) return;
-    const update = () => {
-      const expanded = !search.hidden;
-      more.hidden = expanded;
-      const term = query.value.trim().toLocaleLowerCase('ru');
-      let count = 0;
-      options.forEach((option, index) => {
-        const visible = (expanded || index < 4) && (!term || option.dataset.name.includes(term));
-        option.hidden = !visible;
-        const radio = option.querySelector('input[type="radio"]');
-        if (radio) radio.disabled = !visible;
-        if (!visible && radio) radio.checked = false;
-        if (visible) count += 1;
+  function bindControls(scope) {
+    scope.querySelectorAll('[data-composition-return]').forEach((link) => {
+      link.addEventListener('click', (event) => {
+        const details = link.closest('.basket-composition-store');
+        const target = document.getElementById(link.hash.slice(1));
+        if (!details || !target) return;
+        event.preventDefault();
+        details.open = false;
+        target.scrollIntoView({ block: 'center' });
+        requestAnimationFrame(() => target.focus({ preventScroll: true }));
       });
-      if (empty) empty.hidden = !term || count > 0;
-      if (confirm) confirm.disabled = count === 0;
-    };
-    more.addEventListener('click', () => { search.hidden = false; update(); query.focus(); });
-    query.addEventListener('input', update);
-    query.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
-    form.addEventListener('reset', () => queueMicrotask(() => { query.value = ''; search.hidden = true; update(); }));
-    update();
-  });
-
-  document.querySelectorAll('.purchase-substitute-cancel').forEach((link) => {
-    link.addEventListener('click', (event) => {
-      const details = link.closest('.substitute-entry');
-      if (!details) return;
-      event.preventDefault();
-      details.querySelector('form')?.reset();
-      details.open = false;
-      details.querySelector('summary')?.focus();
     });
-  });
+
+    scope.querySelectorAll('.purchase-substitute-form').forEach((form) => {
+      const more = form.querySelector('[data-substitute-more]');
+      const search = form.querySelector('[data-substitute-search]');
+      const query = form.querySelector('[data-substitute-query]');
+      const empty = form.querySelector('[data-substitute-empty]');
+      const confirm = form.querySelector('button[type="submit"]');
+      const options = [...form.querySelectorAll('[data-substitute-option]')];
+      if (!more || !search || !query) return;
+      const update = () => {
+        const expanded = !search.hidden;
+        more.hidden = expanded;
+        const term = query.value.trim().toLocaleLowerCase('ru');
+        let count = 0;
+        options.forEach((option, index) => {
+          const visible = (expanded || index < 4) && (!term || option.dataset.name.includes(term));
+          option.hidden = !visible;
+          const radio = option.querySelector('input[type="radio"]');
+          if (radio) radio.disabled = !visible;
+          if (!visible && radio) radio.checked = false;
+          if (visible) count += 1;
+        });
+        if (empty) empty.hidden = !term || count > 0;
+        if (confirm) confirm.disabled = count === 0;
+      };
+      more.addEventListener('click', () => { search.hidden = false; update(); query.focus(); });
+      query.addEventListener('input', update);
+      query.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
+      form.addEventListener('reset', () => queueMicrotask(() => { query.value = ''; search.hidden = true; update(); }));
+      update();
+    });
+
+    scope.querySelectorAll('.purchase-substitute-cancel').forEach((link) => {
+      link.addEventListener('click', (event) => {
+        const details = link.closest('.substitute-entry');
+        if (!details) return;
+        event.preventDefault();
+        details.querySelector('form')?.reset();
+        details.open = false;
+        details.querySelector('summary')?.focus();
+      });
+    });
+  }
+
+  bindControls(document);
+  document.addEventListener?.('error', event => {
+    if (event.target.matches?.('.offer-card-photo img')) event.target.remove();
+  }, true);
 
   const control = document.querySelector('.comparison-filter');
   const button = document.querySelector('#issues-filter');
@@ -133,6 +140,26 @@
   groups.forEach(group => { group.hidden = initiallyFiltered && group.dataset.unresolved !== 'true'; });
   if (initiallyFiltered) status.textContent = `Показано позиций: ${groups.filter(group => !group.hidden).length}`;
   if (restoreFocusId) document.getElementById(restoreFocusId)?.focus();
+  document.addEventListener?.('live-comparison-updated', ({detail}) => {
+    detail.forEach(bindControls);
+    for (const group of groups) {
+      const needsAttention = Boolean(group.querySelector('.product-offers .missing'));
+      group.dataset.unresolved = String(needsAttention);
+      group.hidden = button.getAttribute('aria-pressed') === 'true' && !needsAttention;
+      const label = group.querySelector('.issue-label');
+      if (label && !needsAttention) label.remove();
+      if (!label && needsAttention) {
+        const indicator = document.createElement('span');
+        indicator.className = 'issue-label';
+        indicator.textContent = 'Требует внимания';
+        group.querySelector('.product-heading th').append(indicator);
+      }
+    }
+    button.textContent = `Требуют выбора: ${groups.filter(group => group.dataset.unresolved === 'true').length}`;
+    if (button.getAttribute('aria-pressed') === 'true') {
+      status.textContent = `Показано позиций: ${groups.filter(group => !group.hidden).length}`;
+    }
+  });
   button.addEventListener('click', () => {
     const filtered = button.getAttribute('aria-pressed') !== 'true';
     button.setAttribute('aria-pressed', String(filtered));

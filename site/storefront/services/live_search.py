@@ -191,7 +191,7 @@ def search_public_vkusvill(query):
     return items
 
 
-def search_store(text: str, store: str, *, address=None, market_factory=None) -> LiveStoreSearchResult:
+def search_store(text: str, store: str, *, address=None, market_factory=None, include_images=False) -> LiveStoreSearchResult:
     """Search one network only, creating a new Market for this request.
 
     The address is passed to the Lenta resolver only. VkusVill uses its public
@@ -206,6 +206,8 @@ def search_store(text: str, store: str, *, address=None, market_factory=None) ->
     market = (market_factory or Market)()
     if store == LENTA:
         basket = market.search_store(store, needs, address=address.strip())
+    elif include_images:
+        basket = market.search_store(store, needs, include_images=True)
     else:
         basket = market.search_store(store, needs)
     if not isinstance(basket, Basket) or basket.store != store:
@@ -223,7 +225,7 @@ def search_live_comparison(text, store, address, *, pinned=None):
     seller = LENTA if store == "lenta" else VV
     if seller == LENTA and address and not _MOSCOW.search(address):
         address = f"Москва, {address}"
-    result = search_store(text, seller, address=address if seller == LENTA else None)
+    result = search_store(text, seller, address=address if seller == LENTA else None, include_images=seller == VV)
     if seller == VV:
         client = Client(VV)
         for index, candidates in enumerate(result.basket.choices):

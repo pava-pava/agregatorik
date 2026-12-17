@@ -9,7 +9,6 @@ from datetime import timedelta
 import uuid
 
 from agregatorik.model import Basket, Need, Offer, parse, split_list
-from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -51,56 +50,54 @@ class StoreSearchStatus:
     failure_code: str
 
 
-def begin_store_search(*, owner_id, purchase_id, store) -> StoreSearchTicket:
+def begin_store_search(*, owner_id, purchase_id, store, first_only=False) -> StoreSearchTicket | None:
     """Register the latest request for one store without changing purchase revision."""
     if store not in {"lenta", "vv"}:
         raise ValueError("неизвестная сеть")
 
     request_id = uuid.uuid4()
-    with transaction.atomic():
-        purchase = Purchase.objects.filter(pk=purchase_id, owner=owner_id).first()
-        if purchase is None:
-            raise Purchase.DoesNotExist
+    purchase = Purchase.objects.filter(pk=purchase_id, owner=owner_id).first()
+    if purchase is None:
+        raise Purchase.DoesNotExist
 
-        slot, created = PurchaseStoreSearch.objects.get_or_create(
-            purchase_id=purchase.pk,
-            store=store,
-            defaults={
-                "request_id": request_id,
-                "revision": purchase.revision,
-                "status": "pending",
-            },
+    slot, created = PurchaseStoreSearch.objects.get_or_create(
+        purchase_id=purchase.pk,
+        store=store,
+        defaults={
+            "request_id": request_id,
+            "revision": purchase.revision,
+            "status": "pending",
+        },
+    )
+    if not created:
+        if first_only and slot.revision == purchase.revision:
+            return None
+        changed = PurchaseStoreSearch.objects.filter(
+            pk=slot.pk,
+            request_id=slot.request_id,
+            purchase__owner=owner_id,
+            purchase__revision=purchase.revision,
+        ).update(
+            request_id=request_id,
+            revision=purchase.revision,
+            status="pending",
+            failure_code="",
+            handoff=None,
+            started_at=timezone.now(),
+            finished_at=None,
         )
-        if not created:
-            changed = PurchaseStoreSearch.objects.filter(
-                pk=slot.pk,
-                request_id=slot.request_id,
-                purchase__owner=owner_id,
-                purchase__revision=purchase.revision,
-            ).update(
-                request_id=request_id,
-                revision=purchase.revision,
-                status="pending",
-                failure_code="",
-                handoff=None,
-                started_at=timezone.now(),
-                finished_at=None,
-            )
-            if changed != 1:
-                raise StaleStoreSearch
-
-        current_revision = Purchase.objects.filter(
-            pk=purchase.pk, owner=owner_id
-        ).values_list("revision", flat=True).first()
-        if current_revision != purchase.revision:
-            PurchaseStoreSearch.objects.filter(
-                purchase_id=purchase.pk,
-                store=store,
-                request_id=request_id,
-                revision=purchase.revision,
-                status="pending",
-            ).delete()
+        if changed != 1:
             raise StaleStoreSearch
+
+    current_revision = Purchase.objects.filter(
+        pk=purchase.pk, owner=owner_id
+    ).values_list("revision", flat=True).first()
+    if current_revision != purchase.revision:
+        if created:
+            PurchaseStoreSearch.objects.filter(
+                purchase_id=purchase.pk, store=store, request_id=request_id, status="pending",
+            ).delete()
+        raise StaleStoreSearch
 
     return StoreSearchTicket(purchase.pk, purchase.revision, store, request_id)
 
@@ -172,7 +169,7 @@ def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
             return None
         decoded_row = []
         for item in row:
-            if not isinstance(item, dict) or set(item) != _OFFER_FIELDS:
+            if not isinstance(item, dict) or not _OFFER_FIELDS <= set(item) <= _OFFER_FIELDS | {"image"}:
                 return None
             try:
                 decoded_row.append(Offer(**item))
@@ -259,41 +256,38 @@ def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:
             failure_code = codes.pop() if len(codes) == 1 else "network_error"
         else:
             failure_code = "unavailable"
-    with transaction.atomic():
-        purchase = Purchase.objects.filter(
-            pk=ticket.purchase_id,
-            owner=owner_id,
-            revision=ticket.revision,
-        ).values("text").first()
-        if purchase is None:
+    purchase = Purchase.objects.filter(
+        pk=ticket.purchase_id, owner=owner_id, revision=ticket.revision,
+    ).values("text").first()
+    if purchase is None:
+        return False
+    payload = None
+    if isinstance(basket, Basket):
+        try:
+            needs = parse(purchase["text"])
+        except ValueError:
             return False
-        payload = None
-        if isinstance(basket, Basket):
-            try:
-                needs = parse(purchase["text"])
-            except ValueError:
-                return False
-            if basket.store != ticket.store or basket.needs != needs or len(basket.choices) != len(needs):
-                return False
-            if status == "ready":
-                payload = _encode_basket(basket)
-        updates = {"status": status, "failure_code": failure_code, "finished_at": timezone.now()}
+        if basket.store != ticket.store or basket.needs != needs or len(basket.choices) != len(needs):
+            return False
         if status == "ready":
-            updates.update(
-                last_success_request_id=ticket.request_id,
-                last_success_revision=ticket.revision,
-                last_success_payload=payload,
-                last_success_at=timezone.now(),
-            )
-        accepted = PurchaseStoreSearch.objects.filter(
-            purchase_id=ticket.purchase_id,
-            purchase__owner=owner_id,
-            purchase__revision=ticket.revision,
-            store=ticket.store,
-            request_id=ticket.request_id,
-            revision=ticket.revision,
-            status="pending",
-        ).update(**updates)
+            payload = _encode_basket(basket)
+    updates = {"status": status, "failure_code": failure_code, "finished_at": timezone.now()}
+    if status == "ready":
+        updates.update(
+            last_success_request_id=ticket.request_id,
+            last_success_revision=ticket.revision,
+            last_success_payload=payload,
+            last_success_at=timezone.now(),
+        )
+    accepted = PurchaseStoreSearch.objects.filter(
+        purchase_id=ticket.purchase_id,
+        purchase__owner=owner_id,
+        purchase__revision=ticket.revision,
+        store=ticket.store,
+        request_id=ticket.request_id,
+        revision=ticket.revision,
+        status="pending",
+    ).update(**updates)
     return accepted == 1
 
 

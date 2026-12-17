@@ -12,7 +12,7 @@ class Market:
         self.place = ""
         self.sid = None
 
-    def _shop(self, store, needs, address):
+    def _shop(self, store, needs, address, *, include_images=False):
         client = self.clients[store]
         basket = Basket(store, needs, [])
         if store == LENTA:
@@ -28,7 +28,10 @@ class Market:
                 return basket
         for i, need in enumerate(needs):
             try:
-                rows = client.search(need.query, self.sid if store == LENTA else None)
+                if include_images and store == VV:
+                    rows = client.search(need.query, include_images=True)
+                else:
+                    rows = client.search(need.query, self.sid if store == LENTA else None)
                 choices = options(store, need, rows, lambda pid: client.details(pid, self.sid))
             except (StoreError, KeyError, TypeError, ValueError, AttributeError) as exc:
                 choices = []
@@ -44,7 +47,7 @@ class Market:
             basket.choices.append(choices)
         return basket
 
-    def search_store(self, store, needs, *, address=None):
+    def search_store(self, store, needs, *, address=None, include_images=False):
         """Public one-store search used by request-scoped callers.
 
         Lenta needs an explicit address to resolve its store. VkusVill's public
@@ -60,7 +63,7 @@ class Market:
             raise ValueError("для поиска во ВкусВилле адрес не передаётся")
         else:
             address = ""
-        return self._shop(store, needs, address)
+        return self._shop(store, needs, address, include_images=include_images)
 
     def compare(self, needs, address):
         with ThreadPoolExecutor(2) as pool:

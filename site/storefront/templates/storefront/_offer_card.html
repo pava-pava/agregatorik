@@ -1,13 +1,13 @@
 <details class="offer-card">
   <summary class="offer-card-summary">
-    <span class="offer-card-photo" role="img" aria-label="Фото не предоставлено">Фото нет</span>
+    <span class="offer-card-photo"><span aria-hidden="true">Фото нет</span>{% if offer.image %}<img src="{{ offer.image }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</span>
     <span class="offer-card-title">{{ offer.name }}</span>
     <strong class="offer-card-price{% if not offer.price %} offer-card-price-unknown{% endif %}">{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</strong>
   </summary>
   <div class="offer-card-details">
     <dl class="offer-card-facts">
-      <div><dt>Марка</dt><dd>{{ offer.brand|default:"Не указана в тестовых данных" }}</dd></div>
-      <div><dt>Фасовка</dt><dd>{{ offer.packaging|default:"Не указана в тестовых данных" }}</dd></div>
+      {% if offer.brand or not live_stores %}<div><dt>Марка</dt><dd>{{ offer.brand|default:"Не указана в тестовых данных" }}</dd></div>{% endif %}
+      <div><dt>Фасовка</dt><dd>{% if live_stores %}{{ offer.packaging|default:"Не указана" }}{% else %}{{ offer.packaging|default:"Не указана в тестовых данных" }}{% endif %}</dd></div>
       <div><dt>Сумма позиции</dt><dd>{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</dd></div>
     </dl>
     {% if offer.availability_unknown %}<small>Наличие по адресу не подтверждено.</small>{% endif %}

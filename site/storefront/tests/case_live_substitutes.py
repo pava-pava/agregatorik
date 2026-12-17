@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from agregatorik.model import Basket, Offer, parse
+from agregatorik.stores import StoreError
 from storefront.models import Purchase
 
 
@@ -16,6 +17,35 @@ class LiveSubstituteTests(TestCase):
 
     def refresh(self, store):
         return self.client.post(self.base + "live/refresh/", {"store": store, "revision": self.revision})
+
+    @patch("storefront.views.search_live_comparison")
+    def test_initial_state_then_independent_check_failure_and_retry(self, search):
+        page = self.client.get(self.base + "?live=1")
+        self.assertContains(page, 'data-live-state="idle"', count=2)
+        self.assertNotContains(page, "Не удалось проверить предложение")
+        search.assert_not_called()
+        needs = parse(self.purchase.text)
+        image = "https://cdn.api.lenta.com/milk.webp"
+        selected = Offer(1, "Молоко 3,2%, 1 л", 1, 11500, 1000, "мл", 5, image=image)
+        search.side_effect = [Basket("lenta", needs, [[selected]]), StoreError("HTTP 503"),
+                              Basket("vv", needs, [[selected]])]
+        initial = {"store": "lenta", "revision": self.revision, "first": "1"}
+        self.client.post(self.base + "live/refresh/", initial)
+        self.client.post(self.base + "live/refresh/", initial)
+        self.assertEqual(search.call_count, 1)
+        page = self.client.get(self.base + "?live=1")
+        self.assertContains(page, 'data-live-state="ready"')
+        self.assertContains(page, 'data-live-state="idle"')
+        self.assertContains(page, f'src="{image}"')
+        self.client.post(self.base + "live/refresh/", {**initial, "store": "vv"})
+        page = self.client.get(self.base + "?live=1")
+        self.assertContains(page, 'data-live-state="failed"')
+        self.assertContains(page, 'data-live-state="ready"')
+        self.client.post(self.base + "live/refresh/", {**initial, "store": "vv"})
+        self.assertEqual(search.call_count, 2)
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        self.assertContains(page, 'data-live-state="ready"', count=2)
 
     @patch("storefront.views.search_live_comparison")
     def test_choice_and_undo_stay_in_one_store_and_invalidate_its_fees(self, search):

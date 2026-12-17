@@ -4,7 +4,7 @@
   {% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}
 {% endif %}
 {% if offer.problem %}
-  <strong class="missing">{{ offer.problem }}</strong>
+  <strong{% if offer.unresolved %} class="missing"{% elif offer.action == 'waiting' %} data-live-waiting{% endif %}>{{ offer.problem }}</strong>
   {% if offer.action == 'retry' %}
     {% if live_stores %}<button type="submit" form="refresh-live-{{ offer.store }}">Повторить проверку</button>{% elif purchase and not edit_line %}<button type="submit" form="refresh-comparison-form">Повторить проверку</button>{% elif not purchase %}<a class="comparison-issue-link" href="{% url 'demo' %}">Повторить проверку</a>{% endif %}
   {% elif offer.action == 'edit' and purchase and row.line_id %}

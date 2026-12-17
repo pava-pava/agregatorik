@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
+from urllib.parse import urlsplit
 
 from .stores import LENTA, VV, StoreError
 
@@ -248,6 +249,7 @@ class Offer:
     weighted: bool = False
     ean: str = ""
     promotion: str = ""
+    image: str = ""
 
     def describe(self):
         scale = 1000 if self.unit in ("г", "мл") else 1
@@ -286,6 +288,25 @@ def vv_price(price, count, weighted):
     if unit == "г":
         minimum /= 1000
     return (current if Decimal(str(count)) >= minimum else None), condition
+
+
+def _offer_image(row, vv):
+    images = [row.get("image")]
+    if vv and isinstance(row.get("images"), list):
+        for item in row["images"]:
+            if isinstance(item, dict):
+                images.extend((item.get("medium"), item.get("small")))
+    expected_host = "img.vkusvill.ru" if vv else "cdn.api.lenta.com"
+    for image in images:
+        if not isinstance(image, str) or len(image) > 2000:
+            continue
+        try:
+            url = urlsplit(image)
+        except ValueError:
+            continue
+        if url.scheme == "https" and url.netloc == expected_host and url.path:
+            return image
+    return ""
 
 
 def offer(store, need, row):
@@ -362,6 +383,7 @@ def offer(store, need, row):
         weighted,
         row.get("ean", ""),
         promotion,
+        _offer_image(row, vv),
     )
 
 
