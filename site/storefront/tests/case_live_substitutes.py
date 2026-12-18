@@ -108,6 +108,75 @@ class LiveSubstituteTests(TestCase):
 
     @patch("storefront.views.search_store")
     @patch("storefront.views.search_live_comparison")
+    def test_undo_manual_selection_promotes_extra(self, compare, search):
+        needs = parse(self.purchase.text)
+        primary = Offer(900, "Milk 1 L", 1, 10000, 1000, needs[0].unit, 5)
+        extra = Offer(901, "Milk 500 ml", 2, 20000, 1000, needs[0].unit, 5)
+        compare.return_value = Basket("vv", needs, [[]])
+        self.refresh("vv")
+
+        def data():
+            page = self.client.get(self.base + "?live=1")
+            return {"store": "vv", "revision": self.revision, "line_id": self.line.pk,
+                    "request_id": page.context["live_stores"]["vv"]["snapshot"].ticket.request_id}
+
+        def choose(item, action):
+            search.return_value = SimpleNamespace(basket=Basket("vv", needs, [[item]]))
+            fields = data()
+            result = self.client.post(self.base + "live/analogs/", {**fields, "q": "milk"})
+            token = result.context["substitute_options"][0]["token"]
+            return self.client.post(self.base + "live/choose/", {**fields, "action": action, "searched_offer": token})
+
+        self.assertEqual(choose(primary, "replace").status_code, 302)
+        self.assertEqual(choose(extra, "add").status_code, 302)
+        self.assertEqual(self.client.post(self.base + "live/choose/", {**data(), "action": "undo"}).status_code, 302)
+        page = self.client.get(self.base + "?live=1")
+        basket = page.context["live_stores"]["vv"]["snapshot"].basket
+        self.assertEqual(basket.quantities, {901: 2})
+        self.assertEqual(basket.at(0).pid, extra.pid)
+        self.assertEqual(basket.subtotal, 20000)
+        self.assertFalse(basket.extras)
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantities["lv-vv"], [2, "\u0443\u043f"])
+        self.assertNotIn("extra:vv", self.line.quantities)
+        compare.return_value = Basket("vv", basket.needs, [[extra]])
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        self.assertEqual(page.context["live_stores"]["vv"]["snapshot"].basket.quantities, {901: 2})
+        with patch("storefront.services.handoff.Client") as retailer:
+            retailer.return_value.call.return_value = {
+                "id": 901, "name": "\u041c\u043e\u043b\u043e\u043a\u043e 500 \u043c\u043b", "price": {"current": 100, "currency": "RUB"}, "unit": "\u0448\u0442",
+            }
+            review = self.client.post(self.base + "live/vv/handoff/", {
+                "action": "review", "revision": self.revision,
+            }, follow=True)
+        self.assertEqual(review.status_code, 200)
+        self.assertFalse(review.context["review"]["issue"])
+        self.assertEqual(review.context["review"]["offers"][0]["count"], 2)
+
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
+    def test_removed_manual_selection_has_no_composition_actions(self, compare, search):
+        needs = parse(self.purchase.text)
+        compare.return_value = Basket("vv", needs, [[]])
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        fields = {"store": "vv", "revision": self.revision, "line_id": self.line.pk,
+                  "request_id": page.context["live_stores"]["vv"]["snapshot"].ticket.request_id}
+        item = Offer(900, "Milk", 1, 10000, 1000, needs[0].unit, 5)
+        search.return_value = SimpleNamespace(basket=Basket("vv", needs, [[item]]))
+        result = self.client.post(self.base + "live/analogs/", {**fields, "q": "milk"})
+        token = result.context["substitute_options"][0]["token"]
+        page = self.client.post(self.base + "live/choose/", {**fields, "searched_offer": token}, follow=True)
+        fields["request_id"] = page.context["live_stores"]["vv"]["snapshot"].ticket.request_id
+        url = f"/purchases/{self.purchase.pk}/lines/{self.line.pk}/quantity/"
+        page = self.client.post(url, {**fields, "live": "1", "step": "remove", "expected_product_id": "900"}, follow=True)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'class="undo-substitution-form"')
+        self.assertNotContains(page, 'data-substitute-open')
+
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
     def test_add_from_search_accepts_a_product_with_different_pack_unit(self, compare, search):
         needs = parse(self.purchase.text)
         milk = Offer(1, "Молоко 1 л", 1, 11500, 1000, "мл", 5)

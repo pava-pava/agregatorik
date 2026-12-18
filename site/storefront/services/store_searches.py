@@ -291,7 +291,13 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     original_id = line.quantities.get(original_key)
     if product_id is None and original_id == 0:
         payload = slot.last_success_payload
-        basket.choices[position] = []
+        extras = basket.extras.get(position, [])
+        promoted = extras.pop(0) if extras else None
+        if not extras:
+            basket.extras.pop(position, None)
+        basket.choices[position] = [promoted] if promoted else []
+        if promoted:
+            basket.needs[position] = extra_need(basket.needs[position], promoted)
         basket.picks.pop(position, None)
         basket.errors.pop(position, None)
         with transaction.atomic():
@@ -304,8 +310,22 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
             line.refresh_from_db()
             line.quantities.pop(original_key, None)
             line.quantities.pop(pin_target_key(store), None)
+            quantity_key = PurchaseOfferChoice.LIVE_STORES[store]
+            if promoted:
+                target = basket.needs[position]
+                line.quantities[quantity_key] = [target.amount, target.unit]
+                if extras:
+                    line.quantities[extra_key(store)] = [asdict(item) for item in extras]
+                else:
+                    line.quantities.pop(extra_key(store), None)
+                PurchaseOfferChoice.objects.update_or_create(
+                    line=line, store=quantity_key,
+                    defaults={"revision": revision, "offer_key": f"live-{promoted.pid}"},
+                )
+            else:
+                line.quantities.pop(quantity_key, None)
+                PurchaseOfferChoice.objects.filter(line=line, store=quantity_key).delete()
             line.save(update_fields=["quantities"])
-            PurchaseOfferChoice.objects.filter(line=line, store=PurchaseOfferChoice.LIVE_STORES[store]).delete()
         return True
     if product_id is None:
         if original_id is None and not recovering and basket.picks.get(position):
