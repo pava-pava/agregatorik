@@ -108,6 +108,25 @@ class ComparisonQuantityTests(TestCase):
         response = self.edit("all", "2", live=False)
         self.assertContains(response, "200 ₽")
 
+    def test_demo_common_and_store_steps_keep_unit_price_and_count_consistent(self):
+        def step(store, revision, quantity="1"):
+            response = self.client.post(self.endpoint, {
+                "store": store, "step": "1", "quantity": quantity, "revision": revision,
+            }, follow=True)
+            self.assertEqual(response.status_code, 200)
+            return response.context["rows"][0]["left"]
+
+        initial = self.client.get(self.base).context["rows"][0]["left"]
+        self.assertEqual((initial["quantity_control"]["value"], initial["unit_price"], initial["price"]),
+                         ("1", "100 ₽", "100 ₽"))
+        both = step("all", self.purchase.revision)
+        self.assertEqual((both["quantity_control"]["value"], both["unit_price"], both["price"]),
+                         ("2", "100 ₽", "200 ₽"))
+        self.purchase.refresh_from_db()
+        single = step("lenta", self.purchase.revision, both["quantity_control"]["value"])
+        self.assertEqual((single["quantity_control"]["value"], single["unit_price"], single["price"]),
+                         ("3", "100 ₽", "300 ₽"))
+
     def test_common_count_uses_original_portion_and_always_displays_pieces(self):
         for text, expected, updated in (("Хлеб 200 г", "1", 600), ("Яйца 4 шт", "4", 3)):
             with self.subTest(text=text):

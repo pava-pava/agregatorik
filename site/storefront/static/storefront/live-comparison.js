@@ -139,6 +139,10 @@
     if (refreshAll) refreshAll.disabled = true;
     generation += 1;
     const body = new FormData(form, event.submitter || undefined);
+    const focused = !analog && form.contains(document.activeElement) ? document.activeElement : null;
+    const productId = body.get("product_id");
+    const focusName = focused?.name;
+    const focusValue = focused?.value;
     const locked = [...document.querySelectorAll('.quantity-form button, .quantity-form input[name="quantity"], .quantity-restore button, [data-substitute-open], form[action$="/live/choose/"] button')]
       .filter(control => !control.disabled);
     locked.forEach(control => { control.disabled = true; });
@@ -187,6 +191,16 @@
       if (refreshAll) refreshAll.disabled = inFlight.size > 0;
       form.removeAttribute("aria-busy");
       locked.forEach(control => { if (control.isConnected) control.disabled = false; });
+      if (focused && (document.activeElement === document.body || document.activeElement === document.documentElement
+          || document.activeElement === focused)) {
+        const candidates = [...cell.querySelectorAll("form.quantity-form, form.quantity-restore")]
+          .filter(candidate => candidate.elements.store?.value === store);
+        const replacement = candidates.find(candidate => (candidate.elements.product_id?.value || null) === productId) || candidates[0];
+        const control = replacement?.querySelector(focusName === "quantity" ? 'input[name="quantity"]'
+          : focusName === "step" ? `button[name="step"][value="${focusValue}"]:enabled` : 'input[name="quantity"]');
+        const fallback = replacement?.querySelector('input[name="quantity"]:enabled, button[name="step"]:enabled');
+        (control && !control.disabled ? control : fallback)?.focus({preventScroll: true});
+      }
       forms.filter(item => item.dataset.liveState === "idle").forEach(item => refresh(item, true));
     }
   });

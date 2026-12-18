@@ -308,11 +308,11 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .offer-card-pack { font-size: var(--text-sm); color: var(--color-muted); }
 .compare-table .product-offers .offer-card-price { grid-column: 1; color: var(--color-ink); font-size: var(--text-lg); }
 .compare-table .product-offers .offer-card-price-unknown { font-size: var(--text-sm); }
-.offer-card-details { padding: var(--space-md); margin-top: var(--space-sm); background: var(--color-paper-3); border: 1px solid var(--color-rule); overflow-wrap: anywhere; }
+.offer-card-details { padding: var(--space-sm); margin-top: var(--space-sm); background: var(--color-paper-3); border: 1px solid var(--color-rule); overflow-wrap: anywhere; }
 .offer-card-facts { margin: 0; }
-.offer-card-facts div { display: grid; gap: var(--space-2xs); padding-block: var(--space-xs); border-top: 1px solid var(--color-rule); }
-.offer-card-facts dt { font-size: var(--text-sm); color: var(--color-muted); }
-.offer-card-facts dd { grid-column: auto; margin: 0; color: var(--color-ink); overflow-wrap: anywhere; }
+.offer-card-facts div { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--space-2xs); padding-block: var(--space-xs); border-top: 1px solid var(--color-rule); }
+.offer-card-facts dt { font-size: var(--text-sm); color: var(--color-muted); overflow-wrap: normal; word-break: normal; }
+.offer-card-facts dd { grid-column: 1; min-width: 0; margin: 0; color: var(--color-ink); overflow-wrap: anywhere; }
 .offer-difference { color: var(--color-muted); }
 .price-change { display: inline-block; font-size: var(--text-sm); }
 .price-change-up { color: var(--color-error); }

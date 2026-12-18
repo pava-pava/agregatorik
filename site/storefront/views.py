@@ -805,9 +805,19 @@ def purchase_comparison(request, purchase_id):
             selected = basket.at(i)
             if selected is None:
                 continue
-            basis = lines[i].quantities.get(DEMO_BASE) if i < len(lines) else None
-            if basis and basis[1] == needs[i].unit and selected.cost is not None and not 80000 <= selected.pid < 91000:
-                selected = replace(selected, cost=int(Decimal(selected.cost * needs[i].amount) / basis[0]))
+            quantities = lines[i].quantities if i < len(lines) else {}
+            basis = quantities.get(DEMO_BASE)
+            if not 80000 <= selected.pid < 91000:
+                need = needs[i]
+                original = replace(need, amount=basis[0]) if basis and basis[1] == need.unit else need
+                count = common_quantity_count(need, common_quantity_basis(need, quantities))
+                original_count = common_quantity_count(original, common_quantity_basis(original, quantities))
+                selected = replace(
+                    selected, count=count,
+                    cost=None if selected.cost is None else int(
+                        (Decimal(selected.cost) * count / original_count).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                    ),
+                )
             if target != needs[i]:
                 selected = replace(
                     selected, count=target.amount,
