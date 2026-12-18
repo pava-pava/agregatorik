@@ -25,7 +25,7 @@ from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, Purc
 from .services.live_search import (
     PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
 )
-from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, included_basket, quantity_control, quantity_increment, removal_key
+from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, extra_need, included_basket, quantity_control, quantity_increment, removal_key, stored_extras
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -45,7 +45,7 @@ def _fresh_live_snapshot(current_owner, purchase, store):
 
 
 def _live_fee_choices(snapshot):
-    return {"search": str(snapshot.ticket.request_id), "choices": snapshot.basket.picks} if snapshot else {}
+    return {"search": str(snapshot.ticket.request_id), "choices": snapshot.basket.picks, **({"extras": {str(i): [asdict(item) for item in items] for i, items in snapshot.basket.extras.items()}} if snapshot.basket.extras else {})} if snapshot else {}
 
 
 def _saved_test_fee_choices(purchase, store):
@@ -872,6 +872,17 @@ def refresh_live_comparison(request, purchase_id):
             for index, line in enumerate(lines):
                 if line.quantities.get(removal_key(PurchaseOfferChoice.LIVE_STORES[store])):
                     basket.picks[index] = None
+                for extra in stored_extras(line, store):
+                    target = extra_need(basket.needs[index], extra)
+                    try:
+                        result = search_live_comparison(line.text, store, purchase.address,
+                                                        pinned={0: extra.pid}, needs=[target])
+                        current = result.at(0)
+                    except (StoreError, ValueError):
+                        current = None
+                    if not current or current.pid != extra.pid:
+                        current = replace(extra, cost=None)
+                    basket.extras.setdefault(index, []).append(current)
     except (ValueError, StoreError):
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
     else:
@@ -903,7 +914,8 @@ def choose_live_offer(request, purchase_id):
     except (ValueError, signing.BadSignature, TypeError):
         return HttpResponse(status=400)
     if not choose_store_offer(owner_id=current_owner, purchase_id=purchase.pk, revision=purchase.revision,
-                              store=store, request_id=request_id, line_id=line_id, product_id=product_id, searched=searched):
+                              store=store, request_id=request_id, line_id=line_id, product_id=product_id, searched=searched,
+                              add=request.POST.get("action") == "add"):
         return HttpResponse("Выдача изменилась. Обновите предложения.", status=409)
     return redirect(f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1#product-{line_id}")
 
@@ -931,9 +943,17 @@ def search_live_analog(request, purchase_id):
         address = f"Москва, {address}"
     need = replace(snapshot.basket.needs[index], query=query)
     try:
-        result = search_store(purchase.text, LENTA if store == "lenta" else VV,
-                              address=address if store == "lenta" else None,
-                              include_images=store == "vv", needs=[need]).basket
+        seller = LENTA if store == "lenta" else VV
+        lookup = {"address": address if store == "lenta" else None, "include_images": store == "vv"}
+        result = search_store(purchase.text, seller, needs=[need], **lookup).basket
+        if not result.errors and not result.choices[0]:
+            try:
+                parsed = parse(query)
+            except ValueError:
+                parsed = []
+            fallback = parsed[0] if len(parsed) == 1 else replace(need, amount=1, unit="уп")
+            if fallback != need:
+                result = search_store(purchase.text, seller, needs=[fallback], **lookup).basket
     except (StoreError, ValueError):
         return HttpResponse(status=502)
     if result.errors:
@@ -945,14 +965,17 @@ def search_live_analog(request, purchase_id):
         return HttpResponse(status=409)
     scope = [purchase.pk, store, str(snapshot.ticket.request_id), line_id]
     alternatives = []
+    selected_ids = {item.pid for item in snapshot.basket.all_at(index)}
     for candidate in result.choices[0]:
+        if candidate.pid in selected_ids:
+            continue
         if store == "vv":
             candidate = replace(candidate, stock=None)
         alternatives.append({**_analog_card(candidate),
                              "token": signing.dumps([scope, asdict(candidate)], salt="comparison-analog", compress=True)})
     return render(request, "storefront/_analog_cards.html", {
         "substitute_options": alternatives, "purchase": purchase, "store": store,
-        "row": {"line_id": line_id}, "ticket": snapshot.ticket, "offer_revision": purchase.revision,
+        "can_add": snapshot.basket.at(index) is not None, "row": {"line_id": line_id}, "ticket": snapshot.ticket, "offer_revision": purchase.revision,
     })
 
 
@@ -1054,7 +1077,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     def basket_store_key(basket):
         return "lenta" if basket.store == LENTA else "vv"
 
-    def details(basket, index):
+    def details(basket, index, extra=None):
         key = basket_store_key(basket)
         if live_stores and (state := live_stores[key]["status"]) != "ready":
             return {"problem": live_labels[state], "unresolved": state in ("expired", "failed"),
@@ -1062,8 +1085,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if basket.picks.get(index, 0) is None:
             request_id = live_stores[key]["snapshot"].ticket.request_id if live_stores else ""
             return {"removed": True, "unresolved": False, "request_id": request_id}
-        offer = basket.at(index)
-        if index in basket.errors:
+        offer = extra if extra is not None else basket.at(index)
+        if index in basket.errors and extra is None:
             problem = (PIN_UNVERIFIED if basket.errors[index] == PIN_UNVERIFIED
                        else "Не удалось проверить предложение")
             return {"problem": problem, "unresolved": True, "action": "retry",
@@ -1084,7 +1107,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             problems.append("Цена не подтверждена")
         if offer.stock is not None and basket.quantities[offer.pid] > offer.stock:
             problems.append("Недостаточно товара")
-        offer_details = amount_details(offer, basket.needs[index])
+        offer_details = amount_details(offer, extra_need(basket.needs[index], offer) if extra is not None else basket.needs[index])
         if offer_details["shortage"]:
             problems.append("Недостаточное количество для запроса")
         elif offer_details["quantity_problem"]:
@@ -1097,6 +1120,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                                    "г" if offer.weighted else "уп", increment=increment)
         if live_stores:
             control["request_id"] = live_stores[key]["snapshot"].ticket.request_id
+            if extra is not None:
+                control["product_id"] = offer.pid
         return {"name": offer.name, "brand": metadata.get("brand"), "image": offer.image if live_stores else "",
                 "photo_lookup": photo_lookup, "demo_photo": "" if live_stores else demo_catalog_photo(needs[index], offer),
                 "quantity_control": control, "stock": offer.stock if live_stores and not offer.weighted else None,
@@ -1111,6 +1136,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     rows = []
     for i, need in enumerate(needs):
         left, right = details(lenta, i), details(vv, i)
+        if live_stores:
+            for basket, card in ((lenta, left), (vv, right)):
+                extras = [details(basket, i, item) for item in basket.extras.get(i, [])]
+                card["extras"] = extras
+                if any(item.get("unresolved") for item in extras):
+                    card["unresolved"] = True
         line_id = line_ids[i] if line_ids and i < len(line_ids) else ""
         options = (alternative_rows or {}).get((i, "vv"))
         left_options = (alternative_rows or {}).get((i, "lenta"))
@@ -1126,7 +1157,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             left_substitutes = _live_substitute_options(lenta, i) if line_id else []
             right_substitutes = _live_substitute_options(vv, i) if line_id else []
             selected_keys = {store: selected.pid for store, basket in (("lenta", lenta), ("vv", vv))
-                             if i in basket.picks and line_id and (selected := basket.at(i))}
+                             if i in basket.picks and line_id and (selected := basket.at(i))
+                             and not any(extra.pid == basket.choices[i][0].pid for extra in basket.extras.get(i, []))}
         else:
             right_substitutes = _test_substitute_options(need, i, "vv", i == len(needs) - 1, right.get("cost"))
             left_substitutes = _test_substitute_options(need, i, "lenta", current_cost=left.get("cost"))
@@ -1166,36 +1198,37 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if live_stores and (state := live_stores[basket_store_key(basket)]["status"]) != "ready":
             return {"selected": 0, "known": 0, "sum": None, "failed": state == "failed",
                     "coverage_label": live_labels[state], "sum_label": "—", "known_label": "Известно цен: 0"}
-        selected = [basket.at(i) for i in range(len(needs))
-                    if i not in basket.errors and basket.at(i) is not None]
+        selected_rows = [i for i in range(len(needs)) if i not in basket.errors and basket.all_at(i)]
+        selected = [offer for i in range(len(needs))
+                    for offer in (basket.all_at(i) if i not in basket.errors else basket.extras.get(i, []))]
         prices = [offer.cost for offer in selected if offer.cost is not None]
         failures = sum(i in basket.errors for i in range(len(needs)))
-        total_failure = bool(needs) and failures == len(needs)
+        total_failure = bool(needs) and failures == len(needs) and not selected
         partial_failure = bool(failures and not total_failure)
         total = rub(sum(prices)) if prices else None
         if total_failure:
             coverage_label, sum_label = "Не удалось проверить", "Сумма неизвестна"
         elif partial_failure:
-            coverage_label = f"Подобрано {len(selected)} из {len(needs)} · неполная проверка"
+            coverage_label = f"Подобрано {len(selected_rows)} из {len(needs)} · неполная проверка"
             sum_label = f"Найденные товары: {total}" if total is not None else "Сумма неизвестна"
         elif not selected:
             coverage_label, sum_label = f"Подобрано 0 из {len(needs)}", "Товары не найдены"
         elif total is None:
-            coverage_label, sum_label = f"Подобрано {len(selected)} из {len(needs)}", "Нет известных цен"
+            coverage_label, sum_label = f"Подобрано {len(selected_rows)} из {len(needs)}", "Нет известных цен"
         else:
-            coverage_label, sum_label = f"Подобрано {len(selected)} из {len(needs)}", total
-        return {"selected": len(selected), "known": len(prices),
+            coverage_label, sum_label = f"Подобрано {len(selected_rows)} из {len(needs)}", total
+        return {"selected": len(selected_rows), "known": len(prices),
                 "sum": total,
                 "failed": total_failure,
                 "coverage_label": coverage_label,
                 "sum_label": sum_label,
                 "known_label": f"Известно цен: {len(prices)}"}
-    common = [(lenta.at(i), vv.at(i)) for i in range(len(needs))
+    common = [(lenta.all_at(i), vv.all_at(i)) for i in range(len(needs))
               if i not in lenta.errors and i not in vv.errors
-              and lenta.at(i) is not None and vv.at(i) is not None
-              and lenta.at(i).cost is not None and vv.at(i).cost is not None]
-    common_lenta = rub(sum(left.cost for left, _ in common)) if common else None
-    common_vv = rub(sum(right.cost for _, right in common)) if common else None
+              and lenta.all_at(i) and vv.all_at(i)
+              and all(item.cost is not None for item in lenta.all_at(i) + vv.all_at(i))]
+    common_lenta = rub(sum(item.cost for left, _ in common for item in left)) if common else None
+    common_vv = rub(sum(item.cost for _, right in common for item in right)) if common else None
 
     def composition(store, summary_data, side):
         products, missing = [], []
@@ -1218,7 +1251,11 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "line_id": line_id,
                 "substitute_signature": fee_reviews[side]["signature"],
             }
+            extra_products = [{"label": row["label"], "offer_name": extra["name"],
+                               "price": extra["price"], "problem": extra["problem"]}
+                              for extra in offer_details.get("extras", []) if extra.get("name")]
             if not offer_details.get("name"):
+                products.extend(extra_products)
                 missing.append({
                     "label": row["label"],
                     "reason": ("Убрано из этой корзины" if offer_details.get("removed")
@@ -1237,6 +1274,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "problem": problem,
                 **picker,
             })
+            products.extend(extra_products)
         return {
             "store": store,
             "side": side,
@@ -1330,7 +1368,10 @@ def _live_substitute_options(basket, index):
         return []
     current = basket.at(index)
     alternatives = []
-    for candidate in basket.choices[index][1:]:
+    selected_ids = {offer.pid for offer in basket.all_at(index)}
+    for candidate in basket.choices[index]:
+        if candidate.pid in selected_ids:
+            continue
         option = _analog_card(candidate)
         if current and current.cost is not None and candidate.cost is not None:
             delta = candidate.cost - current.cost

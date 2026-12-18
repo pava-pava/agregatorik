@@ -4,6 +4,7 @@
     {% csrf_token %}
     <input type="hidden" name="revision" value="{{ purchase.revision }}">
     <input type="hidden" name="store" value="{{ scope }}">
+    {% if control.product_id %}<input type="hidden" name="product_id" value="{{ control.product_id }}">{% endif %}
     {% if control.request_id %}<input type="hidden" name="request_id" value="{{ control.request_id }}">{% endif %}
     {% if live_stores %}<input type="hidden" name="live" value="1">{% endif %}
     <div class="quantity-stepper" role="group" aria-label="{% if scope == 'all' %}Количество для обеих сетей{% elif scope == 'lenta' %}Количество в Ленте{% else %}Количество во ВкусВилле{% endif %}">
@@ -23,8 +24,13 @@
       </label>
       <button type="submit" name="step" value="1" aria-label="Увеличить количество">+</button>
     </div>
+    {% if control.product_id and control.unit != "уп" or control.product_id and control.value != "1" %}
+    <button class="quantity-restore" type="submit" name="step" value="remove">Убрать товар</button>
+    {% endif %}
     {% if quantity_feedback.line == row.line_id and quantity_feedback.store == scope %}
+    {% if quantity_feedback.product_id == control.product_id or not quantity_feedback.product_id and not control.product_id %}
     <p role="alert" class="form-error">{{ quantity_feedback.message }}</p>
+    {% endif %}
     {% endif %}
   </form>
 {% if scope == "all" %}</div>{% endif %}

@@ -419,14 +419,19 @@ class Basket:
     errors: dict = field(default_factory=dict)
     fees: tuple[int | None, int | None, int | None] | None = None  # delivery, other charges, minimum
     picks: dict = field(default_factory=dict)
+    extras: dict = field(default_factory=dict)
 
     def at(self, i):
         pick = self.picks.get(i, 0)
         return self.choices[i][pick] if self.choices[i] and pick is not None else None
 
+    def all_at(self, i):
+        chosen = self.at(i)
+        return ([chosen] if chosen else []) + self.extras.get(i, [])
+
     @property
     def selected(self):
-        return [p for i in range(len(self.needs)) if (p := self.at(i))]
+        return [item for i in range(len(self.needs)) for item in self.all_at(i)]
 
     @property
     def subtotal(self):
@@ -441,7 +446,7 @@ class Basket:
 
     @property
     def issue(self):
-        if len(self.selected) != len(self.needs):
+        if any(not self.all_at(i) for i in range(len(self.needs))):
             return "неполная корзина"
         counts = self.quantities
         if any(
@@ -468,7 +473,7 @@ class Basket:
         return None
 
     def summary(self):
-        label = f"{self.store} · {len(self.selected)}/{len(self.needs)}"
+        label = f"{self.store} · {sum(bool(self.all_at(i)) for i in range(len(self.needs)))}/{len(self.needs)}"
         if self.issue:
             if not any(p.cost is not None for p in self.selected):
                 return f"{label} · {self.issue}"

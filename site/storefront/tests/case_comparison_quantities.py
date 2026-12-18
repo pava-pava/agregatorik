@@ -207,6 +207,60 @@ class ComparisonQuantityTests(TestCase):
                 self.assertEqual(page.context["rows"][0]["label"], "молоко · 1 л")
                 self.assertRegex(page.content.decode(), r'scope="rowgroup">молоко\s*<div class="quantity-editor">')
 
+    def test_add_product_to_position_and_change_remove_without_affecting_other_store(self):
+        for store, other in (("lenta", "vv"), ("vv", "lenta")):
+            with self.subTest(store=store):
+                for key in ("lenta", "vv"):
+                    self.refresh(key)
+                ticket = self.snapshot(store).ticket
+                data = {"store": store, "revision": self.purchase.revision,
+                        "request_id": ticket.request_id, "line_id": self.line.pk}
+                response = self.client.post(self.base + "live/choose/", {
+                    **data, "action": "add", "offer_key": "12",
+                }, follow=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.snapshot(store).basket.quantities, {11: 1, 12: 1})
+                self.assertEqual(self.snapshot(other).basket.quantities, {11: 1})
+                self.assertEqual(self.snapshot(store).basket.subtotal, 23000)
+                self.assertContains(response, 'name="product_id" value="12"')
+                self.assertEqual(Client().post(self.base + "live/choose/", {
+                    **data, "action": "add", "offer_key": "12",
+                }).status_code, 404)
+                self.refresh(store)
+                self.assertEqual(self.snapshot(store).basket.quantities, {11: 1, 12: 1})
+                ticket = self.snapshot(store).ticket
+                updated = self.client.post(self.endpoint, {
+                    **data, "request_id": ticket.request_id, "product_id": "12",
+                    "quantity": "1", "step": "1", "live": "1",
+                }, follow=True)
+                self.assertEqual(updated.status_code, 200)
+                self.assertEqual(self.snapshot(store).basket.quantities, {11: 1, 12: 2})
+                self.assertEqual(self.snapshot(other).basket.quantities, {11: 1})
+                ticket = self.snapshot(store).ticket
+                response = self.client.post(self.endpoint, {
+                    **data, "request_id": ticket.request_id, "product_id": "12",
+                    "step": "remove", "live": "1",
+                }, follow=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.snapshot(store).basket.quantities, {11: 1})
+                self.refresh(store)
+                self.assertEqual(self.snapshot(store).basket.quantities, {11: 1})
+
+    def test_removing_primary_product_promotes_remaining_product_and_preserves_it(self):
+        self.refresh("vv")
+        ticket = self.snapshot("vv").ticket
+        data = {"store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+                "line_id": self.line.pk, "live": "1"}
+        self.assertEqual(self.client.post(self.base + "live/choose/", {
+            **data, "action": "add", "offer_key": "12",
+        }).status_code, 302)
+        response = self.client.post(self.endpoint, {**data, "step": "remove"}, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {12: 1})
+        self.assertNotContains(response, "Убрано из этой корзины")
+        self.refresh("vv")
+        self.assertEqual(self.snapshot("vv").basket.quantities, {12: 1})
+
     def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
         self.refresh("vv")
         for step, expected in (("1", 2), ("-1", 1)):
@@ -236,6 +290,28 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(self.snapshot("vv").basket.quantities, {})
         self.assertEqual(action("restore").status_code, 200)
         self.assertEqual(self.snapshot("vv").basket.quantities, {11: 1})
+
+    @patch("storefront.services.handoff.Client")
+    def test_handoff_preview_contains_both_selected_articles(self, retailer):
+        self.refresh("vv")
+        ticket = self.snapshot("vv").ticket
+        self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "action": "add", "offer_key": "12",
+        })
+        retailer.return_value.call.side_effect = lambda method, id: {
+            "id": id, "name": f"Молоко {id}, 1 л", "unit": "шт",
+            "price": {"current": id * 10, "currency": "RUB"},
+        }
+        preview = self.client.post(self.base + "live/vv/handoff/", {
+            "action": "review", "revision": self.purchase.revision,
+        }, follow=True)
+        self.assertEqual(preview.status_code, 200)
+        review = preview.context["review"]
+        self.assertEqual(len(review["rows"]), 2)
+        self.assertEqual(review["subtotal"], "230 ₽")
+        self.assertFalse(review["issue"])
+        self.assertEqual({offer["pid"] for offer in review["offers"]}, {11, 12})
 
     @patch("storefront.services.handoff.Client")
     def test_removed_position_does_not_prevent_preview_for_other_positions(self, retailer):

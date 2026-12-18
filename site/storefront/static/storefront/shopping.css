@@ -444,7 +444,7 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .substitute-options .catalog-product-info > strong { font-size: var(--text-lg); }
 .substitute-options .catalog-product-info h4 { line-height: 1.3; }
 .substitute-options .substitute-stock { font-size: var(--text-sm); color: var(--color-muted); }
-.substitute-options .catalog-product-info form { align-self: end; }
+.substitute-options .catalog-product-info form { align-self: end; display: grid; gap: var(--space-2xs); }
 [data-substitute-open] { margin-block: var(--space-xs); max-width: 100%; white-space: normal; }
 .quantity-stepper button svg { margin-inline: auto; }
 .quantity-restore button { max-width: 100%; white-space: normal; }

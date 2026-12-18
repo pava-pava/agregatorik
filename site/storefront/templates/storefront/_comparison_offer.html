@@ -19,3 +19,7 @@
     <a class="comparison-issue-link" href="?edit_line={{ row.line_id }}#edit-{{ row.line_id }}">Уточнить запрос</a>
   {% endif %}
 {% endif %}
+{% for extra in offer.extras %}
+  {% include "storefront/_offer_card.html" with offer=extra %}
+  {% if extra.problem %}<strong class="missing">{{ extra.problem }}</strong>{% endif %}
+{% endfor %}

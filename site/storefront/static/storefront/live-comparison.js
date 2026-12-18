@@ -93,7 +93,7 @@
     if (refreshAll) refreshAll.disabled = true;
     generation += 1;
     try {
-      const response = await fetch(form.action, {method: "POST", body});
+      const response = await fetch(form.getAttribute("action"), {method: "POST", body});
       applyStore(form, await comparisonDocument(response));
     } catch {
       waiting.forEach(label => label.textContent = "Результат не получен");
@@ -140,7 +140,7 @@
     form.setAttribute("aria-busy", "true");
     if (submit) submit.disabled = true;
     try {
-      const fresh = await comparisonDocument(await fetch(form.action, {method: "POST", body}));
+      const fresh = await comparisonDocument(await fetch(form.getAttribute("action"), {method: "POST", body}));
       const freshHeading = fresh.getElementById(heading.id);
       if (!freshHeading) throw new Error("Missing row");
       if (store === "all" || !forms.length) {
@@ -174,7 +174,7 @@
       syncCommonQuantities(fresh);
       document.querySelector(".common-summary").replaceChildren(...fresh.querySelector(".common-summary").childNodes);
     } catch {
-      showError(analog ? "Не удалось применить замену. Обновите сравнение и повторите."
+      showError(analog ? "Не удалось изменить состав. Обновите сравнение и повторите."
                        : "Не удалось обновить количество. Обновите сравнение и повторите.");
     } finally {
       changingQuantity = false;

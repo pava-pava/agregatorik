@@ -1,7 +1,7 @@
 {% if ticket %}
-<button type="button" class="purchase-substitute-action" data-substitute-open>{% if offer.problem == 'Не найдено' or row.reason == 'Не найдено' %}Найти товар{% else %}Заменить на аналог{% endif %}</button>
-<dialog class="substitute-dialog" data-substitute-dialog aria-label="Выбор аналога">
-  <div class="substitute-dialog-heading"><h2>{% if offer.problem == 'Не найдено' or row.reason == 'Не найдено' %}Поиск товара{% else %}Аналоги из каталога продавца{% endif %}</h2><button type="button" data-substitute-close aria-label="Закрыть">Закрыть</button></div>
+<button type="button" class="purchase-substitute-action" data-substitute-open>{% if offer.problem == 'Не найдено' or row.reason == 'Не найдено' %}Найти товар{% else %}Изменить состав{% endif %}</button>
+<dialog class="substitute-dialog" data-substitute-dialog aria-label="Изменение состава позиции">
+  <div class="substitute-dialog-heading"><h2>{% if offer.problem == 'Не найдено' or row.reason == 'Не найдено' %}Поиск товара{% else %}Изменение состава позиции{% endif %}</h2><button type="button" data-substitute-close aria-label="Закрыть">Закрыть</button></div>
   {% if substitute_options %}<label class="substitute-search">Поиск по вариантам<input type="search" data-substitute-query autocomplete="off"></label>
   <p data-substitute-empty role="status" hidden>Вариантов не найдено</p>{% endif %}
   <form method="post" action="{% url 'search_live_analog' purchase.pk %}" data-analog-search>

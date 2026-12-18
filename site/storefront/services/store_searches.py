@@ -9,12 +9,13 @@ from datetime import timedelta
 import uuid
 
 from agregatorik.model import Basket, Need, Offer, parse, split_list
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from storefront.models import Purchase, PurchaseStoreSearch
+from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED
-from .quantities import effective_needs
+from .quantities import effective_needs, extra_key
 
 
 class StaleStoreSearch(Exception):
@@ -147,6 +148,8 @@ def _encode_basket(basket: Basket, base_needs=None) -> dict:
         payload["quantities"] = quantities
     if basket.picks:
         payload["picks"] = {str(index): value for index, value in basket.picks.items()}
+    if basket.extras:
+        payload["extras"] = {str(index): [asdict(item) for item in items] for index, items in basket.extras.items() if items}
     return payload
 
 
@@ -157,13 +160,14 @@ def _is_full_failure(basket: Basket) -> bool:
         size > 0
         and len(basket.choices) == size
         and all(not row for row in basket.choices)
+        and not any(item.cost is not None for items in basket.extras.values() for item in items)
         and set(basket.errors) == set(range(size))
         and all(_error_code(message) != "pinned_unverified" for message in basket.errors.values())
     )
 
 
 def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
-    if not isinstance(payload, dict) or set(payload) - {"choices", "errors", "picks", "quantities"}:
+    if not isinstance(payload, dict) or set(payload) - {"choices", "errors", "picks", "quantities", "extras"}:
         return None
     choices_payload = payload.get("choices")
     errors_payload = payload.get("errors")
@@ -215,10 +219,26 @@ def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
         if type(amount) is not int or not 1 <= amount <= 100000 or unit not in ("г", "мл", "шт", "уп"):
             return None
         effective[int(position)] = replace(effective[int(position)], amount=amount, unit=unit)
-    return Basket(store, effective, choices, errors=errors, picks=picks)
+    extras = {}
+    extras_payload = payload.get("extras", {})
+    if not isinstance(extras_payload, dict):
+        return None
+    for raw_index, items in extras_payload.items():
+        if not isinstance(raw_index, str) or not raw_index.isascii() or not raw_index.isdecimal() or len(raw_index) > 2:
+            return None
+        index = int(raw_index)
+        if index >= len(choices) or not isinstance(items, list):
+            return None
+        if any(not isinstance(item, dict) or not _OFFER_FIELDS <= set(item) <= _OFFER_FIELDS | {"image"} for item in items):
+            return None
+        try:
+            extras[index] = [Offer(**item) for item in items]
+        except (TypeError, ValueError):
+            return None
+    return Basket(store, effective, choices, errors=errors, picks=picks, extras=extras)
 
 
-def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, line_id, product_id, searched=None):
+def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, line_id, product_id, searched=None, add=False):
     slots = PurchaseStoreSearch.objects.filter(
         purchase_id=purchase_id, purchase__owner=owner_id, purchase__revision=revision,
         store=store, request_id=request_id, revision=revision, status="ready",
@@ -239,6 +259,28 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     if basket.picks.get(position, 0) is None or position in basket.errors:
         return False
     options = basket.choices[position]
+    if add:
+        candidate = searched or next((offer for offer in options if offer.pid == product_id), None)
+        chosen = basket.at(position)
+        if not chosen or not candidate or any(item.pid == candidate.pid for item in basket.all_at(position)):
+            return False
+        basket.extras.setdefault(position, []).append(candidate)
+        payload = slot.last_success_payload
+        update = _encode_basket(basket, parse(slot.purchase.text))
+        line = lines[position]
+        with transaction.atomic():
+            if slots.filter(last_success_payload=payload).update(last_success_payload=update, handoff=None) != 1:
+                return False
+            line.refresh_from_db()
+            line.quantities[extra_key(store)] = [asdict(item) for item in basket.extras[position]]
+            line.save(update_fields=["quantities"])
+            PurchaseOfferChoice.objects.update_or_create(
+                line=line, store=PurchaseOfferChoice.LIVE_STORES[store],
+                defaults={"revision": revision, "offer_key": f"live-{chosen.pid}"},
+            )
+        return True
+    if product_id is not None and any(item.pid == product_id for item in basket.extras.get(position, [])):
+        return False
     choice = 0 if product_id is None else next((i for i, offer in enumerate(options) if offer.pid == product_id), None)
     if searched is not None:
         if choice is None:
@@ -247,6 +289,8 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         else:
             options[choice] = searched
     if choice is None or not options:
+        return False
+    if any(item.pid == options[choice].pid for item in basket.extras.get(position, [])):
         return False
     payload = slot.last_success_payload
     picks = dict(payload.get("picks", {}))
@@ -259,9 +303,15 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     update = {**payload, "picks": picks}
     if searched is not None:
         update["choices"] = _encode_basket(basket)["choices"]
-    return slots.filter(last_success_payload=payload).update(
-        last_success_payload=update, handoff=None,
-    ) == 1
+    with transaction.atomic():
+        if slots.filter(last_success_payload=payload).update(last_success_payload=update, handoff=None) != 1:
+            return False
+        if basket.extras.get(position):
+            PurchaseOfferChoice.objects.update_or_create(
+                line=lines[position], store=PurchaseOfferChoice.LIVE_STORES[store],
+                defaults={"revision": revision, "offer_key": f"live-{options[choice].pid}"},
+            )
+    return True
 
 
 def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:

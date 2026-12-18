@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import asdict
 from datetime import timedelta
 
 from django.db.models import F
@@ -45,6 +46,8 @@ def seller_handoff(request, purchase_id, store):
         # A concurrent offer choice can change the payload without changing the search UUID.
         if slot.last_success_payload.get("picks", {}) != {
             str(index): pick for index, pick in snapshot.basket.picks.items()
+        } or slot.last_success_payload.get("extras", {}) != {
+            str(index): [asdict(item) for item in items] for index, items in snapshot.basket.extras.items()
         }:
             slot = None
         else:

@@ -84,6 +84,32 @@ class LiveSubstituteTests(TestCase):
                 self.refresh(store)
                 self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}).status_code, 409)
 
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
+    def test_add_from_search_accepts_a_product_with_different_pack_unit(self, compare, search):
+        needs = parse(self.purchase.text)
+        milk = Offer(1, "Молоко 1 л", 1, 11500, 1000, "мл", 5)
+        compare.return_value = Basket("vv", needs, [[milk]])
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+        data = {"store": "vv", "revision": self.revision, "request_id": ticket.request_id, "line_id": self.line.pk}
+        cookie = Offer(900, "Печенье 200 г", 1, 13000, 200, "г", 5)
+        search.side_effect = [SimpleNamespace(basket=Basket("vv", needs, [[]])),
+                              SimpleNamespace(basket=Basket("vv", needs, [[cookie]]))]
+        result = self.client.post(self.base + "live/analogs/", {**data, "q": "Печенье"})
+        self.assertContains(result, "Добавить")
+        token = result.context["substitute_options"][0]["token"]
+        response = self.client.post(self.base + "live/choose/", {
+            **data, "action": "add", "searched_offer": token,
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        basket = response.context["live_stores"]["vv"]["snapshot"].basket
+        self.assertEqual(basket.quantities, {1: 1, 900: 1})
+        self.assertEqual(basket.subtotal, 24500)
+        self.assertEqual(response.context["vv"]["selected"], 1)
+        self.assertEqual(response.context["vv"]["sum"], "245 ₽")
+
     def test_demo_comparison_uses_catalogue_illustrations(self):
         self.assertContains(self.client.get("/demo/"), "catalog-product-image--milk-liter")
         self.assertContains(self.client.get(self.base), "catalog-product-image--milk-liter")

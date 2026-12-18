@@ -2,7 +2,7 @@ import re
 from dataclasses import replace
 from decimal import Decimal
 
-from agregatorik.model import base, parse, split_list
+from agregatorik.model import Offer, base, parse, split_list
 
 
 DISPLAY_UNITS = {"г": "кг", "мл": "л"}
@@ -14,11 +14,29 @@ def removal_key(store):
     return f"removed:{store}"
 
 
+def extra_key(store):
+    return f"extra:{store}"
+
+
+def extra_need(need, offer):
+    return replace(need, amount=int(offer.amount if offer.weighted else offer.count),
+                   unit="г" if offer.weighted else "уп")
+
+
+def stored_extras(line, store):
+    return [Offer(**item) for item in line.quantities.get(extra_key(store), [])]
+
+
 def included_basket(basket):
     indices = [index for index in range(len(basket.needs)) if basket.picks.get(index, 0) is not None]
+    needs = [basket.needs[index] for index in indices]
+    choices = [basket.choices[index] for index in indices]
+    for index in indices:
+        for extra in basket.extras.get(index, []):
+            needs.append(extra_need(basket.needs[index], extra))
+            choices.append([extra])
     return replace(
-        basket, needs=[basket.needs[index] for index in indices],
-        choices=[basket.choices[index] for index in indices],
+        basket, needs=needs, choices=choices, extras={},
         picks={i: basket.picks[index] for i, index in enumerate(indices) if index in basket.picks},
         errors={i: basket.errors[index] for i, index in enumerate(indices) if index in basket.errors},
     )

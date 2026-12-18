@@ -11,7 +11,9 @@
         <form method="post" action="{% url 'choose_live_offer' purchase.pk %}">
           {% csrf_token %}{% include "storefront/_live_substitute_fields.html" %}
           {% if option.token %}<input type="hidden" name="searched_offer" value="{{ option.token }}">{% endif %}
-          <button type="submit" name="offer_key" value="{{ option.key }}" aria-label="Выбрать {{ option.name }}">Выбрать</button>
+          <input type="hidden" name="offer_key" value="{{ option.key }}">
+          <button type="submit" name="action" value="replace" aria-label="{% if can_add or offer.name or row.offer_name %}Заменить на{% else %}Выбрать{% endif %} {{ option.name }}">{% if can_add or offer.name or row.offer_name %}Заменить{% else %}Выбрать{% endif %}</button>
+          {% if can_add or offer.name or row.offer_name %}<button type="submit" name="action" value="add" aria-label="Добавить {{ option.name }}">Добавить</button>{% endif %}
         </form>
       </div>
     </article>
