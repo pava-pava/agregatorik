@@ -122,7 +122,6 @@
     generation += 1;
     const body = new FormData(form, event.submitter || undefined);
     const submit = event.submitter;
-    const wasOpen = form.closest("details.quantity-editor")?.open;
     const dialog = analog ? form.closest("dialog") : null;
     dialog?.close();
     form.setAttribute("aria-busy", "true");
@@ -133,8 +132,6 @@
       if (!freshHeading) throw new Error("Missing row");
       if (store === "all" || !forms.length) {
         heading.replaceChildren(...freshHeading.childNodes);
-        const editor = heading.querySelector(".quantity-editor");
-        if (editor && wasOpen) editor.open = true;
       }
       if (forms.length) {
         const affected = forms.filter(item => store === "all" || item.dataset.liveRefresh === store);

@@ -2,9 +2,10 @@
     <article class="catalog-product" data-substitute-option data-name="{{ option.name|lower }}">
       <div class="catalog-product-photo"><span aria-hidden="true">Нет фото</span>{% if option.image %}<img src="{{ option.image }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
       <div class="catalog-product-info">
-        <strong>{{ option.price }}</strong>
+        <strong>{% if option.unit_price %}{{ option.unit_price }} <small>/ {{ option.price_unit }}</small>{% else %}{{ option.price }}{% endif %}</strong>
         <h4>{{ option.name }}</h4>
         <p>{{ option.packaging }}</p>
+        {% if option.unit_price and option.price != option.unit_price %}<small>Сумма: {{ option.price }}</small>{% endif %}
         <p class="substitute-stock">{% if option.availability_unknown %}Наличие неизвестно{% else %}В наличии{% endif %}{% if option.promotion %} · {{ option.promotion }}{% endif %}</p>
         {% include "storefront/_price_change.html" with option=option %}
         <form method="post" action="{% url 'choose_live_offer' purchase.pk %}">

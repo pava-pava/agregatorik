@@ -991,6 +991,14 @@ def refresh_comparison(request, purchase_id):
     return redirect(f"{destination}?refresh_revision={revision}&issues_only={issues_only}&return_focus=1")
 
 
+def _offer_unit_price(offer):
+    if offer.cost is None or not offer.count or (offer.weighted and not offer.amount):
+        return ""
+    price = (Decimal(offer.cost) * 1000 / Decimal(str(offer.amount)) if offer.weighted
+             else Decimal(offer.cost) / Decimal(str(offer.count)))
+    return rub(int(price.quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
+
+
 def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 edit_line="", line_feedback=None, snapshot="", edit_available=False,
                 updated_line="", alternative_rows=None, offer_revision=None, updated_kind="",
@@ -1064,9 +1072,9 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             return {"problem": "Не найдено", "unresolved": True}
         metadata = (offer_metadata or {}).get((basket.store, offer.pid, offer.name), {})
         if live_stores is not None:
-            metadata = {"packaging": size(offer.amount, offer.unit)}
-            if not offer.weighted and offer.count > 1:
-                metadata["packaging"] = f"{offer.count:g} уп. · всего {metadata['packaging']}"
+            metadata = {"packaging": size(offer.amount, "шт" if offer.unit == "уп" else offer.unit)}
+            if not offer.weighted and offer.count > 1 and offer.unit != "уп":
+                metadata["packaging"] = f"{offer.count:g} шт. · всего {metadata['packaging']}"
         elif 80000 <= offer.pid < 91000:
             metadata = {"packaging": size(offer.amount, offer.unit)}
         elif offer.pid >= 91000:
@@ -1094,6 +1102,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "quantity_control": control, "stock": offer.stock if live_stores and not offer.weighted else None,
                 "packaging": metadata.get("packaging"), **offer_details,
                 "cost": offer.cost,
+                "unit_price": _offer_unit_price(offer), "price_unit": "кг" if offer.weighted else "шт",
                 "price": rub(offer.cost) if offer.cost is not None else None,
                 "problem": ". ".join(problems), "unresolved": bool(problems),
                 "availability_unknown": offer.stock is None, "action": action}
@@ -1301,11 +1310,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
 
 
 def _analog_card(candidate):
-    packaging = size(candidate.amount, candidate.unit)
-    if not candidate.weighted and candidate.count > 1:
-        packaging = f"{candidate.count:g} уп. · всего {packaging}"
+    packaging = size(candidate.amount, "шт" if candidate.unit == "уп" else candidate.unit)
+    if not candidate.weighted and candidate.count > 1 and candidate.unit != "уп":
+        packaging = f"{candidate.count:g} шт. · всего {packaging}"
     return {"key": candidate.pid, "name": candidate.name, "packaging": packaging,
             "price": rub(candidate.cost) if candidate.cost is not None else "Цена не подтверждена",
+            "unit_price": _offer_unit_price(candidate), "price_unit": "кг" if candidate.weighted else "шт",
             "availability_unknown": candidate.stock is None, "promotion": candidate.promotion,
             "image": candidate.image}
 

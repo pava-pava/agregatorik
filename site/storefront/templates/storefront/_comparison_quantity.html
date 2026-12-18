@@ -1,5 +1,5 @@
 {% if purchase and row.line_id and control %}
-{% if scope == "all" %}<details class="quantity-editor"{% if quantity_feedback.line == row.line_id and quantity_feedback.store == scope %} open{% endif %}><summary>Количество для обеих сетей</summary>{% endif %}
+{% if scope == "all" %}<div class="quantity-editor"><span class="quantity-editor-title">Количество для обеих сетей</span>{% endif %}
   <form class="quantity-form" data-quantity-scope="{{ scope }}" method="post" action="{% url 'comparison_quantity' purchase.pk row.line_id %}">
     {% csrf_token %}
     <input type="hidden" name="revision" value="{{ purchase.revision }}">
@@ -16,10 +16,10 @@
       <button type="submit" name="step" value="-1" aria-label="Уменьшить количество"{% if not control.can_decrease %} disabled{% endif %}>−</button>
       {% endif %}
       <label class="quantity-stepper-value">
-        <span class="visually-hidden">Количество, {{ control.unit }}</span>
+        <span class="visually-hidden">Количество, {% if control.unit == "уп" %}шт{% else %}{{ control.unit }}{% endif %}</span>
         <input name="quantity" value="{{ control.value }}" enterkeyhint="done"
           inputmode="{% if control.unit == 'кг' or control.unit == 'л' %}decimal{% else %}numeric{% endif %}" maxlength="10" required>
-        <small aria-hidden="true">{{ control.unit }}</small>
+        <small aria-hidden="true">{% if control.unit == "уп" %}шт{% else %}{{ control.unit }}{% endif %}</small>
       </label>
       <button type="submit" name="step" value="1" aria-label="Увеличить количество">+</button>
     </div>
@@ -27,5 +27,5 @@
     <p role="alert" class="form-error">{{ quantity_feedback.message }}</p>
     {% endif %}
   </form>
-{% if scope == "all" %}</details>{% endif %}
+{% if scope == "all" %}</div>{% endif %}
 {% endif %}
