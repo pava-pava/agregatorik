@@ -422,6 +422,8 @@ class Basket:
     extras: dict = field(default_factory=dict)
 
     def at(self, i):
+        if i in self.errors:
+            return None
         pick = self.picks.get(i, 0)
         return self.choices[i][pick] if self.choices[i] and pick is not None else None
 

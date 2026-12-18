@@ -40,8 +40,10 @@ class ComparisonQuantityTests(TestCase):
         return read_store_search(owner_id=self.purchase.owner, purchase_id=self.purchase.pk, store=store)
 
     def edit(self, store, value, *, request_id="", live=True):
+        selected = self.snapshot(store).basket.at(0) if live and store != "all" else None
         return self.client.post(self.endpoint, {
             "store": store, "quantity": value, "request_id": request_id,
+            "expected_product_id": selected.pid if selected else "",
             "revision": self.purchase.revision, "live": "1" if live else "",
         }, follow=True)
 
@@ -72,6 +74,31 @@ class ComparisonQuantityTests(TestCase):
         self.refresh("vv")
         self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 2})
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 2})
+
+    def test_undo_after_unavailable_pin_and_common_quantity_change(self):
+        from storefront.services.live_search import PIN_UNVERIFIED
+        self.refresh("lenta")
+        self.refresh("vv")
+        self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision, "request_id": self.snapshot("vv").ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "12",
+        })
+        fresh = self.result(self.purchase.text, "vv", self.purchase.address)
+        fresh.choices[0] = fresh.choices[0][:1]
+        fresh.errors[0] = PIN_UNVERIFIED
+        self.search.side_effect = None
+        self.search.return_value = fresh
+        self.refresh("vv")
+        self.assertIsNone(self.snapshot("vv").basket.at(0))
+        self.assertEqual(self.edit("all", "2").status_code, 200)
+        self.purchase.refresh_from_db()
+        self.assertIsNone(self.snapshot("vv").basket.at(0))
+        response = self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision, "request_id": self.snapshot("vv").ticket.request_id,
+            "line_id": self.line.pk, "action": "undo",
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 2})
 
     def test_common_quantity_refreshes_only_the_changed_line_in_ready_stores(self):
         self.purchase.text += "\nМолоко 2 л"
@@ -273,7 +300,7 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(self.client.post(self.base + "live/choose/", {
             **data, "action": "add", "offer_key": "12",
         }).status_code, 302)
-        response = self.client.post(self.endpoint, {**data, "request_id": self.snapshot("vv").ticket.request_id, "step": "remove"}, follow=True)
+        response = self.client.post(self.endpoint, {**data, "request_id": self.snapshot("vv").ticket.request_id, "step": "remove", "expected_product_id": "11"}, follow=True)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 1})
         self.assertNotContains(response, "Убрано из этой корзины")
@@ -291,7 +318,7 @@ class ComparisonQuantityTests(TestCase):
                     **data, "offer_key": "12",
                 }).status_code, 302)
                 self.assertNotEqual(self.snapshot(store).ticket.request_id, ticket.request_id)
-                stale = self.client.post(self.endpoint, {**data, "live": "1", "step": "remove"})
+                stale = self.client.post(self.endpoint, {**data, "live": "1", "step": "remove", "expected_product_id": "11"})
                 self.assertEqual(stale.status_code, 409)
                 self.assertEqual(self.snapshot(store).basket.quantities, {12: 1})
 
@@ -300,7 +327,7 @@ class ComparisonQuantityTests(TestCase):
             self.refresh(store)
         self.client.post(self.endpoint, {
             "store": "lenta", "request_id": self.snapshot("lenta").ticket.request_id,
-            "revision": self.purchase.revision, "step": "remove", "live": "1",
+            "revision": self.purchase.revision, "step": "remove", "live": "1", "expected_product_id": "11",
         })
         self.assertEqual(self.snapshot("lenta").basket.quantities, {})
         self.assertEqual(self.edit("all", "2").status_code, 200)
@@ -319,7 +346,7 @@ class ComparisonQuantityTests(TestCase):
         self.refresh("vv")
         data = {"store": "vv", "revision": self.purchase.revision, "live": "1"}
         self.client.post(self.endpoint, {
-            **data, "request_id": self.snapshot("vv").ticket.request_id, "step": "remove",
+            **data, "request_id": self.snapshot("vv").ticket.request_id, "step": "remove", "expected_product_id": "11",
         })
         self.single.side_effect = lambda text, store, address, *, needs, pinned: Basket(store, needs, [[]])
         response = self.client.post(self.endpoint, {
@@ -366,12 +393,38 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(self.refresh("vv").status_code, 302)
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 2})
 
+    def test_stale_product_id_is_rejected_even_with_new_ticket_after_other_row_edit(self):
+        self.purchase.text += "\nМолоко 1 л"
+        self.purchase.save(update_fields=["text"])
+        second = self.purchase.lines.create(position=1, text="Молоко 1 л")
+        for store in ("lenta", "vv"):
+            self.refresh(store)
+        self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision,
+            "request_id": self.snapshot("vv").ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "12",
+        })
+        result = self.client.post(f"/purchases/{self.purchase.pk}/lines/{second.pk}/quantity/", {
+            "store": "all", "step": "1", "quantity": "1", "live": "1", "revision": self.purchase.revision,
+        }, follow=True)
+        self.assertEqual(result.status_code, 200)
+        self.purchase.refresh_from_db()
+        updated_ticket = self.snapshot("vv").ticket.request_id
+        response = self.client.post(self.endpoint, {
+            "store": "vv", "step": "remove", "live": "1", "revision": self.purchase.revision,
+            "request_id": updated_ticket, "expected_product_id": "11",
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.snapshot("vv").basket.at(0).pid, 12)
+        self.assertEqual(self.snapshot("vv").basket.at(0).count, 1)
+        self.assertEqual(self.snapshot("vv").basket.at(1).count, 2)
+
     def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
         self.refresh("vv")
         for step, expected in (("1", 2), ("-1", 1)):
             ticket = self.snapshot("vv").ticket
             response = self.client.post(self.endpoint, {
-                "store": "vv", "step": step, "quantity": "99", "request_id": ticket.request_id,
+                "store": "vv", "step": step, "quantity": "99", "request_id": ticket.request_id, "expected_product_id": "11",
                 "live": "1", "revision": self.purchase.revision,
             })
             self.assertEqual(response.status_code, 302)
@@ -384,7 +437,7 @@ class ComparisonQuantityTests(TestCase):
         def action(step):
             return self.client.post(self.endpoint, {
                 "store": "vv", "step": step, "live": "1", "revision": self.purchase.revision,
-                "request_id": self.snapshot("vv").ticket.request_id,
+                "expected_product_id": "11", "request_id": self.snapshot("vv").ticket.request_id,
             }, follow=True)
 
         self.assertContains(action("remove"), "Убрано из этой корзины")
@@ -426,7 +479,7 @@ class ComparisonQuantityTests(TestCase):
         self.refresh("vv")
         self.client.post(self.endpoint, {
             "store": "vv", "step": "remove", "live": "1", "revision": self.purchase.revision,
-            "request_id": self.snapshot("vv").ticket.request_id,
+            "expected_product_id": "11", "request_id": self.snapshot("vv").ticket.request_id,
         })
         retailer.return_value.call.return_value = {
             "id": 11, "name": "Молоко 1 л", "unit": "шт", "price": {"current": 110, "currency": "RUB"},

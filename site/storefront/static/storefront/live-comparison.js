@@ -15,6 +15,19 @@
     return new DOMParser().parseFromString(await response.text(), "text/html");
   }
 
+  function cellComposition(cell) {
+    const cards = [...cell.querySelectorAll(".offer-card")].map(card => [
+      card.querySelector('input[name="expected_product_id"], input[name="product_id"]')?.value,
+      card.querySelector('input[name="quantity"]')?.defaultValue,
+      card.querySelector(".offer-card-title")?.textContent,
+      card.querySelector(".offer-card-price")?.textContent,
+      card.querySelector(".offer-line-total")?.textContent,
+      ...[...card.querySelectorAll(".offer-card-pack")].map(item => item.textContent),
+    ]);
+    return JSON.stringify([cards, cell.querySelector(":scope > .missing")?.textContent,
+      Boolean(cell.querySelector("form.quantity-restore"))]);
+  }
+
   function applyStore(form, fresh, onlyLine = "") {
     const store = form.dataset.liveRefresh;
     const freshForm = fresh.getElementById(form.id);
@@ -36,7 +49,8 @@
     const updatedCells = [];
     for (const cell of currentCells) {
       const replacement = freshCells.get(cell.getAttribute("headers"));
-      if (onlyLine && !cell.getAttribute("headers").startsWith(`${onlyLine} `)) {
+      if (onlyLine && !cell.getAttribute("headers").startsWith(`${onlyLine} `)
+          && cellComposition(cell) === cellComposition(replacement)) {
         const requestId = replacement.querySelector('input[name="request_id"]')?.value;
         const oldRequestId = cell.querySelector('input[name="request_id"]')?.value;
         if (requestId && requestId !== oldRequestId) {

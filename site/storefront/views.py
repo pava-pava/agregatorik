@@ -25,7 +25,7 @@ from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, Purc
 from .services.live_search import (
     PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
 )
-from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, extra_need, included_basket, quantity_control, quantity_increment, removal_key, stored_extras
+from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, extra_need, included_basket, pin_target_key, quantity_control, quantity_increment, removal_key, stored_extras
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -880,6 +880,18 @@ def refresh_live_comparison(request, purchase_id):
         basket = search_live_comparison(purchase.text, store, purchase.address, **custom)
         if [line.text for line in lines] == split_list(purchase.text):
             for index, line in enumerate(lines):
+                fallback = line.quantities.get(pin_target_key(store))
+                if basket.errors.get(index) == PIN_UNVERIFIED and fallback and index in pinned:
+                    target = replace(basket.needs[index], amount=fallback[0], unit=fallback[1])
+                    try:
+                        result = search_live_comparison(line.text, store, purchase.address,
+                                                        pinned={0: pinned[index]}, needs=[target])
+                        current = result.at(0)
+                    except (StoreError, ValueError):
+                        current = None
+                    if current and current.pid == pinned[index]:
+                        basket.choices[index] = [current, *(item for item in basket.choices[index] if item.pid != current.pid)]
+                        basket.errors.pop(index, None)
                 if line.quantities.get(removal_key(PurchaseOfferChoice.LIVE_STORES[store])):
                     basket.picks[index] = None
                 for extra in stored_extras(line, store):
@@ -943,7 +955,9 @@ def search_live_analog(request, purchase_id):
     if not snapshot or str(snapshot.ticket.request_id) != request.POST.get("request_id") or line_id not in line_ids:
         return HttpResponse(status=409)
     index = line_ids.index(line_id)
-    if snapshot.basket.picks.get(index, 0) is None or index in snapshot.basket.errors:
+    if snapshot.basket.picks.get(index, 0) is None or (
+        index in snapshot.basket.errors and snapshot.basket.errors[index] != PIN_UNVERIFIED
+    ):
         return HttpResponse(status=409)
     query = " ".join(request.POST.get("q", "").split()).casefold()
     if not query or len(query) > 70:
@@ -1099,8 +1113,9 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if index in basket.errors and extra is None:
             problem = (PIN_UNVERIFIED if basket.errors[index] == PIN_UNVERIFIED
                        else "Не удалось проверить предложение")
-            return {"problem": problem, "unresolved": True, "action": "retry",
-                    "store": key}
+            return {"problem": problem, "unresolved": True,
+                    "action": "recover" if basket.errors[index] == PIN_UNVERIFIED else "retry",
+                    "recover": basket.errors[index] == PIN_UNVERIFIED, "store": key}
         if offer is None:
             return {"problem": "Не найдено", "unresolved": True}
         metadata = (offer_metadata or {}).get((basket.store, offer.pid, offer.name), {})
@@ -1130,6 +1145,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                                    "г" if offer.weighted else "уп", increment=increment)
         if live_stores:
             control["request_id"] = live_stores[key]["snapshot"].ticket.request_id
+            if extra is None:
+                control["expected_product_id"] = offer.pid
             if extra is not None:
                 control["product_id"] = offer.pid
         return {"name": offer.name, "brand": metadata.get("brand"), "image": offer.image if live_stores else "",
@@ -1174,6 +1191,16 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             left_substitutes = _test_substitute_options(need, i, "lenta", current_cost=left.get("cost"))
             selected_keys = ((choice_options or {}).get(line_id, {}) if purchase is not None else
                              {store: picks.get(str(position), "") for store, picks in (demo_offer_choices or {}).items()})
+        if live_stores is not None:
+            for key, basket in (("lenta", lenta), ("vv", vv)):
+                original = quantities_by_line.get(line_id, {}).get(f"original:{key}")
+                if original == 0:
+                    selected_keys[key] = True
+                elif original is not None:
+                    selected_keys[key] = (any(item.pid == original for item in basket.choices[i])
+                                          and not any(item.pid == original for item in basket.extras.get(i, [])))
+                elif basket.errors.get(i) == PIN_UNVERIFIED:
+                    selected_keys.pop(key, None)
         left_selected_key = selected_keys.get("lenta", "")
         right_selected_key = selected_keys.get("vv", "")
         common_basis = common_quantity_basis(
@@ -1248,6 +1275,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             position = row["id"] - 1
             line_id = line_ids[position] if line_ids and position < len(line_ids) else ""
             selected_key = (choice_options or {}).get(line_id, {}).get(store_key, "") if line_id else ""
+            if live_stores is not None:
+                selected_key = row["left_demo_selected_key" if side == "left" else "right_demo_selected_key"]
             options = row["left_substitute_options" if side == "left" else "substitute_options"]
             action = not offer_details.get("removed") and offer_details.get("action") != "retry"
             picker = {
@@ -1270,7 +1299,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                     "label": row["label"],
                     "reason": ("Убрано из этой корзины" if offer_details.get("removed")
                                else offer_details.get("problem") or "Предложение не найдено"),
-                    **picker,
+                    "recover": offer_details.get("recover", False),
+                    **{**picker, "selected_key": picker["selected_key"]},
                 })
                 continue
             problem = offer_details.get("problem", "")

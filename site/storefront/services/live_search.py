@@ -268,7 +268,6 @@ def _apply_catalog_pins(result, seller, pinned):
             except (StoreError, AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
                 selected = None
         if selected is None:
-            result.basket.choices[index] = []
             result.basket.errors[index] = PIN_UNVERIFIED
         else:
             result.basket.errors.pop(index, None)

@@ -18,6 +18,10 @@ def extra_key(store):
     return f"extra:{store}"
 
 
+def pin_target_key(store):
+    return f"pin-target:{store}"
+
+
 def extra_need(need, offer):
     return replace(need, amount=int(offer.amount if offer.weighted else offer.count),
                    unit="г" if offer.weighted else "уп")

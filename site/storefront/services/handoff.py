@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from agregatorik.model import Basket, offer, rub, size
 from agregatorik.stores import Client, LENTA, VV, StoreError
+from .quantities import extra_need
 
 
 SELLERS = {"lenta": LENTA, "vv": VV}
@@ -45,7 +46,8 @@ def recheck(purchase, source, fees):
                         raise ValueError("unexpected currency")
                     if seller == VV:
                         raw = {**raw, "available_quantity": None}
-                    current = offer(seller, need, raw)
+                    target = extra_need(need, chosen) if chosen.unit != need.unit else need
+                    current = offer(seller, target, raw)
             except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
                 current = None
             if current and (current.count, current.amount, current.unit, current.weighted) != (

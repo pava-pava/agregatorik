@@ -13,7 +13,7 @@ from agregatorik.model import parse, split_list
 from agregatorik.stores import StoreError
 from .models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import search_live_comparison
-from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, common_quantity_count, extra_key, extra_need, parse_quantity, quantity_increment, removal_key, step_quantity
+from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, common_quantity_count, extra_key, extra_need, pin_target_key, parse_quantity, quantity_increment, removal_key, step_quantity
 from .services.store_searches import _decode_basket, _encode_basket
 from .views import _fresh_live_snapshot, owner
 
@@ -25,7 +25,7 @@ _STORES = PurchaseOfferChoice.LIVE_STORES
 def _update_common(purchase, lines, position, amount, unit, *, live=False, basis=1):
     line = lines[position]
     needs = parse(purchase.text)
-    preserved = {key: value for key, value in line.quantities.items() if key.startswith(("removed:", "extra:"))}
+    preserved = {key: value for key, value in line.quantities.items() if key.startswith(("removed:", "extra:", "original:", "pin-target:"))}
     if needs[position].amount == amount and not set(line.quantities) - {DEMO_BASE, COMMON_BASE, *preserved}:
         return True
     tokens = split_list(purchase.text)
@@ -53,7 +53,13 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
                 store_target = replace(target, amount=count, unit="уп")
                 store_quantities[_STORES[store]] = [count, "уп"]
             custom = {"pinned": {0: chosen.pid}} if chosen else {}
-            if basket.picks.get(position, 0) is not None:
+            if position in basket.errors and basket.choices[position]:
+                fresh = search_live_comparison(tokens[position], store, purchase.address, needs=[store_target])
+                if fresh.errors:
+                    raise ValueError("Магазин не подтвердил это количество. Повторите попытку.")
+                basket.choices[position] = fresh.choices[0]
+                basket.picks.pop(position, None)
+            elif basket.picks.get(position, 0) is not None and position not in basket.errors:
                 fresh = search_live_comparison(tokens[position], store, purchase.address, needs=[store_target], **custom)
                 if fresh.errors or (chosen and (not fresh.at(0) or fresh.at(0).pid != chosen.pid)):
                     raise ValueError("Магазин не подтвердил это количество выбранного товара. Повторите попытку.")
@@ -97,12 +103,12 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
                 return False
         original = line.quantities.get(DEMO_BASE, [needs[position].amount, unit])
         current = PurchaseLine.objects.get(pk=line.pk)
-        preserved = {key: value for key, value in current.quantities.items() if key.startswith(("removed:", "extra:"))}
+        preserved = {key: value for key, value in current.quantities.items() if key.startswith(("removed:", "extra:", "original:", "pin-target:"))}
         PurchaseLine.objects.filter(pk=line.pk).update(text=tokens[position], quantities={**preserved, **store_quantities, DEMO_BASE: original, COMMON_BASE: [basis, unit]})
     return True
 
 
-def _refresh_single_quantity(purchase, line, position, store, request_id, raw_quantity, step, product_id=None):
+def _refresh_single_quantity(purchase, line, position, store, request_id, raw_quantity, step, product_id=None, expected_product_id=None):
     snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
     if not snapshot or str(snapshot.ticket.request_id) != request_id:
         return False
@@ -117,7 +123,7 @@ def _refresh_single_quantity(purchase, line, position, store, request_id, raw_qu
     if step == "restore":
         if snapshot.basket.picks.get(position, 0) is not None:
             return False
-    elif chosen is None:
+    elif chosen is None or (not is_extra and chosen.pid != expected_product_id):
         return False
     if step == "remove" and not is_extra and (chosen.weighted or chosen.count != 1):
         return False
@@ -232,6 +238,8 @@ def _refresh_single_quantity(purchase, line, position, store, request_id, raw_qu
                 current.quantities[_STORES[store]] = [target.amount, target.unit]
         else:
             current.quantities[_STORES[store]] = [amount, unit]
+        if not is_extra and step not in ("remove", "restore"):
+            current.quantities.pop(pin_target_key(store), None)
         current.save(update_fields=["quantities"])
         if chosen and not is_extra:
             PurchaseOfferChoice.objects.update_or_create(
@@ -255,6 +263,7 @@ def comparison_quantity(request, purchase_id, line_id):
     raw_quantity = request.POST.get("quantity", "")
     try:
         product_id = int(request.POST["product_id"]) if request.POST.get("product_id") else None
+        expected_product_id = int(request.POST["expected_product_id"]) if request.POST.get("expected_product_id") else None
     except ValueError:
         return HttpResponse(status=400)
     step = request.POST.get("step", "")
@@ -279,7 +288,7 @@ def comparison_quantity(request, purchase_id, line_id):
         elif store in _STORES and live:
             stored = _refresh_single_quantity(
                 purchase, line, position, store, request.POST.get("request_id", ""), raw_quantity, step,
-                product_id=product_id,
+                product_id=product_id, expected_product_id=expected_product_id,
             )
         elif store in _STORES:
             changes = dict(line.quantities)

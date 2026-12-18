@@ -6,6 +6,7 @@ from django.test import Client, TestCase
 from agregatorik.model import Basket, Offer, parse
 from agregatorik.stores import StoreError
 from storefront.models import Purchase
+from storefront.services.live_search import PIN_UNVERIFIED
 
 
 class LiveSubstituteTests(TestCase):
@@ -73,7 +74,7 @@ class LiveSubstituteTests(TestCase):
                 page = self.client.get(self.base + "?live=1")
                 self.assertEqual(page.context["live_stores"][store]["snapshot"].basket.quantities, {900: 1})
                 remove = f"/purchases/{self.purchase.pk}/lines/{self.line.pk}/quantity/"
-                response = self.client.post(remove, {**data, "request_id": snapshots[store]["snapshot"].ticket.request_id, "live": "1", "step": "remove"}, follow=True)
+                response = self.client.post(remove, {**data, "request_id": snapshots[store]["snapshot"].ticket.request_id, "live": "1", "step": "remove", "expected_product_id": "900"}, follow=True)
                 self.assertContains(response, "Убрано из этой корзины")
                 self.assertNotContains(response, "Найти товар")
                 self.assertEqual(self.client.post(self.base + "live/analogs/", {**data, "q": "Кефир"}).status_code, 409)
@@ -83,6 +84,27 @@ class LiveSubstituteTests(TestCase):
                 self.line.save(update_fields=["quantities"])
                 self.refresh(store)
                 self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}).status_code, 409)
+
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
+    def test_undo_first_manual_selection_returns_missing(self, compare, search):
+        needs = parse(self.purchase.text)
+        compare.return_value = Basket("vv", needs, [[]])
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        data = {"store": "vv", "revision": self.revision, "line_id": self.line.pk,
+                "request_id": page.context["live_stores"]["vv"]["snapshot"].ticket.request_id}
+        found = Offer(900, "Milk", 1, 10000, 1000, needs[0].unit, 5)
+        search.return_value = SimpleNamespace(basket=Basket("vv", needs, [[found]]))
+        result = self.client.post(self.base + "live/analogs/", {**data, "q": "milk"})
+        token = result.context["substitute_options"][0]["token"]
+        page = self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}, follow=True)
+        data["request_id"] = page.context["live_stores"]["vv"]["snapshot"].ticket.request_id
+        page = self.client.post(self.base + "live/choose/", {**data, "action": "undo"}, follow=True)
+        self.assertEqual(page.status_code, 200)
+        self.assertIsNone(page.context["live_stores"]["vv"]["snapshot"].basket.at(0))
+        from storefront.models import PurchaseOfferChoice
+        self.assertFalse(PurchaseOfferChoice.objects.filter(line=self.line).exists())
 
     @patch("storefront.views.search_store")
     @patch("storefront.views.search_live_comparison")
@@ -109,6 +131,113 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(basket.subtotal, 24500)
         self.assertEqual(response.context["vv"]["selected"], 1)
         self.assertEqual(response.context["vv"]["sum"], "245 ₽")
+
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
+    def test_replacement_and_undo_preserve_volume_need(self, compare, search):
+        from math import ceil
+        def offers(text, store, address, *, needs=None, pinned=None):
+            needs = parse(text) if needs is None else needs
+            need = needs[0]
+            self.assertEqual((need.amount, need.unit), (1000, "мл"))
+            ids = [12, 11] if (pinned or {}).get(0) == 12 else [11, 12]
+            items = []
+            for article in ids:
+                pack = 450 if article == 12 else 1000
+                count = ceil(need.amount / pack)
+                items.append(Offer(article, f"Молоко {pack} мл", count, count * 10000, count * pack, "мл", 5))
+            return Basket(store, needs, [items])
+        compare.side_effect = offers
+        self.refresh("vv")
+        def select(**fields):
+            page = self.client.get(self.base + "?live=1")
+            ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+            return self.client.post(self.base + "live/choose/", {
+                "store": "vv", "revision": self.revision, "request_id": ticket.request_id,
+                "line_id": self.line.pk, **fields,
+            }, follow=True)
+        replaced = select(offer_key="12")
+        self.assertEqual(replaced.context["live_stores"]["vv"]["snapshot"].basket.quantities, {12: 3})
+        self.assertEqual(self.refresh("vv").status_code, 302)
+        restored = select(offer_key="11")
+        self.assertEqual(restored.context["live_stores"]["vv"]["snapshot"].basket.quantities, {11: 1})
+        select(action="undo")
+        page = self.client.get(self.base + "?live=1")
+        ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+        target = Offer(13, "Молоко 500 мл", 2, 20000, 1000, "мл", 5)
+        search.return_value = SimpleNamespace(basket=Basket("vv", parse(self.purchase.text), [[target]]))
+        result = self.client.post(self.base + "live/analogs/", {
+            "store": "vv", "revision": self.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "q": "молоко 500 мл",
+        })
+        self.assertEqual(result.status_code, 200)
+        searched_need = search.call_args.kwargs["needs"][0]
+        self.assertEqual((searched_need.amount, searched_need.unit), (1000, "мл"))
+        self.line.refresh_from_db()
+        self.assertNotIn("lv-vv", self.line.quantities)
+
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
+    def test_unavailable_pinned_article_can_be_replaced_or_undone(self, compare, search):
+        needs = parse(self.purchase.text)
+        original = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
+        alternative = Offer(12, "Молоко 2,5%, 1 л", 1, 12000, 1000, "мл", 5)
+        compare.return_value = Basket("vv", needs, [[original, alternative]])
+        self.refresh("vv")
+        for action in ("undo", "search"):
+            with self.subTest(action=action):
+                page = self.client.get(self.base + "?live=1")
+                ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+                data = {"store": "vv", "revision": self.revision, "request_id": ticket.request_id,
+                        "line_id": self.line.pk}
+                if action == "search":
+                    compare.return_value = Basket("vv", needs, [[original, alternative]])
+                    self.refresh("vv")
+                    page = self.client.get(self.base + "?live=1")
+                    data["request_id"] = page.context["live_stores"]["vv"]["snapshot"].ticket.request_id
+                self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "offer_key": "12"}).status_code, 302)
+                different = Offer(13, "Milk 500 ml", 2, 20000, 1000, original.unit, 5)
+                compare.return_value = Basket("vv", needs, [[different, original]], errors={0: PIN_UNVERIFIED})
+                self.refresh("vv")
+                page = self.client.get(self.base + "?live=1")
+                snapshot = page.context["live_stores"]["vv"]["snapshot"]
+                self.assertIsNone(snapshot.basket.at(0))
+                self.assertContains(page, "Найти товар")
+                self.assertContains(page, "Отменить замену")
+                data["request_id"] = snapshot.ticket.request_id
+                if action == "undo":
+                    response = self.client.post(self.base + "live/choose/", {**data, "action": "undo"}, follow=True)
+                else:
+                    search.return_value = SimpleNamespace(basket=Basket("vv", needs, [[original]]))
+                    result = self.client.post(self.base + "live/analogs/", {**data, "q": "молоко"})
+                    self.assertEqual(result.status_code, 200)
+                    token = result.context["substitute_options"][0]["token"]
+                    response = self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}, follow=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context["live_stores"]["vv"]["snapshot"].basket.quantities, {11: 1})
+
+    @patch("storefront.views.search_live_comparison")
+    def test_undo_hidden_when_original_unavailable_or_extra(self, compare):
+        needs = parse(self.purchase.text)
+        initial = Offer(11, "Milk 1 L", 1, 10000, 1000, needs[0].unit, 5)
+        alternate = Offer(12, "Milk A", 1, 11000, 1000, needs[0].unit, 5)
+        third = Offer(13, "Milk B", 1, 12000, 1000, needs[0].unit, 5)
+        compare.return_value = Basket("vv", needs, [[initial, alternate, third]])
+        self.refresh("vv")
+        def choose(**fields):
+            page = self.client.get(self.base + "?live=1")
+            ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+            return self.client.post(self.base + "live/choose/", {
+                "store": "vv", "revision": self.revision, "request_id": ticket.request_id,
+                "line_id": self.line.pk, **fields,
+            }, follow=True)
+        self.assertEqual(choose(offer_key="12").status_code, 200)
+        page = choose(action="add", offer_key="11")
+        self.assertFalse(page.context["rows"][0]["right_demo_selected_key"])
+        compare.return_value = Basket("vv", needs, [[third]], errors={0: PIN_UNVERIFIED})
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        self.assertFalse(page.context["rows"][0]["right_demo_selected_key"])
 
     def test_demo_comparison_uses_catalogue_illustrations(self):
         self.assertContains(self.client.get("/demo/"), "catalog-product-image--milk-liter")

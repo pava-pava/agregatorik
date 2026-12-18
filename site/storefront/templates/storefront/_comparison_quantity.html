@@ -4,6 +4,7 @@
     {% csrf_token %}
     <input type="hidden" name="revision" value="{{ purchase.revision }}">
     <input type="hidden" name="store" value="{{ scope }}">
+    {% if control.expected_product_id %}<input type="hidden" name="expected_product_id" value="{{ control.expected_product_id }}">{% endif %}
     {% if control.product_id %}<input type="hidden" name="product_id" value="{{ control.product_id }}">{% endif %}
     {% if control.request_id %}<input type="hidden" name="request_id" value="{{ control.request_id }}">{% endif %}
     {% if live_stores %}<input type="hidden" name="live" value="1">{% endif %}

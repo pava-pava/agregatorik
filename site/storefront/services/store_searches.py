@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED
-from .quantities import effective_needs, extra_key, extra_need
+from .quantities import effective_needs, extra_key, extra_need, pin_target_key
 
 
 class StaleStoreSearch(Exception):
@@ -257,7 +257,8 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     basket = _decode_basket(store, parse(slot.purchase.text), slot.last_success_payload)
     if basket is None or position >= len(basket.choices):
         return False
-    if basket.picks.get(position, 0) is None or position in basket.errors:
+    recovering = basket.errors.get(position) == PIN_UNVERIFIED
+    if basket.picks.get(position, 0) is None or (position in basket.errors and not recovering):
         return False
     options = basket.choices[position]
     if add:
@@ -285,7 +286,38 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         return True
     if product_id is not None and any(item.pid == product_id for item in basket.extras.get(position, [])):
         return False
-    choice = 0 if product_id is None else next((i for i, offer in enumerate(options) if offer.pid == product_id), None)
+    line = lines[position]
+    original_key = f"original:{store}"
+    original_id = line.quantities.get(original_key)
+    if product_id is None and original_id == 0:
+        payload = slot.last_success_payload
+        basket.choices[position] = []
+        basket.picks.pop(position, None)
+        basket.errors.pop(position, None)
+        with transaction.atomic():
+            ticket = uuid.uuid4()
+            if slots.filter(last_success_payload=payload).update(
+                request_id=ticket, last_success_request_id=ticket,
+                last_success_payload=_encode_basket(basket, parse(slot.purchase.text)), handoff=None,
+            ) != 1:
+                return False
+            line.refresh_from_db()
+            line.quantities.pop(original_key, None)
+            line.quantities.pop(pin_target_key(store), None)
+            line.save(update_fields=["quantities"])
+            PurchaseOfferChoice.objects.filter(line=line, store=PurchaseOfferChoice.LIVE_STORES[store]).delete()
+        return True
+    if product_id is None:
+        if original_id is None and not recovering and basket.picks.get(position):
+            original_id = options[0].pid
+        if original_id is None:
+            return False
+        product_id = original_id
+        undo = True
+    else:
+        undo = False
+    initial_id = options[0].pid if options else 0
+    choice = next((i for i, offer in enumerate(options) if offer.pid == product_id), None)
     if searched is not None:
         if choice is None:
             choice = len(options)
@@ -296,19 +328,22 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         return False
     if any(item.pid == options[choice].pid for item in basket.extras.get(position, [])):
         return False
+    if undo and choice:
+        options.insert(0, options.pop(choice))
+        choice = 0
     payload = slot.last_success_payload
     picks = dict(payload.get("picks", {}))
     if choice:
         picks[str(position)] = choice
     else:
         picks.pop(str(position), None)
-    if searched is None and picks == payload.get("picks", {}):
+    if searched is None and picks == payload.get("picks", {}) and not recovering and not undo:
         return True
     basket.picks = {int(index): value for index, value in picks.items()}
+    basket.errors.pop(position, None)
     chosen = options[choice]
     base_needs = parse(slot.purchase.text)
-    target = extra_need(basket.needs[position], chosen)
-    basket.needs[position] = target
+    need = basket.needs[position]
     update = _encode_basket(basket, base_needs)
     with transaction.atomic():
         ticket = uuid.uuid4()
@@ -319,10 +354,17 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         line = lines[position]
         line.refresh_from_db()
         quantity_key = PurchaseOfferChoice.LIVE_STORES[store]
-        if target == base_needs[position]:
-            line.quantities.pop(quantity_key, None)
+        if undo:
+            line.quantities.pop(original_key, None)
+        elif original_id is None and not recovering:
+            line.quantities[original_key] = initial_id
+        # An alternative changes the article, not the requested quantity. Only
+        # incompatible sale units need an independent fallback for exact recheck.
+        if chosen.unit != need.unit and (need.unit != "уп" or chosen.weighted):
+            target = extra_need(need, chosen)
+            line.quantities[pin_target_key(store)] = [target.amount, target.unit]
         else:
-            line.quantities[quantity_key] = [target.amount, target.unit]
+            line.quantities.pop(pin_target_key(store), None)
         line.save(update_fields=["quantities"])
         PurchaseOfferChoice.objects.update_or_create(
             line=line, store=quantity_key,
