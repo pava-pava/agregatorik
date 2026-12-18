@@ -137,7 +137,7 @@
         const affected = forms.filter(item => store === "all" || item.dataset.liveRefresh === store);
         for (const refreshForm of affected) {
           if (store === "all") refreshForm.elements.revision.value = fresh.getElementById(refreshForm.id).elements.revision.value;
-          applyStore(refreshForm, fresh, store === "all" ? "" : heading.id);
+          applyStore(refreshForm, fresh, heading.id);
         }
       } else {
         const freshCell = freshHeading.closest(".product-group");

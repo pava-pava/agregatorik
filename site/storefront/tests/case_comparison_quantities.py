@@ -72,6 +72,25 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 2})
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 2})
 
+    def test_common_quantity_refreshes_only_the_changed_line_in_ready_stores(self):
+        self.purchase.text += "\nМолоко 2 л"
+        self.purchase.save(update_fields=["text"])
+        self.purchase.lines.create(position=1, text="Молоко 2 л")
+        for store in ("lenta", "vv"):
+            self.refresh(store)
+        previous = {store: self.snapshot(store).basket.at(1) for store in ("lenta", "vv")}
+        self.search.reset_mock()
+        self.single.reset_mock()
+        self.assertContains(self.edit("all", "3"), "молоко · 3 л")
+        self.search.assert_not_called()
+        self.assertEqual(self.single.call_count, 2)
+        for call in self.single.call_args_list:
+            self.assertEqual(len(call.kwargs["needs"]), 1)
+        for store in ("lenta", "vv"):
+            basket = self.snapshot(store).basket
+            self.assertEqual(basket.at(1), previous[store])
+            self.assertEqual(basket.at(0).count, 3)
+
     def test_unavailable_quantity_keeps_previous_offer_and_foreign_session_cannot_write(self):
         self.refresh("lenta")
         ticket = self.snapshot("lenta").ticket

@@ -22,7 +22,7 @@ _STALE = "Список или предложение изменились. Об�
 _STORES = PurchaseOfferChoice.LIVE_STORES
 
 
-def _update_common(purchase, lines, position, amount, unit):
+def _update_common(purchase, lines, position, amount, unit, *, live=False):
     line = lines[position]
     needs = parse(purchase.text)
     removed = {key: value for key, value in line.quantities.items() if key.startswith("removed:")}
@@ -35,6 +35,27 @@ def _update_common(purchase, lines, position, amount, unit):
         raise ValueError("Список достиг предельной длины 4000 символов.")
     if parse(text)[position] != replace(needs[position], amount=amount, unit=unit):
         raise ValueError("Не удалось изменить количество в этой строке.")
+
+    updated_slots = []
+    if live:
+        target = replace(needs[position], amount=amount, unit=unit)
+        for store in _STORES:
+            snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
+            if snapshot is None:
+                continue
+            basket = snapshot.basket
+            saved = _encode_basket(basket, needs)
+            chosen = basket.at(position)
+            custom = {"pinned": {0: chosen.pid}} if chosen else {}
+            if basket.picks.get(position, 0) is not None:
+                fresh = search_live_comparison(tokens[position], store, purchase.address, needs=[target], **custom)
+                if fresh.errors or (chosen and (not fresh.at(0) or fresh.at(0).pid != chosen.pid)):
+                    raise ValueError("Магазин не подтвердил это количество выбранного товара. Повторите попытку.")
+                basket.choices[position] = fresh.choices[0]
+                basket.picks.pop(position, None)
+                basket.errors.pop(position, None)
+            basket.needs[position] = target
+            updated_slots.append((store, snapshot.ticket.request_id, saved, _encode_basket(basket, parse(text))))
 
     with transaction.atomic():
         if not Purchase.objects.filter(pk=purchase.pk, owner=purchase.owner, revision=purchase.revision).update(
@@ -58,6 +79,16 @@ def _update_common(purchase, lines, position, amount, unit):
                         line=row, store=_STORES[slot.store],
                         defaults={"revision": revision, "offer_key": f"live-{selected.pid}"},
                     )
+        for store, request_id, saved, payload in updated_slots:
+            ticket = uuid.uuid4()
+            if PurchaseStoreSearch.objects.filter(
+                purchase=purchase, store=store, revision=purchase.revision,
+                request_id=request_id, last_success_request_id=request_id,
+                status="ready", last_success_payload=saved,
+            ).update(revision=revision, last_success_revision=revision, request_id=ticket,
+                     last_success_request_id=ticket, last_success_payload=payload, handoff=None) != 1:
+                transaction.set_rollback(True)
+                return False
         original = line.quantities.get(DEMO_BASE, [needs[position].amount, unit])
         current = PurchaseLine.objects.get(pk=line.pk)
         removed = {key: value for key, value in current.quantities.items() if key.startswith("removed:")}
@@ -158,7 +189,7 @@ def comparison_quantity(request, purchase_id, line_id):
             need = parse(line.text)[0]
             amount, unit = (step_quantity(need.amount, need.unit, step) if step else
                             parse_quantity(raw_quantity, DISPLAY_UNITS.get(need.unit, need.unit)))
-            stored = _update_common(purchase, lines, position, amount, unit)
+            stored = _update_common(purchase, lines, position, amount, unit, live=live)
         elif store in _STORES and live:
             stored = _refresh_single_quantity(
                 purchase, line, position, store, request.POST.get("request_id", ""), raw_quantity, step,
