@@ -152,6 +152,52 @@ class ComparisonQuantityTests(TestCase):
             self.assertEqual(self.snapshot(store).basket.quantities, {42: 2})
         self.assertEqual(self.client.get(self.base + "?live=1").context["rows"][0]["quantity_common"]["value"], "2")
 
+    def test_piece_request_matches_pack_count_without_false_quantity_warning(self):
+        self.purchase.text = self.line.text = "Хлеб 1 шт"
+        self.purchase.save(update_fields=["text"])
+        self.line.save(update_fields=["text"])
+        needs = parse(self.purchase.text)
+        self.search.side_effect = lambda text, store, address: Basket(
+            store, needs, [[Offer(42, "Хлеб 200 г", 1, 10000, 200, "г", 5)]]
+        )
+        for store in ("lenta", "vv"):
+            self.refresh(store)
+        page = self.client.get(self.base + "?live=1")
+        self.assertNotContains(page, "Количество нельзя сопоставить с запросом")
+        self.assertFalse(page.context["rows"][0]["unresolved"])
+
+    def test_common_count_after_replacement_in_different_pack_unit(self):
+        needs = parse(self.purchase.text)
+        milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
+        kefir = Offer(42, "Кефир 290 г", 1, 5000, 290, "г", 5)
+        for store, other in (("lenta", "vv"), ("vv", "lenta")):
+            with self.subTest(store=store):
+                self.search.side_effect = lambda text, key, address, **kwargs: Basket(
+                    key, needs, [[kefir, milk]] if key == store else [[milk]]
+                )
+                for key in ("lenta", "vv"):
+                    self.refresh(key)
+                def recalculate(text, key, address, *, needs, pinned):
+                    need = needs[0]
+                    chosen = kefir if key == store else milk
+                    self.assertEqual(pinned[0], chosen.pid)
+                    self.assertEqual((need.amount, need.unit), (2, "уп") if key == store else (2000, "мл"))
+                    return Basket(key, needs, [[Offer(chosen.pid, chosen.name, 2, chosen.cost * 2, chosen.amount * 2, chosen.unit, 5)]])
+                self.single.side_effect = recalculate
+                response = self.edit("all", "2")
+                self.assertContains(response, "молоко · 2 л")
+                self.purchase.refresh_from_db()
+                self.line.refresh_from_db()
+                self.assertEqual(self.snapshot(store).basket.quantities, {42: 2})
+                self.assertEqual(self.snapshot(other).basket.quantities, {11: 2})
+                self.assertEqual(self.line.quantities.get("lv-"+store), [2, "уп"])
+                self.assertNotContains(response, "Количество нельзя сопоставить с запросом")
+                self.assertEqual(self.client.get(self.base + "?live=1").context["rows"][0]["quantity_common"]["value"], "2")
+                self.purchase.text = self.line.text = "Молоко 1 л"
+                self.purchase.save(update_fields=["text"])
+                self.line.quantities = {}
+                self.line.save(update_fields=["text", "quantities"])
+
     def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
         self.refresh("vv")
         for step, expected in (("1", 2), ("-1", 1)):

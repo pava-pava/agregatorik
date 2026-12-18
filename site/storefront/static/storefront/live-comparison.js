@@ -145,6 +145,7 @@
       if (!freshHeading) throw new Error("Missing row");
       if (store === "all" || !forms.length) {
         heading.replaceChildren(...freshHeading.childNodes);
+        if (heading.querySelector(".quantity-editor .form-error")) return;
       }
       if (forms.length) {
         const affected = forms.filter(item => store === "all" || item.dataset.liveRefresh === store);
@@ -165,7 +166,7 @@
         document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [group, document.querySelector(".basket-composition")]}));
       }
       if (store === "all") {
-        const revision = freshHeading.querySelector('input[name="revision"]').value;
+        const revision = heading.querySelector('input[name="revision"]').value;
         document.querySelectorAll('input[name="revision"]').forEach(input => { input.value = revision; });
         const snapshot = fresh.querySelector('input[name="snapshot"]')?.value;
         if (snapshot) document.querySelectorAll('input[name="snapshot"]').forEach(input => { input.value = snapshot; });

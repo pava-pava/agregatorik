@@ -37,6 +37,7 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
         raise ValueError("Не удалось изменить количество в этой строке.")
 
     updated_slots = []
+    store_quantities = {}
     if live:
         target = replace(needs[position], amount=amount, unit=unit)
         for store in _STORES:
@@ -46,15 +47,20 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
             basket = snapshot.basket
             saved = _encode_basket(basket, needs)
             chosen = basket.at(position)
+            store_target = target
+            if chosen and not chosen.weighted and chosen.unit != target.unit and target.unit != "уп":
+                count = common_quantity_count(target, basis)
+                store_target = replace(target, amount=count, unit="уп")
+                store_quantities[_STORES[store]] = [count, "уп"]
             custom = {"pinned": {0: chosen.pid}} if chosen else {}
             if basket.picks.get(position, 0) is not None:
-                fresh = search_live_comparison(tokens[position], store, purchase.address, needs=[target], **custom)
+                fresh = search_live_comparison(tokens[position], store, purchase.address, needs=[store_target], **custom)
                 if fresh.errors or (chosen and (not fresh.at(0) or fresh.at(0).pid != chosen.pid)):
                     raise ValueError("Магазин не подтвердил это количество выбранного товара. Повторите попытку.")
                 basket.choices[position] = fresh.choices[0]
                 basket.picks.pop(position, None)
                 basket.errors.pop(position, None)
-            basket.needs[position] = target
+            basket.needs[position] = store_target
             updated_slots.append((store, snapshot.ticket.request_id, saved, _encode_basket(basket, parse(text))))
 
     with transaction.atomic():
@@ -92,7 +98,7 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
         original = line.quantities.get(DEMO_BASE, [needs[position].amount, unit])
         current = PurchaseLine.objects.get(pk=line.pk)
         removed = {key: value for key, value in current.quantities.items() if key.startswith("removed:")}
-        PurchaseLine.objects.filter(pk=line.pk).update(text=tokens[position], quantities={**removed, DEMO_BASE: original, COMMON_BASE: [basis, unit]})
+        PurchaseLine.objects.filter(pk=line.pk).update(text=tokens[position], quantities={**removed, **store_quantities, DEMO_BASE: original, COMMON_BASE: [basis, unit]})
     return True
 
 

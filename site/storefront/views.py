@@ -1021,12 +1021,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             rate = int((Decimal(offer.cost * factor) / Decimal(str(amount))).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             per_unit = f"{rub(rate)}/{LABEL[unit]}"
         difference = None
-        by_pack = not offer.weighted and need.unit == "уп"
+        by_pack = not offer.weighted and (need.unit == "уп" or need.unit == "шт" and unit != "шт")
         quantity_problem = not known_amount or (need.unit != unit and not by_pack)
         shortage = False
         if known_amount and not quantity_problem:
             delta = (offer.count if by_pack else amount) - need.amount
-            difference_unit = "уп" if by_pack else unit
+            difference_unit = "шт" if by_pack else unit
             if delta > 0:
                 difference = f"На {size(delta, difference_unit)} больше запроса"
             elif delta < 0:
