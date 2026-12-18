@@ -13,7 +13,7 @@ from agregatorik.model import parse, split_list
 from agregatorik.stores import StoreError
 from .models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import search_live_comparison
-from .services.quantities import DEMO_BASE, DISPLAY_UNITS, parse_quantity, quantity_increment, removal_key, step_quantity
+from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, parse_quantity, quantity_increment, removal_key, step_quantity
 from .services.store_searches import _decode_basket, _encode_basket
 from .views import _fresh_live_snapshot, owner
 
@@ -22,11 +22,11 @@ _STALE = "Список или предложение изменились. Об�
 _STORES = PurchaseOfferChoice.LIVE_STORES
 
 
-def _update_common(purchase, lines, position, amount, unit, *, live=False):
+def _update_common(purchase, lines, position, amount, unit, *, live=False, basis=1):
     line = lines[position]
     needs = parse(purchase.text)
     removed = {key: value for key, value in line.quantities.items() if key.startswith("removed:")}
-    if needs[position].amount == amount and not set(line.quantities) - {DEMO_BASE, *removed}:
+    if needs[position].amount == amount and not set(line.quantities) - {DEMO_BASE, COMMON_BASE, *removed}:
         return True
     tokens = split_list(purchase.text)
     tokens[position] = f"{needs[position].query} {amount} {unit}"
@@ -92,7 +92,7 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False):
         original = line.quantities.get(DEMO_BASE, [needs[position].amount, unit])
         current = PurchaseLine.objects.get(pk=line.pk)
         removed = {key: value for key, value in current.quantities.items() if key.startswith("removed:")}
-        PurchaseLine.objects.filter(pk=line.pk).update(text=tokens[position], quantities={**removed, DEMO_BASE: original})
+        PurchaseLine.objects.filter(pk=line.pk).update(text=tokens[position], quantities={**removed, DEMO_BASE: original, COMMON_BASE: [basis, unit]})
     return True
 
 
@@ -187,9 +187,11 @@ def comparison_quantity(request, purchase_id, line_id):
     try:
         if store == "all":
             need = parse(line.text)[0]
-            amount, unit = (step_quantity(need.amount, need.unit, step) if step else
-                            parse_quantity(raw_quantity, DISPLAY_UNITS.get(need.unit, need.unit)))
-            stored = _update_common(purchase, lines, position, amount, unit, live=live)
+            basis = common_quantity_basis(need, line.quantities)
+            count, _ = (step_quantity(need.amount // basis, "шт", step) if step else
+                        parse_quantity(raw_quantity, "шт"))
+            amount, unit = parse_quantity(str(count * basis), need.unit)
+            stored = _update_common(purchase, lines, position, amount, unit, live=live, basis=basis)
         elif store in _STORES and live:
             stored = _refresh_single_quantity(
                 purchase, line, position, store, request.POST.get("request_id", ""), raw_quantity, step,

@@ -7,6 +7,7 @@ from agregatorik.model import base, parse, split_list
 
 DISPLAY_UNITS = {"г": "кг", "мл": "л"}
 DEMO_BASE = "demo-base"
+COMMON_BASE = "common-base"
 
 
 def removal_key(store):
@@ -30,6 +31,15 @@ def quantity_control(amount, unit, *, increment=None):
     if display != unit:
         amount /= 1000
     return {"value": f"{amount:g}".replace(".", ","), "unit": display, "can_decrease": can_decrease}
+
+
+def common_quantity_basis(need, quantities):
+    if need.unit not in DISPLAY_UNITS:
+        return 1
+    original = quantities.get(COMMON_BASE, quantities.get(DEMO_BASE))
+    if original and original[1] == need.unit and original[0] > 0 and need.amount % original[0] == 0:
+        return original[0]
+    return need.amount
 
 
 def quantity_increment(offer, store):

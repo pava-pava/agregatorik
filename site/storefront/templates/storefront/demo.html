@@ -6,7 +6,7 @@
   <title>Сравнение корзин | Agregatorik</title>
   <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=43">
   <script src="{% static 'storefront/comparison.js' %}?v=14" defer></script>
-  <script src="{% static 'storefront/live-comparison.js' %}?v=5" defer></script>
+  <script src="{% static 'storefront/live-comparison.js' %}?v=6" defer></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
   <script defer src="{% static 'storefront/signin.js' %}?v=3"></script>
 </head>
@@ -22,10 +22,11 @@
     <p id="comparison-cost-scope">Адрес списка: {{ purchase.address }}. Условия доставки и сборы вводятся вручную.</p>
     <p><a href="{% url 'purchase_comparison' purchase.pk %}">Тестовое сравнение</a></p>
     <div class="actions">
+      <button type="button" id="refresh-live-all">Обновить сравнение</button>
       {% for store, result in live_stores.items %}
       <form id="refresh-live-{{ store }}" data-live-refresh="{{ store }}" data-live-state="{{ result.status }}" method="post" action="{% url 'refresh_live_comparison' purchase.pk %}">
         {% csrf_token %}<input type="hidden" name="store" value="{{ store }}"><input type="hidden" name="revision" value="{{ purchase.revision }}">
-        <button type="submit">Проверить {% if store == 'lenta' %}Ленту{% else %}ВкусВилл{% endif %}</button>
+        <strong>{% if store == 'lenta' %}Лента{% else %}ВкусВилл{% endif %}</strong>
         <p role="status">{% if result.snapshot %}Проверено {{ result.snapshot.last_success_at|date:"H:i" }} (МСК){% elif result.status == 'failed' %}Не удалось проверить. Повторите запрос.{% elif result.status == 'pending' %}Идёт проверка.{% elif result.status == 'expired' %}Срок проверки истёк.{% else %}Ожидает проверки.{% endif %}</p>
       </form>
       {% endfor %}

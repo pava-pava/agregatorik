@@ -106,6 +106,23 @@ class ComparisonQuantityTests(TestCase):
         response = self.edit("all", "2", live=False)
         self.assertContains(response, "200 ₽")
 
+    def test_common_count_uses_original_portion_and_always_displays_pieces(self):
+        for text, expected, updated in (("Хлеб 200 г", "1", 600), ("Яйца 4 шт", "4", 3)):
+            with self.subTest(text=text):
+                self.purchase.text = text
+                self.purchase.save(update_fields=["text"])
+                self.line.text = text
+                self.line.quantities = {}
+                self.line.save(update_fields=["text", "quantities"])
+                self.client.get(self.base)
+                first = self.client.get(self.base).context["rows"][0]["quantity_common"]
+                self.assertEqual((first["value"], first["unit"]), (expected, "шт"))
+                response = self.edit("all", "3", live=False)
+                self.purchase.refresh_from_db()
+                self.assertEqual(parse(self.purchase.text)[0].amount, updated)
+                control = response.context["rows"][0]["quantity_common"]
+                self.assertEqual((control["value"], control["unit"]), ("3", "шт"))
+
     def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
         self.refresh("vv")
         for step, expected in (("1", 2), ("-1", 1)):

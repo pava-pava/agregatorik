@@ -25,7 +25,7 @@ from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, Purc
 from .services.live_search import (
     PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
 )
-from .services.quantities import DEMO_BASE, effective_needs, included_basket, quantity_control, quantity_increment, removal_key
+from .services.quantities import DEMO_BASE, common_quantity_basis, effective_needs, included_basket, quantity_control, quantity_increment, removal_key
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -1107,6 +1107,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "problem": ". ".join(problems), "unresolved": bool(problems),
                 "availability_unknown": offer.stock is None, "action": action}
 
+    quantities_by_line = {str(pk): values for pk, values in purchase.lines.values_list("pk", "quantities")} if purchase else {}
     rows = []
     for i, need in enumerate(needs):
         left, right = details(lenta, i), details(vv, i)
@@ -1134,7 +1135,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         left_selected_key = selected_keys.get("lenta", "")
         right_selected_key = selected_keys.get("vv", "")
         rows.append({"id": i + 1, "line_id": line_id, "label": need.label(), "left": left, "right": right,
-                     "quantity_common": quantity_control(need.amount, need.unit),
+                     "quantity_common": quantity_control(need.amount // common_quantity_basis(need, quantities_by_line.get(line_id, {})), "шт"),
                      "alternative": options, "left_alternative": left_options,
                      "substitute_open": bool(line_id and line_id == substitute_line),
                      "substitute_store": substitute_store,

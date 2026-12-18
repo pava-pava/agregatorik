@@ -1,6 +1,7 @@
 (() => {
   const forms = [...document.querySelectorAll("[data-live-refresh]")];
   const original = new URL(location.href);
+  const refreshAll = document.getElementById("refresh-live-all");
   const inFlight = new Set();
   let generation = 0;
   const columns = (root, store) => [...root.querySelectorAll(`td[headers$=" store-${store}"]`)];
@@ -72,13 +73,12 @@
     if (first) body.set("first", "1");
     const status = form.querySelector("[role=status]");
     const store = form.dataset.liveRefresh;
-    const submit = form.querySelector("button");
     const cells = columns(document, store);
     const waiting = cells.flatMap(cell => [...cell.querySelectorAll("[data-live-waiting]")]);
     waiting.forEach(label => label.textContent = "Идёт проверка…");
     status.textContent = "Идёт проверка…";
-    submit.disabled = true;
     inFlight.add(form);
+    if (refreshAll) refreshAll.disabled = true;
     generation += 1;
     try {
       const response = await fetch(form.action, {method: "POST", body});
@@ -88,7 +88,7 @@
       status.textContent = "Не удалось обновить выдачу. Повторите проверку.";
     } finally {
       inFlight.delete(form);
-      submit.disabled = false;
+      if (refreshAll) refreshAll.disabled = inFlight.size > 0 || changingQuantity;
       if (!inFlight.size) updateCommon(generation);
     }
   }
@@ -119,6 +119,7 @@
       return;
     }
     changingQuantity = true;
+    if (refreshAll) refreshAll.disabled = true;
     generation += 1;
     const body = new FormData(form, event.submitter || undefined);
     const submit = event.submitter;
@@ -163,12 +164,14 @@
                        : "Не удалось обновить количество. Обновите сравнение и повторите.");
     } finally {
       changingQuantity = false;
+      if (refreshAll) refreshAll.disabled = inFlight.size > 0;
       form.removeAttribute("aria-busy");
       if (submit) submit.disabled = false;
       forms.filter(item => item.dataset.liveState === "idle").forEach(item => refresh(item, true));
     }
   });
 
+  refreshAll?.addEventListener("click", () => forms.forEach(form => refresh(form)));
   for (const form of forms) {
     form.addEventListener("submit", event => {
       event.preventDefault();
