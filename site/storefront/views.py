@@ -1138,7 +1138,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             need, quantities_by_line.get(line_id, {}),
             [basket.at(i) for basket in (lenta, vv)] if live_stores else (),
         )
-        rows.append({"id": i + 1, "line_id": line_id, "label": need.label(), "left": left, "right": right,
+        rows.append({"id": i + 1, "line_id": line_id, "name": need.query, "label": need.label(), "left": left, "right": right,
                      "quantity_common": quantity_control(common_quantity_count(need, common_basis), "шт"),
                      "alternative": options, "left_alternative": left_options,
                      "substitute_open": bool(line_id and line_id == substitute_line),

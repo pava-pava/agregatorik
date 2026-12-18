@@ -63,7 +63,8 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(parse(self.purchase.text)[0].amount, 1000)
         self.refresh("vv")
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 3})
-        self.assertContains(self.edit("all", "2"), "молоко · 2 л")
+        response = self.edit("all", "2")
+        self.assertEqual(response.context["rows"][0]["label"], "молоко · 2 л")
         self.purchase.refresh_from_db()
         self.line.refresh_from_db()
         self.assertNotIn("lv-vv", self.line.quantities)
@@ -81,7 +82,8 @@ class ComparisonQuantityTests(TestCase):
         previous = {store: self.snapshot(store).basket.at(1) for store in ("lenta", "vv")}
         self.search.reset_mock()
         self.single.reset_mock()
-        self.assertContains(self.edit("all", "3"), "молоко · 3 л")
+        response = self.edit("all", "3")
+        self.assertEqual(response.context["rows"][0]["label"], "молоко · 3 л")
         self.search.assert_not_called()
         self.assertEqual(self.single.call_count, 2)
         for call in self.single.call_args_list:
@@ -185,7 +187,7 @@ class ComparisonQuantityTests(TestCase):
                     return Basket(key, needs, [[Offer(chosen.pid, chosen.name, 2, chosen.cost * 2, chosen.amount * 2, chosen.unit, 5)]])
                 self.single.side_effect = recalculate
                 response = self.edit("all", "2")
-                self.assertContains(response, "молоко · 2 л")
+                self.assertEqual(response.context["rows"][0]["label"], "молоко · 2 л")
                 self.purchase.refresh_from_db()
                 self.line.refresh_from_db()
                 self.assertEqual(self.snapshot(store).basket.quantities, {42: 2})
@@ -197,6 +199,13 @@ class ComparisonQuantityTests(TestCase):
                 self.purchase.save(update_fields=["text"])
                 self.line.quantities = {}
                 self.line.save(update_fields=["text", "quantities"])
+
+    def test_comparison_heading_shows_product_name_without_requested_quantity(self):
+        for suffix in ("", "?live=1"):
+            with self.subTest(suffix=suffix):
+                page = self.client.get(self.base + suffix)
+                self.assertEqual(page.context["rows"][0]["label"], "молоко · 1 л")
+                self.assertRegex(page.content.decode(), r'scope="rowgroup">молоко\s*<div class="quantity-editor">')
 
     def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
         self.refresh("vv")
