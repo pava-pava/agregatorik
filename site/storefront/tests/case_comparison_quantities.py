@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.test import Client, TestCase
 
 from agregatorik.model import Basket, Offer, parse
-from storefront.models import Purchase
+from storefront.models import Purchase, PurchaseStoreSearch
 from storefront.services.store_searches import read_store_search
 
 
@@ -311,6 +311,41 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(self.snapshot("vv").basket.quantities, {})
         self.line.refresh_from_db()
         self.assertTrue(self.line.quantities["removed:lv-vv"])
+
+    def test_undo_then_common_plus_accepts_empty_picks_and_legacy_payload(self):
+        for store in ("lenta", "vv"):
+            self.refresh(store)
+        def choose(action, **fields):
+            return self.client.post(self.base + "live/choose/", {
+                "store": "lenta", "revision": self.purchase.revision,
+                "request_id": self.snapshot("lenta").ticket.request_id,
+                "line_id": self.line.pk, "action": action, **fields,
+            })
+        self.assertEqual(choose("replace", offer_key="12").status_code, 302)
+        self.assertEqual(choose("undo").status_code, 302)
+        slot = PurchaseStoreSearch.objects.get(purchase=self.purchase, store="lenta")
+        self.assertNotIn("picks", slot.last_success_payload)
+        slot.last_success_payload["picks"] = {}
+        slot.save(update_fields=["last_success_payload"])
+        response = self.client.post(self.endpoint, {
+            "store": "all", "step": "1", "quantity": "1", "live": "1", "revision": self.purchase.revision,
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        for store in ("lenta", "vv"):
+            self.assertEqual(self.snapshot(store).basket.quantities, {11: 2})
+
+    def test_latest_replacement_overrides_old_quantity_pin_on_refresh(self):
+        self.refresh("vv")
+        self.edit("vv", "2", request_id=self.snapshot("vv").ticket.request_id)
+        response = self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision,
+            "request_id": self.snapshot("vv").ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "12",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {12: 2})
+        self.assertEqual(self.refresh("vv").status_code, 302)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {12: 2})
 
     def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
         self.refresh("vv")

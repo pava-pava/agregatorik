@@ -165,7 +165,7 @@ class LiveSubstituteTests(TestCase):
         needs = parse(self.purchase.text)
         first = Offer(1, "Молоко 3,2%, 1 л", 1, 11500, 1000, "мл", None)
         second = Offer(2, "Молоко 3,2%, 450 мл", 3, 27300, 1350, "мл", None)
-        search.side_effect = lambda text, store, address: Basket(store, needs, [[first, second]])
+        search.side_effect = lambda text, store, address, **kwargs: Basket(store, kwargs.get("needs", needs), [[first, second]])
         for store in ("lenta", "vv"):
             self.assertEqual(self.refresh(store).status_code, 302)
         page = self.client.get(self.base + "?live=1")

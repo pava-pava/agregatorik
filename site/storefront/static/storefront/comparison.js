@@ -70,7 +70,13 @@
     scope.querySelectorAll('[data-substitute-open]').forEach((button) => {
       button.addEventListener('click', () => {
         const dialog = button.nextElementSibling;
-        if (dialog?.showModal) dialog.showModal();
+        if (dialog?.showModal) {
+          dialog.showModal();
+          if (dialog.dataset.refreshAnalog === "true") {
+            delete dialog.dataset.refreshAnalog;
+            dialog.querySelector('[data-analog-search]')?.requestSubmit();
+          }
+        }
       });
     });
     scope.querySelectorAll('[data-substitute-dialog]').forEach((dialog) => {
@@ -78,24 +84,48 @@
       const empty = dialog.querySelector('[data-substitute-empty]');
       const search = dialog.querySelector('[data-analog-search]');
       const results = dialog.querySelector('[data-analog-results]');
-      search?.addEventListener('submit', async event => {
-        event.preventDefault();
+      if (search && results) {
+        const input = search.querySelector('input[name=q]');
         const button = search.querySelector('button');
-        if (button.disabled) return;
         const status = search.querySelector('[data-analog-status]');
-        button.disabled = true;
-        results.replaceChildren();
-        status.textContent = 'Ищем в магазине…';
-        try {
-          const response = await fetch(search.action, {method: 'POST', body: new FormData(search)});
-          if (!response.ok) throw new Error();
-          const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
-          const cards = [...fragment.querySelectorAll('article[data-substitute-option]')];
-          results.replaceChildren(...cards);
-          status.textContent = cards.length ? `Найдено: ${cards.length}` : 'Подходящих товаров не найдено.';
-        } catch { status.textContent = 'Не удалось выполнить поиск. Повторите запрос.'; }
-        finally { button.disabled = false; }
-      });
+        let generation = 0;
+        function invalidate(message, refresh = false) {
+          generation += 1;
+          button.disabled = false;
+          results.replaceChildren();
+          status.textContent = message;
+          delete dialog.dataset.refreshAnalog;
+          if (refresh && input.value.trim()) dialog.dataset.refreshAnalog = "true";
+        }
+        input.addEventListener('input', () => invalidate('Нажмите «Найти в магазине», чтобы обновить результаты.'));
+        dialog.addEventListener('analog-search-invalidated', () => invalidate('Состав изменился. Поиск будет обновлён.', true));
+        search.addEventListener('submit', async event => {
+          event.preventDefault();
+          if (button.disabled) return;
+          const body = new FormData(search);
+          const version = ++generation;
+          const current = () => version === generation && input.value.trim() === String(body.get('q')).trim()
+            && search.elements.request_id.value === body.get('request_id')
+            && search.elements.revision.value === body.get('revision');
+          delete dialog.dataset.refreshAnalog;
+          button.disabled = true;
+          results.replaceChildren();
+          status.textContent = 'Ищем в магазине…';
+          try {
+            const response = await fetch(search.action, {method: 'POST', body});
+            if (!response.ok) throw new Error();
+            const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
+            if (!current()) return;
+            const cards = [...fragment.querySelectorAll('article[data-substitute-option]')];
+            results.replaceChildren(...cards);
+            status.textContent = cards.length ? `Найдено: ${cards.length}` : 'Подходящих товаров не найдено.';
+          } catch {
+            if (current()) status.textContent = 'Не удалось выполнить поиск. Повторите запрос.';
+          } finally {
+            if (version === generation) button.disabled = false;
+          }
+        });
+      }
       dialog.querySelector('[data-substitute-close]')?.addEventListener('click', () => dialog.close());
       dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
       query?.addEventListener('input', () => {

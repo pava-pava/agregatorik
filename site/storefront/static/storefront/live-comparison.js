@@ -38,7 +38,13 @@
       const replacement = freshCells.get(cell.getAttribute("headers"));
       if (onlyLine && !cell.getAttribute("headers").startsWith(`${onlyLine} `)) {
         const requestId = replacement.querySelector('input[name="request_id"]')?.value;
-        if (requestId) cell.querySelectorAll('input[name="request_id"]').forEach(input => { input.value = requestId; });
+        const oldRequestId = cell.querySelector('input[name="request_id"]')?.value;
+        if (requestId && requestId !== oldRequestId) {
+          cell.querySelectorAll('input[name="request_id"]').forEach(input => { input.value = requestId; });
+          cell.querySelectorAll('[data-substitute-dialog]').forEach(dialog => {
+            dialog.dispatchEvent(new Event("analog-search-invalidated"));
+          });
+        }
         continue;
       }
       if (onlyLine) {
@@ -114,7 +120,6 @@
     const group = form.closest(".product-group") || (lineId && document.getElementById(`product-${lineId}`)?.closest(".product-group"));
     if (!group) return;
     event.preventDefault();
-    if (changingQuantity) return;
     const heading = group.querySelector(".product-heading th");
     const store = form.elements.store.value;
     const cell = store === "all" ? heading : columns(group, store)[0];
@@ -126,7 +131,7 @@
       status.textContent = text;
       parent.append(status);
     }
-    if (inFlight.size) {
+    if (changingQuantity || inFlight.size) {
       showError("Дождитесь окончания проверки и повторите.", form);
       return;
     }
@@ -134,11 +139,12 @@
     if (refreshAll) refreshAll.disabled = true;
     generation += 1;
     const body = new FormData(form, event.submitter || undefined);
-    const submit = event.submitter;
+    const locked = [...document.querySelectorAll('.quantity-form button, .quantity-form input[name="quantity"], .quantity-restore button, [data-substitute-open], form[action$="/live/choose/"] button')]
+      .filter(control => !control.disabled);
+    locked.forEach(control => { control.disabled = true; });
     const dialog = analog ? form.closest("dialog") : null;
     dialog?.close();
     form.setAttribute("aria-busy", "true");
-    if (submit) submit.disabled = true;
     try {
       const fresh = await comparisonDocument(await fetch(form.getAttribute("action"), {method: "POST", body}));
       const freshHeading = fresh.getElementById(heading.id);
@@ -180,7 +186,7 @@
       changingQuantity = false;
       if (refreshAll) refreshAll.disabled = inFlight.size > 0;
       form.removeAttribute("aria-busy");
-      if (submit) submit.disabled = false;
+      locked.forEach(control => { if (control.isConnected) control.disabled = false; });
       forms.filter(item => item.dataset.liveState === "idle").forEach(item => refresh(item, true));
     }
   });

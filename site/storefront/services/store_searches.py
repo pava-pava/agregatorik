@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED
-from .quantities import effective_needs, extra_key
+from .quantities import effective_needs, extra_key, extra_need
 
 
 class StaleStoreSearch(Exception):
@@ -38,6 +38,7 @@ class StoreSearchSnapshot:
     request_id: uuid.UUID
     last_success_at: object
     failure_code: str
+    payload: dict
 
     @property
     def is_stale(self) -> bool:
@@ -303,20 +304,30 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         picks.pop(str(position), None)
     if searched is None and picks == payload.get("picks", {}):
         return True
-    update = {**payload, "picks": picks}
-    if searched is not None:
-        update["choices"] = _encode_basket(basket)["choices"]
+    basket.picks = {int(index): value for index, value in picks.items()}
+    chosen = options[choice]
+    base_needs = parse(slot.purchase.text)
+    target = extra_need(basket.needs[position], chosen)
+    basket.needs[position] = target
+    update = _encode_basket(basket, base_needs)
     with transaction.atomic():
         ticket = uuid.uuid4()
         if slots.filter(last_success_payload=payload).update(
             request_id=ticket, last_success_request_id=ticket, last_success_payload=update, handoff=None,
         ) != 1:
             return False
-        if basket.extras.get(position):
-            PurchaseOfferChoice.objects.update_or_create(
-                line=lines[position], store=PurchaseOfferChoice.LIVE_STORES[store],
-                defaults={"revision": revision, "offer_key": f"live-{options[choice].pid}"},
-            )
+        line = lines[position]
+        line.refresh_from_db()
+        quantity_key = PurchaseOfferChoice.LIVE_STORES[store]
+        if target == base_needs[position]:
+            line.quantities.pop(quantity_key, None)
+        else:
+            line.quantities[quantity_key] = [target.amount, target.unit]
+        line.save(update_fields=["quantities"])
+        PurchaseOfferChoice.objects.update_or_create(
+            line=line, store=quantity_key,
+            defaults={"revision": revision, "offer_key": f"live-{chosen.pid}"},
+        )
     return True
 
 
@@ -408,7 +419,7 @@ def read_store_search(*, owner_id, purchase_id, store) -> StoreSearchSnapshot | 
         slot.purchase_id, slot.last_success_revision, slot.store, slot.last_success_request_id
     )
     return StoreSearchSnapshot(
-        ticket, basket, slot.status, slot.request_id, slot.last_success_at, slot.failure_code
+        ticket, basket, slot.status, slot.request_id, slot.last_success_at, slot.failure_code, slot.last_success_payload
     )
 
 

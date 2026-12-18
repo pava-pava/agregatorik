@@ -45,7 +45,7 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
             if snapshot is None:
                 continue
             basket = snapshot.basket
-            saved = _encode_basket(basket, needs)
+            saved = snapshot.payload
             chosen = basket.at(position)
             store_target = target
             if chosen and not chosen.weighted and chosen.unit != target.unit and target.unit != "уп":
