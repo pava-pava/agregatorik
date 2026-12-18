@@ -33,13 +33,25 @@ def quantity_control(amount, unit, *, increment=None):
     return {"value": f"{amount:g}".replace(".", ","), "unit": display, "can_decrease": can_decrease}
 
 
-def common_quantity_basis(need, quantities):
+def common_quantity_basis(need, quantities, offers=()):
+    if need.unit == "шт":
+        packs = {int(offer.amount / offer.count) for offer in offers
+                 if offer and not offer.weighted and offer.unit == need.unit
+                 and offer.count > 0 and offer.amount % offer.count == 0}
+        if len(packs) == 1 and next(iter(packs)) > 0:
+            return next(iter(packs))
+        original = quantities.get(COMMON_BASE)
+        return original[0] if original and original[1] == need.unit and original[0] > 0 else 1
     if need.unit not in DISPLAY_UNITS:
         return 1
     original = quantities.get(COMMON_BASE, quantities.get(DEMO_BASE))
     if original and original[1] == need.unit and original[0] > 0 and need.amount % original[0] == 0:
         return original[0]
     return need.amount
+
+
+def common_quantity_count(need, basis):
+    return (need.amount + basis - 1) // basis
 
 
 def quantity_increment(offer, store):

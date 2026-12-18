@@ -13,7 +13,7 @@ from agregatorik.model import parse, split_list
 from agregatorik.stores import StoreError
 from .models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import search_live_comparison
-from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, parse_quantity, quantity_increment, removal_key, step_quantity
+from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, common_quantity_count, parse_quantity, quantity_increment, removal_key, step_quantity
 from .services.store_searches import _decode_basket, _encode_basket
 from .views import _fresh_live_snapshot, owner
 
@@ -187,8 +187,14 @@ def comparison_quantity(request, purchase_id, line_id):
     try:
         if store == "all":
             need = parse(line.text)[0]
-            basis = common_quantity_basis(need, line.quantities)
-            count, _ = (step_quantity(need.amount // basis, "шт", step) if step else
+            offers = []
+            if live and need.unit == "шт":
+                for store_key in _STORES:
+                    snapshot = _fresh_live_snapshot(purchase.owner, purchase, store_key)
+                    if snapshot:
+                        offers.append(snapshot.basket.at(position))
+            basis = common_quantity_basis(need, line.quantities, offers)
+            count, _ = (step_quantity(common_quantity_count(need, basis), "шт", step) if step else
                         parse_quantity(raw_quantity, "шт"))
             amount, unit = parse_quantity(str(count * basis), need.unit)
             stored = _update_common(purchase, lines, position, amount, unit, live=live, basis=basis)

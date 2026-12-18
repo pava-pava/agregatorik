@@ -123,6 +123,35 @@ class ComparisonQuantityTests(TestCase):
                 control = response.context["rows"][0]["quantity_common"]
                 self.assertEqual((control["value"], control["unit"]), ("3", "шт"))
 
+    def test_common_count_uses_selected_egg_pack_size_in_both_stores(self):
+        self.purchase.text = self.line.text = "Яйцо куриное С1 10 шт"
+        self.purchase.save(update_fields=["text"])
+        self.line.save(update_fields=["text"])
+
+        def eggs(text, store, address, *, needs=None, pinned=None):
+            needs = parse(text) if needs is None else needs
+            rows = []
+            for need in needs:
+                count = (need.amount + 9) // 10
+                rows.append([Offer(42, "Яйца С1, 10 шт", count, count * 10000, count * 10, "шт", 5)])
+            return Basket(store, needs, rows)
+
+        self.search.side_effect = self.single.side_effect = eggs
+        for store in ("lenta", "vv"):
+            self.refresh(store)
+        page = self.client.get(self.base + "?live=1")
+        self.assertEqual(page.context["rows"][0]["quantity_common"]["value"], "1")
+        response = self.client.post(self.endpoint, {
+            "store": "all", "step": "1", "quantity": "1",
+            "revision": self.purchase.revision, "live": "1",
+        }, follow=True)
+        self.purchase.refresh_from_db()
+        self.assertEqual(parse(self.purchase.text)[0].amount, 20)
+        self.assertEqual(response.context["rows"][0]["quantity_common"]["value"], "2")
+        for store in ("lenta", "vv"):
+            self.assertEqual(self.snapshot(store).basket.quantities, {42: 2})
+        self.assertEqual(self.client.get(self.base + "?live=1").context["rows"][0]["quantity_common"]["value"], "2")
+
     def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
         self.refresh("vv")
         for step, expected in (("1", 2), ("-1", 1)):

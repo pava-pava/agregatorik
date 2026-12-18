@@ -58,10 +58,22 @@
     document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [...updatedCells, freshBasket]}));
   }
 
+  function syncCommonQuantities(fresh) {
+    for (const heading of document.querySelectorAll(".product-heading th")) {
+      const current = heading.querySelector(".quantity-editor");
+      const next = fresh.getElementById(heading.id)?.querySelector(".quantity-editor");
+      if (current && next && current.querySelector('input[name="quantity"]').defaultValue
+          !== next.querySelector('input[name="quantity"]').defaultValue) {
+        current.replaceWith(next);
+      }
+    }
+  }
+
   async function updateCommon(version) {
     try {
       const fresh = await comparisonDocument(await fetch(original));
       if (version !== generation) return;
+      syncCommonQuantities(fresh);
       const common = fresh.querySelector(".common-summary");
       if (common) document.querySelector(".common-summary").replaceChildren(...common.childNodes);
     } catch { /* The individual store results remain available. */ }
@@ -158,6 +170,7 @@
         const snapshot = fresh.querySelector('input[name="snapshot"]')?.value;
         if (snapshot) document.querySelectorAll('input[name="snapshot"]').forEach(input => { input.value = snapshot; });
       }
+      syncCommonQuantities(fresh);
       document.querySelector(".common-summary").replaceChildren(...fresh.querySelector(".common-summary").childNodes);
     } catch {
       showError(analog ? "Не удалось применить замену. Обновите сравнение и повторите."
