@@ -41,6 +41,49 @@ class LiveSubstituteTests(TestCase):
         self.assertContains(response, "Кефир 1 л")
         self.assertEqual(response.context["live_stores"]["vv"]["snapshot"].basket.quantities, {900: 1})
 
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
+    def test_missing_offer_can_be_found_in_either_store(self, compare, search):
+        needs = parse(self.purchase.text)
+        original = Offer(1, "Молоко 1 л", 1, 11500, 1000, "мл", 5)
+        found = Offer(900, "Кефир 1 л", 1, 13000, 1000, "мл", 5)
+        for store, other in (("lenta", "vv"), ("vv", "lenta")):
+            with self.subTest(store=store):
+                compare.side_effect = lambda text, key, address, **kwargs: Basket(
+                    key, needs, [[]] if key == store else [[original]]
+                )
+                self.refresh(store)
+                self.refresh(other)
+                page = self.client.get(self.base + "?live=1")
+                self.assertContains(page, "Найти товар")
+                ticket = page.context["live_stores"][store]["snapshot"].ticket
+                data = {"store": store, "revision": self.revision,
+                        "request_id": ticket.request_id, "line_id": self.line.pk}
+                search.return_value = SimpleNamespace(basket=Basket(store, needs, [[found]]))
+                result = self.client.post(self.base + "live/analogs/", {**data, "q": "Кефир"})
+                self.assertContains(result, "Кефир 1 л")
+                self.assertEqual(search.call_args.kwargs["needs"][0].amount, 1000)
+                token = result.context["substitute_options"][0]["token"]
+                response = self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}, follow=True)
+                self.assertContains(response, "Кефир 1 л")
+                self.assertNotContains(response, "Найти товар")
+                snapshots = response.context["live_stores"]
+                self.assertEqual(snapshots[store]["snapshot"].basket.quantities, {900: 1})
+                self.assertEqual(snapshots[other]["snapshot"].basket.quantities, {1: 1})
+                page = self.client.get(self.base + "?live=1")
+                self.assertEqual(page.context["live_stores"][store]["snapshot"].basket.quantities, {900: 1})
+                remove = f"/purchases/{self.purchase.pk}/lines/{self.line.pk}/quantity/"
+                response = self.client.post(remove, {**data, "live": "1", "step": "remove"}, follow=True)
+                self.assertContains(response, "Убрано из этой корзины")
+                self.assertNotContains(response, "Найти товар")
+                self.assertEqual(self.client.post(self.base + "live/analogs/", {**data, "q": "Кефир"}).status_code, 409)
+                self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}).status_code, 409)
+                self.line.refresh_from_db()
+                self.line.quantities = {}
+                self.line.save(update_fields=["quantities"])
+                self.refresh(store)
+                self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}).status_code, 409)
+
     def test_demo_comparison_uses_catalogue_illustrations(self):
         self.assertContains(self.client.get("/demo/"), "catalog-product-image--milk-liter")
         self.assertContains(self.client.get(self.base), "catalog-product-image--milk-liter")

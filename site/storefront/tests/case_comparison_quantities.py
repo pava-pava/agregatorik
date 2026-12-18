@@ -54,7 +54,8 @@ class ComparisonQuantityTests(TestCase):
             "line_id": self.line.pk, "offer_key": "12",
         })
         review = self.edit("vv", "3", request_id=ticket.request_id)
-        self.assertContains(review, "Упаковок: 3")
+        self.assertRegex(review.content.decode(), r'data-quantity-scope="vv"[^>]*>(?:(?!</form>)[\s\S])*?<input name="quantity" value="3"')
+        self.assertNotContains(review, "Упаковок:")
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 3})
         self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 1})
         self.assertEqual(self.edit("vv", "4", request_id=ticket.request_id).status_code, 409)
@@ -80,7 +81,8 @@ class ComparisonQuantityTests(TestCase):
 
     def test_demo_saved_comparison_has_independent_quantities(self):
         response = self.edit("lenta", "3", live=False)
-        self.assertContains(response, "Упаковок: 3")
+        self.assertRegex(response.content.decode(), r'data-quantity-scope="lenta"[^>]*>(?:(?!</form>)[\s\S])*?<input name="quantity" value="3"')
+        self.assertNotContains(response, "Упаковок:")
         self.assertContains(response, "300 ₽")
         response = self.edit("all", "2", live=False)
         self.assertContains(response, "200 ₽")

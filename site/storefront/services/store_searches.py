@@ -236,11 +236,11 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     basket = _decode_basket(store, parse(slot.purchase.text), slot.last_success_payload)
     if basket is None or position >= len(basket.choices):
         return False
-    if basket.picks.get(position, 0) is None:
+    if basket.picks.get(position, 0) is None or position in basket.errors:
         return False
     options = basket.choices[position]
     choice = 0 if product_id is None else next((i for i, offer in enumerate(options) if offer.pid == product_id), None)
-    if searched is not None and options:
+    if searched is not None:
         if choice is None:
             choice = len(options)
             options.append(searched)

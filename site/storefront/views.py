@@ -921,7 +921,7 @@ def search_live_analog(request, purchase_id):
     if not snapshot or str(snapshot.ticket.request_id) != request.POST.get("request_id") or line_id not in line_ids:
         return HttpResponse(status=409)
     index = line_ids.index(line_id)
-    if snapshot.basket.at(index) is None:
+    if snapshot.basket.picks.get(index, 0) is None or index in snapshot.basket.errors:
         return HttpResponse(status=409)
     query = " ".join(request.POST.get("q", "").split()).casefold()
     if not query or len(query) > 70:
