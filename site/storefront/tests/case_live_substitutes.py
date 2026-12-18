@@ -73,7 +73,7 @@ class LiveSubstituteTests(TestCase):
                 page = self.client.get(self.base + "?live=1")
                 self.assertEqual(page.context["live_stores"][store]["snapshot"].basket.quantities, {900: 1})
                 remove = f"/purchases/{self.purchase.pk}/lines/{self.line.pk}/quantity/"
-                response = self.client.post(remove, {**data, "live": "1", "step": "remove"}, follow=True)
+                response = self.client.post(remove, {**data, "request_id": snapshots[store]["snapshot"].ticket.request_id, "live": "1", "step": "remove"}, follow=True)
                 self.assertContains(response, "Убрано из этой корзины")
                 self.assertNotContains(response, "Найти товар")
                 self.assertEqual(self.client.post(self.base + "live/analogs/", {**data, "q": "Кефир"}).status_code, 409)
@@ -187,7 +187,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(page.context["vv"]["sum"], "273 ₽")
         self.assertTrue(page.context["basket_reviews"][1]["fees"]["stale"])
         self.assertEqual(page.context["basket_reviews"][0]["fees"]["total"], "264 ₽")
-        self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "action": "undo"}).status_code, 302)
+        self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "request_id": page.context["live_stores"]["vv"]["snapshot"].ticket.request_id, "action": "undo"}).status_code, 302)
         self.assertEqual(self.client.get(self.base + "?live=1").context["vv"]["sum"], "115 ₽")
         self.assertContains(self.client.get(self.base), "Товары и цены вымышлены")
         self.refresh("vv")

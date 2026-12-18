@@ -6,6 +6,9 @@
     <input type="hidden" name="revision" value="{{ purchase.revision }}">
     {% if live_stores %}<input type="hidden" name="live" value="1"><input type="hidden" name="request_id" value="{{ offer.request_id }}">{% endif %}
     <button type="submit" name="step" value="restore">Вернуть товар</button>
+    {% if quantity_feedback.line == row.line_id and quantity_feedback.store == scope %}
+    <p role="alert" class="form-error">{{ quantity_feedback.message }}</p>
+    {% endif %}
   </form>
 {% elif offer.name %}
   {% include "storefront/_offer_card.html" with offer=offer %}

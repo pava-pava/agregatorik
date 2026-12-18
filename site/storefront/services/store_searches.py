@@ -269,7 +269,10 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         update = _encode_basket(basket, parse(slot.purchase.text))
         line = lines[position]
         with transaction.atomic():
-            if slots.filter(last_success_payload=payload).update(last_success_payload=update, handoff=None) != 1:
+            ticket = uuid.uuid4()
+            if slots.filter(last_success_payload=payload).update(
+                request_id=ticket, last_success_request_id=ticket, last_success_payload=update, handoff=None,
+            ) != 1:
                 return False
             line.refresh_from_db()
             line.quantities[extra_key(store)] = [asdict(item) for item in basket.extras[position]]
@@ -304,7 +307,10 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     if searched is not None:
         update["choices"] = _encode_basket(basket)["choices"]
     with transaction.atomic():
-        if slots.filter(last_success_payload=payload).update(last_success_payload=update, handoff=None) != 1:
+        ticket = uuid.uuid4()
+        if slots.filter(last_success_payload=payload).update(
+            request_id=ticket, last_success_request_id=ticket, last_success_payload=update, handoff=None,
+        ) != 1:
             return False
         if basket.extras.get(position):
             PurchaseOfferChoice.objects.update_or_create(

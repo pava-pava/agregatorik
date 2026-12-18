@@ -170,7 +170,26 @@ def _refresh_single_quantity(purchase, line, position, store, request_id, raw_qu
             basket.choices[position] = [chosen, *(item for item in basket.choices[position] if item.pid != chosen.pid)]
             basket.picks[position] = None
     elif step == "restore":
+        previous = basket.choices[position][0] if basket.choices[position] else None
+        pinned = PurchaseOfferChoice.objects.filter(
+            line=line, store=_STORES[store], revision=purchase.revision,
+        ).values_list("offer_key", flat=True).first()
+        pid = int(pinned.removeprefix("live-")) if pinned else previous.pid if previous else None
+        if pid is None:
+            raise ValueError("Не удалось определить удалённый товар. Обновите сравнение.")
+        target = basket.needs[position]
+        if previous and previous.pid == pid and not previous.weighted and previous.unit != target.unit and target.unit != "уп":
+            need = base_needs[position]
+            basis = common_quantity_basis(need, line.quantities)
+            target = replace(target, amount=common_quantity_count(need, basis), unit="уп")
+        fresh = search_live_comparison(line.text, store, purchase.address, pinned={0: pid}, needs=[target])
+        chosen = fresh.at(0)
+        if fresh.errors or not chosen or chosen.pid != pid:
+            raise ValueError("Магазин не подтвердил удалённый товар в текущем количестве. Повторите проверку.")
+        basket.needs[position] = target
+        basket.choices[position] = fresh.choices[0]
         basket.picks.pop(position, None)
+        basket.errors.pop(position, None)
     else:
         target = replace(basket.needs[position], amount=amount, unit=unit)
         fresh = search_live_comparison(line.text, store, purchase.address, pinned={0: chosen.pid}, needs=[target])
@@ -206,6 +225,11 @@ def _refresh_single_quantity(purchase, line, position, store, request_id, raw_qu
             current.quantities[flag] = True
         elif step == "restore":
             current.quantities.pop(flag, None)
+            target = basket.needs[position]
+            if target == base_needs[position]:
+                current.quantities.pop(_STORES[store], None)
+            else:
+                current.quantities[_STORES[store]] = [target.amount, target.unit]
         else:
             current.quantities[_STORES[store]] = [amount, unit]
         current.save(update_fields=["quantities"])

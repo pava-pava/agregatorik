@@ -53,7 +53,7 @@ class ComparisonQuantityTests(TestCase):
             "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
             "line_id": self.line.pk, "offer_key": "12",
         })
-        review = self.edit("vv", "3", request_id=ticket.request_id)
+        review = self.edit("vv", "3", request_id=self.snapshot("vv").ticket.request_id)
         self.assertRegex(review.content.decode(), r'data-quantity-scope="vv"[^>]*>(?:(?!</form>)[\s\S])*?<input name="quantity" value="3"')
         self.assertNotContains(review, "Упаковок:")
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 3})
@@ -254,12 +254,63 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(self.client.post(self.base + "live/choose/", {
             **data, "action": "add", "offer_key": "12",
         }).status_code, 302)
-        response = self.client.post(self.endpoint, {**data, "step": "remove"}, follow=True)
+        response = self.client.post(self.endpoint, {**data, "request_id": self.snapshot("vv").ticket.request_id, "step": "remove"}, follow=True)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 1})
         self.assertNotContains(response, "Убрано из этой корзины")
         self.refresh("vv")
         self.assertEqual(self.snapshot("vv").basket.quantities, {12: 1})
+
+    def test_stale_primary_removal_after_replacement_is_rejected(self):
+        for store in ("lenta", "vv"):
+            with self.subTest(store=store):
+                self.refresh(store)
+                ticket = self.snapshot(store).ticket
+                data = {"store": store, "revision": self.purchase.revision,
+                        "request_id": ticket.request_id, "line_id": self.line.pk}
+                self.assertEqual(self.client.post(self.base + "live/choose/", {
+                    **data, "offer_key": "12",
+                }).status_code, 302)
+                self.assertNotEqual(self.snapshot(store).ticket.request_id, ticket.request_id)
+                stale = self.client.post(self.endpoint, {**data, "live": "1", "step": "remove"})
+                self.assertEqual(stale.status_code, 409)
+                self.assertEqual(self.snapshot(store).basket.quantities, {12: 1})
+
+    def test_restore_reprices_removed_offer_at_new_common_quantity(self):
+        for store in ("lenta", "vv"):
+            self.refresh(store)
+        self.client.post(self.endpoint, {
+            "store": "lenta", "request_id": self.snapshot("lenta").ticket.request_id,
+            "revision": self.purchase.revision, "step": "remove", "live": "1",
+        })
+        self.assertEqual(self.snapshot("lenta").basket.quantities, {})
+        self.assertEqual(self.edit("all", "2").status_code, 200)
+        self.purchase.refresh_from_db()
+        ticket = self.snapshot("lenta").ticket
+        response = self.client.post(self.endpoint, {
+            "store": "lenta", "request_id": ticket.request_id,
+            "revision": self.purchase.revision, "step": "restore", "live": "1",
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 2})
+        self.assertEqual(self.snapshot("lenta").basket.subtotal, 22000)
+        self.assertEqual(self.snapshot("vv").basket.subtotal, 22000)
+
+    def test_restore_failure_leaves_product_removed(self):
+        self.refresh("vv")
+        data = {"store": "vv", "revision": self.purchase.revision, "live": "1"}
+        self.client.post(self.endpoint, {
+            **data, "request_id": self.snapshot("vv").ticket.request_id, "step": "remove",
+        })
+        self.single.side_effect = lambda text, store, address, *, needs, pinned: Basket(store, needs, [[]])
+        response = self.client.post(self.endpoint, {
+            **data, "request_id": self.snapshot("vv").ticket.request_id, "step": "restore",
+        }, follow=True)
+        self.assertContains(response, "Убрано из этой корзины")
+        self.assertContains(response, "Магазин не подтвердил удалённый товар в текущем количестве")
+        self.assertEqual(self.snapshot("vv").basket.quantities, {})
+        self.line.refresh_from_db()
+        self.assertTrue(self.line.quantities["removed:lv-vv"])
 
     def test_quantity_step_uses_current_article_and_applies_to_one_store(self):
         self.refresh("vv")
