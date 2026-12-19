@@ -1128,6 +1128,28 @@ class CommonTotalsTests(TestCase):
         self.assertIsNone(page.context['common_lenta'])
         self.assertContains(page, 'Общих позиций с известными ценами нет')
 
+    def test_quantity_short_position_is_excluded_from_common_totals(self):
+        from agregatorik.model import Basket, Offer, parse
+        from agregatorik.stores import LENTA, VV
+        from unittest.mock import patch
+
+        needs = parse('Яйца 10 шт\nмолоко 2 л')
+        egg_left = Offer(1, 'Яйца 10 шт', 1, 15000, 10, 'шт', None)
+        milk_left = Offer(2, 'Молоко 1 л', 1, 10000, 1000, 'мл', None)
+        egg_right = Offer(3, 'Яйца 10 шт', 1, 12000, 10, 'шт', None)
+        milk_right = Offer(4, 'Молоко 1 л', 2, 20000, 2000, 'мл', None)
+        lenta = Basket(LENTA, needs, [[egg_left], [milk_left]])
+        vv = Basket(VV, needs, [[egg_right], [milk_right]])
+        post_home(self.client, 'Тверская 13', 'Яйца 10 шт\nмолоко 2 л', 'compare', follow=True)
+        purchase = Purchase.objects.get()
+        with patch('storefront.views.for_list', return_value=(needs, lenta, vv)):
+            page = self.client.get(f'/purchases/{purchase.pk}/comparison/')
+        short = next(row for row in page.context['rows'] if row['position'] == 1)
+        self.assertTrue(short['left']['quantity_issue'])
+        self.assertEqual(page.context['common_count'], 1)
+        self.assertEqual(page.context['common_lenta'], '150 ₽')
+        self.assertEqual(page.context['common_vv'], '120 ₽')
+
 
 class MainComparisonTests(TestCase):
     def test_compare_from_unsaved_list_saves_then_compares(self):
@@ -1313,6 +1335,44 @@ class TestOfferChoiceTests(TestCase):
         self.assertEqual(lines[2].offer_choices.get(store='vv').revision, self.purchase.revision)
         self.assertContains(page, '245 ₽')
         self.assertContains(page, 'composition-substitute-action')
+
+    def test_piece_substitute_preview_matches_applied_price(self):
+        post_home(self.client, 'Тверская 13', 'Яйца 10 шт')
+        self.purchase.refresh_from_db()
+        line = self.purchase.lines.get()
+        page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
+        row = page.context['rows'][0]
+        preview = row['substitute_options'][0]['price']
+        self.assertEqual(preview, '180 ₽')
+
+        response = self.client.post(f'/purchases/{self.purchase.pk}/offers/choose/', {
+            'line_id': str(line.pk), 'store': 'vv', 'offer_key': 'test-sub-0',
+            'revision': str(self.purchase.revision),
+        })
+        self.assertEqual(response.status_code, 302)
+        applied = self.client.get(response['Location']).context['rows'][0]['right']['price']
+        self.assertEqual(applied, preview)
+
+    def test_substitute_preview_tracks_one_stores_quantity(self):
+        line = self.purchase.lines.get(position=0)
+        quantity_url = f'/purchases/{self.purchase.pk}/lines/{line.pk}/quantity/'
+        changed = self.client.post(quantity_url, {
+            'store': 'vv', 'quantity': '3', 'revision': str(self.purchase.revision),
+        }, follow=True)
+        self.assertEqual(changed.status_code, 200)
+        row = next(row for row in changed.context['rows'] if row['position'] == 0)
+        preview = row['substitute_options'][0]['price']
+        self.assertEqual(preview, '540 ₽')
+
+        self.purchase.refresh_from_db()
+        response = self.client.post(f'/purchases/{self.purchase.pk}/offers/choose/', {
+            'line_id': str(line.pk), 'store': 'vv', 'offer_key': 'test-sub-0',
+            'revision': str(self.purchase.revision),
+        })
+        self.assertEqual(response.status_code, 302)
+        applied_page = self.client.get(response['Location'])
+        applied = next(row for row in applied_page.context['rows'] if row['position'] == 0)['right']['price']
+        self.assertEqual(applied, preview)
 
     def test_stale_owner_and_invalid_choice_are_rejected(self):
         line = self.purchase.lines.get(position=4)

@@ -291,6 +291,156 @@ class ComparisonQuantityTests(TestCase):
                 self.line.quantities = {}
                 self.line.save(update_fields=["text", "quantities"])
 
+    def test_common_plus_accepts_selected_product_with_different_unit(self):
+        needs = parse(self.purchase.text)
+        milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
+        kefir = Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)
+        self.search.side_effect = lambda text, store, address, **kwargs: Basket(
+            store, needs, [[milk, kefir]] if store == "vv" else [[milk]],
+        )
+        self.refresh("lenta")
+        self.refresh("vv")
+        ticket = self.snapshot("vv").ticket
+        self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "42",
+        })
+
+        def recalculate(text, store, address, *, needs, pinned):
+            need = needs[0]
+            if store == "vv":
+                self.assertEqual((need.amount, need.unit), (2, "уп"))
+                offer = Offer(42, "Кефир 900 г", 2, 18000, 1800, "г", 40)
+            else:
+                self.assertEqual((need.amount, need.unit), (2000, "мл"))
+                offer = Offer(11, "Молоко 1 л", 2, 20000, 2000, "мл", 5)
+            self.assertEqual(pinned[0], offer.pid)
+            return Basket(store, needs, [[offer]])
+
+        self.single.side_effect = recalculate
+        response = self.client.post(self.endpoint, {
+            "store": "all", "step": "1", "quantity": "1",
+            "revision": self.purchase.revision, "live": "1",
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {42: 2})
+        self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 2})
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantities.get("lv-vv"), [2, "уп"])
+
+        self.purchase.refresh_from_db()
+        scaled_kefir = Offer(42, "Кефир 900 г", 2, 18000, 1800, "г", 40)
+        def refreshed(text, store, address, *, needs=None, pinned=None):
+            needs = parse(text) if needs is None else needs
+            if store == "vv":
+                self.assertEqual((needs[0].amount, needs[0].unit), (2, "уп"))
+                return Basket(store, needs, [[scaled_kefir, milk]])
+            return Basket(store, needs, [[milk]])
+
+        self.search.side_effect = refreshed
+        self.assertEqual(self.refresh("vv").status_code, 302)
+        ticket = self.snapshot("vv").ticket
+
+        def restore(text, store, address, *, needs, pinned):
+            self.assertEqual((needs[0].amount, needs[0].unit), (2000, "мл"))
+            self.assertEqual(pinned[0], milk.pid)
+            return Basket(store, needs, [[Offer(11, "Молоко 1 л", 2, 20000, 2000, "мл", 5)]])
+
+        with patch("storefront.services.store_searches.search_live_comparison", side_effect=restore):
+            undo = self.client.post(self.base + "live/choose/", {
+                "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+                "line_id": self.line.pk, "action": "undo",
+            })
+        self.assertEqual(undo.status_code, 302)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 2})
+
+    def test_undo_after_shared_decrease_reprices_original_to_new_need(self):
+        from storefront.services.quantities import COMMON_BASE
+
+        self.purchase.text = self.line.text = "Молоко 2 л"
+        self.purchase.save(update_fields=["text"])
+        self.line.quantities = {COMMON_BASE: [1000, "мл"]}
+        self.line.save(update_fields=["text", "quantities"])
+        needs = parse(self.purchase.text)
+        milk = Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)
+        kefir = Offer(42, "Кефир 900 г", 2, 18000, 1800, "г", 40)
+        self.search.side_effect = lambda text, store, address, **kwargs: Basket(store, needs, [[milk, kefir]])
+        self.refresh("vv")
+        ticket = self.snapshot("vv").ticket
+        self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "42",
+        })
+
+        self.single.side_effect = lambda text, store, address, *, needs, pinned: Basket(
+            store, needs, [[Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)]],
+        )
+        lowered = self.client.post(self.endpoint, {
+            "store": "all", "step": "-1", "quantity": "2",
+            "revision": self.purchase.revision, "live": "1",
+        }, follow=True)
+        self.assertEqual(lowered.status_code, 200)
+        self.purchase.refresh_from_db()
+        self.assertEqual(parse(self.purchase.text)[0].amount, 1000)
+
+        milk_after_decrease = Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)
+        kefir_after_decrease = Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)
+        self.search.side_effect = lambda text, store, address, *, needs, pinned: Basket(
+            store, needs, [[kefir_after_decrease, milk_after_decrease]],
+        )
+        self.refresh("vv")
+        ticket = self.snapshot("vv").ticket
+
+        def recheck(text, store, address, *, needs, pinned):
+            self.assertEqual((needs[0].amount, needs[0].unit), (1000, "мл"))
+            self.assertEqual(pinned[0], 11)
+            return Basket(store, needs, [[Offer(11, "Молоко 500 мл", 2, 10000, 1000, "мл", 5)]])
+
+        with patch("storefront.services.store_searches.search_live_comparison", side_effect=recheck):
+            undone = self.client.post(self.base + "live/choose/", {
+                "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+                "line_id": self.line.pk, "action": "undo",
+            })
+        self.assertEqual(undone.status_code, 302)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 2})
+
+    def test_multi_line_refresh_uses_each_lines_saved_quantity(self):
+        self.purchase.text = "Яйца 10 шт\nМолоко 1 л"
+        self.purchase.save(update_fields=["text"])
+        self.line.position = 0
+        self.line.text = "Яйца 10 шт"
+        self.line.save(update_fields=["position", "text"])
+        milk_line = self.purchase.lines.create(position=1, text="Молоко 1 л")
+        needs = parse(self.purchase.text)
+
+        def result(text, store, address, *, needs=None, pinned=None):
+            needs = parse(text) if needs is None else needs
+            offers = []
+            for index, need in enumerate(needs):
+                if need.unit == "шт":
+                    offers.append([Offer(21, "Яйца 10 шт", 1, 18000, 10, "шт", 5)])
+                else:
+                    count = need.amount if need.unit == "уп" else 2 if need.amount == 2000 else 1
+                    offers.append([Offer(11, "Молоко 1 л", count, 10000 * count, 1000 * count, "мл", 5)])
+            return Basket(store, needs, offers)
+
+        self.search.side_effect = result
+        for store in ("lenta", "vv"):
+            self.refresh(store)
+        ticket = self.snapshot("vv").ticket
+        changed = self.client.post(f"/purchases/{self.purchase.pk}/lines/{milk_line.pk}/quantity/", {
+            "store": "vv", "quantity": "2", "revision": self.purchase.revision,
+            "request_id": ticket.request_id, "expected_product_id": "11", "live": "1",
+        }, follow=True)
+        self.assertEqual(changed.status_code, 200)
+        self.purchase.refresh_from_db()
+        refreshed = self.refresh("vv")
+        self.assertEqual(refreshed.status_code, 302)
+        basket = self.snapshot("vv").basket
+        self.assertEqual((basket.needs[0].amount, basket.needs[1].amount), (10, 2))
+        self.assertEqual(basket.needs[1].unit, "уп")
+        self.assertEqual(basket.at(1).count, 2)
+
     def test_comparison_heading_shows_product_name_without_requested_quantity(self):
         for suffix in ("", "?live=1"):
             with self.subTest(suffix=suffix):

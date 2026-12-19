@@ -49,8 +49,7 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
             chosen = basket.at(position)
             original_id = basket.originals.get(position)
             store_target = target
-            sizing_offer = next((offer for offer in basket.choices[position] if offer.pid == original_id), None) if original_id else chosen
-            if sizing_offer and not sizing_offer.weighted and sizing_offer.unit != target.unit and target.unit != "уп":
+            if chosen and not chosen.weighted and chosen.unit != target.unit and target.unit != "уп":
                 count = common_quantity_count(target, basis)
                 store_target = replace(target, amount=count, unit="уп")
                 store_quantities[_STORES[store]] = [count, "уп"]
@@ -189,10 +188,12 @@ def _refresh_single_quantity(purchase, line, position, store, request_id, raw_qu
         if pid is None:
             raise ValueError("Не удалось определить удалённый товар. Обновите сравнение.")
         target = basket.needs[position]
+        saved_quantity = line.quantities.get(_STORES[store])
+        if saved_quantity:
+            target = replace(target, amount=saved_quantity[0], unit=saved_quantity[1])
         if previous and previous.pid == pid and not previous.weighted and previous.unit != target.unit and target.unit != "уп":
-            need = base_needs[position]
-            basis = common_quantity_basis(need, line.quantities)
-            target = replace(target, amount=common_quantity_count(need, basis), unit="уп")
+            basis = common_quantity_basis(target, line.quantities)
+            target = replace(target, amount=common_quantity_count(target, basis), unit="уп")
         fresh = search_live_comparison(line.text, store, purchase.address, pinned={0: pid}, needs=[target])
         chosen = fresh.at(0)
         if fresh.errors or not chosen or chosen.pid != pid:
@@ -245,7 +246,6 @@ def _refresh_single_quantity(purchase, line, position, store, request_id, raw_qu
             current.quantities[_STORES[store]] = [amount, unit]
         if not is_extra and step not in ("remove", "restore"):
             current.quantities.pop(pin_target_key(store), None)
-            current.quantities.pop(f"original:{store}", None)
         current.save(update_fields=["quantities"])
         if chosen and not is_extra:
             PurchaseOfferChoice.objects.update_or_create(

@@ -16,11 +16,18 @@ from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED, search_live_comparison
-from .quantities import effective_needs, extra_key, extra_need, pin_target_key, quantity_covers
+from .quantities import COMMON_BASE, effective_needs, extra_key, extra_need, pin_target_key
 
 
 class StaleStoreSearch(Exception):
     """The purchase changed while a search request was being registered."""
+
+
+def _offer_matches_need(need, offer):
+    by_pack = not offer.weighted and (need.unit == "уп" or need.unit == "шт" and offer.unit != "шт")
+    if by_pack:
+        return offer.count == need.amount
+    return offer.unit == need.unit and offer.amount == need.amount
 
 
 @dataclass(frozen=True)
@@ -358,13 +365,23 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
             options[choice] = searched
     if choice is None or not options:
         return False
-    if undo and not quantity_covers(basket.needs[position], [options[choice]]):
-        # The cached card may reflect the quantity before the shared counter
-        # changed. Recheck the original article against the current need.
+    if undo and not _offer_matches_need(basket.needs[position], options[choice]):
+        # A cached card can contain more packs than the current request. Recheck
+        # even when it covers the smaller quantity so the basket is repriced.
+        target = basket.needs[position]
+        saved_quantity = line.quantities.get(PurchaseOfferChoice.LIVE_STORES[store])
+        if saved_quantity:
+            base = parse(slot.purchase.text)[position]
+            if saved_quantity[1] == "уп" and base.unit != "уп":
+                common = line.quantities.get(COMMON_BASE)
+                basis = common[0] if common and common[1] == base.unit else base.amount
+                target = replace(base, amount=saved_quantity[0] * basis)
+            else:
+                target = replace(target, amount=saved_quantity[0], unit=saved_quantity[1])
         try:
             restored = search_live_comparison(
                 line.text, store, slot.purchase.address,
-                pinned={0: product_id}, needs=[basket.needs[position]],
+                pinned={0: product_id}, needs=[target],
             )
         except (StoreError, ValueError):
             return False

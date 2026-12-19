@@ -312,6 +312,34 @@ class LiveSubstituteTests(TestCase):
         page = self.client.get(self.base + "?live=1")
         self.assertFalse(page.context["rows"][0]["right_demo_selected_key"])
 
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
+    @patch("storefront.quantity_views.search_live_comparison")
+    def test_undo_remains_available_after_single_store_quantity_change(self, quantity_search, compare, search):
+        needs = parse(self.purchase.text)
+        milk = Offer(11, "Milk 1 L", 1, 10000, 1000, needs[0].unit, 5)
+        alternative = Offer(12, "Kefir 900 g", 1, 9000, 900, "g", 5)
+        compare.return_value = Basket("vv", needs, [[milk, alternative]])
+        self.refresh("vv")
+        ticket = self.client.get(self.base + "?live=1").context["live_stores"]["vv"]["snapshot"].ticket
+        data = {"store": "vv", "revision": self.revision, "line_id": self.line.pk,
+                "request_id": ticket.request_id}
+        self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "offer_key": "12"}).status_code, 302)
+        page = self.client.get(self.base + "?live=1")
+        ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+        quantity_search.return_value = Basket("vv", needs, [[
+            Offer(12, "Kefir 900 g", 2, 18000, 1800, "g", 5), milk,
+        ]])
+        quantity_url = f"/purchases/{self.purchase.pk}/lines/{self.line.pk}/quantity/"
+        changed = self.client.post(quantity_url, {
+            **data, "request_id": ticket.request_id, "expected_product_id": "12",
+            "live": "1", "step": "1", "quantity": "1",
+        }, follow=True)
+        self.assertEqual(changed.status_code, 200)
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantities.get("original:vv"), 11)
+        self.assertContains(changed, 'class="undo-substitution-form"')
+
     def test_demo_comparison_uses_catalogue_illustrations(self):
         self.assertContains(self.client.get("/demo/"), "catalog-product-image--milk-liter")
         self.assertContains(self.client.get(self.base), "catalog-product-image--milk-liter")

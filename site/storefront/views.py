@@ -823,8 +823,10 @@ def purchase_comparison(request, purchase_id):
             if selected.pid < 80000:
                 need = needs[i]
                 original = replace(need, amount=basis[0]) if basis and basis[1] == need.unit else need
-                count = common_quantity_count(need, common_quantity_basis(need, quantities))
-                original_count = common_quantity_count(original, common_quantity_basis(original, quantities))
+                pack_basis = common_quantity_basis(need, quantities, [basket.at(i)])
+                original_basis = common_quantity_basis(original, quantities, [basket.at(i)])
+                count = common_quantity_count(need, pack_basis)
+                original_count = common_quantity_count(original, original_basis)
                 selected = replace(
                     selected, count=count,
                     cost=None if selected.cost is None else int(
@@ -895,10 +897,11 @@ def refresh_live_comparison(request, purchase_id):
             custom["pinned"] = pinned
         if any(PurchaseOfferChoice.LIVE_STORES[store] in line.quantities for line in lines):
             custom["needs"] = effective_needs(purchase.text, lines, PurchaseOfferChoice.LIVE_STORES[store])
+        stored_needs = effective_needs(purchase.text, lines, PurchaseOfferChoice.LIVE_STORES[store])
         basket = search_live_comparison(purchase.text, store, purchase.address, **custom)
         if [line.text for line in lines] == split_list(purchase.text):
             for index, line in enumerate(lines):
-                stored_need = effective_needs(purchase.text, [line], PurchaseOfferChoice.LIVE_STORES[store])[0]
+                stored_need = stored_needs[index]
                 if line.quantities.get(PurchaseOfferChoice.LIVE_STORES[store]) or line.quantities.get(pin_target_key(store)):
                     basket.needs[index] = stored_need
                 fallback = line.quantities.get(pin_target_key(store))
@@ -1216,11 +1219,19 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                                if purchase is not None and base_quantity and base_quantity[1] == need.unit else need)
             quantity_factor = (common_quantity_count(need, common_quantity_basis(need, line_quantities))
                                if purchase is not None else 1)
+            left_quantity_factor = right_quantity_factor = quantity_factor
+            if purchase is not None and not live_stores:
+                pack_basis = common_quantity_basis(need, line_quantities, [lenta.at(i), vv.at(i)])
+                quantity_factor = common_quantity_count(
+                    need, pack_basis
+                )
+                left_quantity_factor = (line_quantities.get("lenta") or [quantity_factor])[0]
+                right_quantity_factor = (line_quantities.get("vv") or [quantity_factor])[0]
             right_substitutes = _test_substitute_options(
-                substitute_need, i, "vv", i == len(needs) - 1, right.get("cost"), quantity_factor,
+                substitute_need, i, "vv", i == len(needs) - 1, right.get("cost"), right_quantity_factor,
             )
             left_substitutes = _test_substitute_options(
-                substitute_need, i, "lenta", current_cost=left.get("cost"), quantity_factor=quantity_factor,
+                substitute_need, i, "lenta", current_cost=left.get("cost"), quantity_factor=left_quantity_factor,
             )
             selected_keys = ((choice_options or {}).get(line_id, {}) if purchase is not None else
                              {store: picks.get(str(position), "") for store, picks in (demo_offer_choices or {}).items()})
@@ -1299,9 +1310,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "coverage_label": coverage_label,
                 "sum_label": sum_label,
                 "known_label": f"Известно цен: {len(prices)}"}
+    rows_by_position = {row["position"]: row for row in rows}
     common = [(lenta.all_at(i), vv.all_at(i)) for i in range(len(needs))
               if i not in lenta.errors and i not in vv.errors
               and lenta.all_at(i) and vv.all_at(i)
+              and not rows_by_position[i]["left"].get("quantity_issue")
+              and not rows_by_position[i]["right"].get("quantity_issue")
               and all(item.cost is not None for item in lenta.all_at(i) + vv.all_at(i))]
     common_lenta = rub(sum(item.cost for left, _ in common for item in left)) if common else None
     common_vv = rub(sum(item.cost for _, right in common for item in right)) if common else None
