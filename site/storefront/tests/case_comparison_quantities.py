@@ -109,6 +109,80 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(self.snapshot("vv").basket.quantities, {11: 4})
         self.assertEqual(recheck.call_args.kwargs["needs"][0].amount, 2000)
 
+    def test_common_quantity_updates_undo_target_when_store_search_failed(self):
+        from agregatorik.stores import StoreError
+
+        self.refresh("lenta")
+        self.refresh("vv")
+        ticket = self.snapshot("lenta").ticket
+        self.client.post(self.base + "live/choose/", {
+            "store": "lenta", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "12",
+        })
+        self.search.side_effect = StoreError("temporary retailer failure")
+        self.assertEqual(self.refresh("lenta").status_code, 302)
+        self.assertTrue(self.snapshot("lenta").is_stale)
+
+        def recalculate(text, store, address, *, needs, pinned):
+            self.assertEqual(store, "vv")
+            self.assertEqual((needs[0].amount, needs[0].unit), (2000, "мл"))
+            return Basket(store, needs, [[Offer(11, "Молоко 1 л", 2, 20000, 2000, "мл", 5)]])
+
+        self.single.side_effect = recalculate
+        self.assertEqual(self.edit("all", "2").status_code, 200)
+        self.purchase.refresh_from_db()
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantities.get("undo-target:lenta"), [2000, "мл"])
+
+        def recover(text, store, address, *, needs=None, pinned=None):
+            needs = parse(text) if needs is None else needs
+            self.assertEqual((needs[0].amount, needs[0].unit), (2000, "мл"))
+            self.assertEqual(pinned[0], 12)
+            return Basket(store, needs, [[
+                Offer(12, "Молоко другая марка 1 л", 2, 22000, 2000, "мл", 5),
+                Offer(11, "Молоко 1 л", 2, 20000, 2000, "мл", 5),
+            ]])
+
+        self.search.side_effect = recover
+        self.assertEqual(self.refresh("lenta").status_code, 302)
+        ticket = self.snapshot("lenta").ticket
+        undone = self.client.post(self.base + "live/choose/", {
+            "store": "lenta", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "action": "undo",
+        })
+        self.assertEqual(undone.status_code, 302)
+        basket = self.snapshot("lenta").basket
+        self.assertEqual((basket.at(0).pid, basket.at(0).count, basket.needs[0].amount), (11, 2, 2000))
+        self.assertFalse(included_basket(basket, check_quantity=True).issue)
+
+    def test_test_comparison_quantity_updates_live_undo_target(self):
+        self.refresh("lenta")
+        self.refresh("vv")
+        ticket = self.snapshot("lenta").ticket
+        self.client.post(self.base + "live/choose/", {
+            "store": "lenta", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "12",
+        })
+        changed = self.client.post(self.endpoint, {
+            "store": "all", "quantity": "2", "revision": self.purchase.revision,
+        }, follow=True)
+        self.assertEqual(changed.status_code, 200)
+        self.purchase.refresh_from_db()
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantities.get("undo-target:lenta"), [2000, "мл"])
+
+        self.search.side_effect = self.result
+        self.assertEqual(self.refresh("lenta").status_code, 302)
+        ticket = self.snapshot("lenta").ticket
+        undone = self.client.post(self.base + "live/choose/", {
+            "store": "lenta", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "action": "undo",
+        })
+        self.assertEqual(undone.status_code, 302)
+        basket = self.snapshot("lenta").basket
+        self.assertEqual((basket.at(0).pid, basket.at(0).count, basket.needs[0].amount), (11, 2, 2000))
+        self.assertFalse(included_basket(basket, check_quantity=True).issue)
+
     def test_common_quantity_refreshes_only_the_changed_line_in_ready_stores(self):
         self.purchase.text += "\nМолоко 2 л"
         self.purchase.save(update_fields=["text"])

@@ -37,9 +37,12 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
         raise ValueError("Не удалось изменить количество в этой строке.")
 
     updated_slots = []
-    store_quantities = {}
+    target = replace(needs[position], amount=amount, unit=unit)
+    store_quantities = {
+        undo_target_key(store): [target.amount, target.unit]
+        for store in _STORES if line.quantities.get(f"original:{store}")
+    }
     if live:
-        target = replace(needs[position], amount=amount, unit=unit)
         for store in _STORES:
             snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
             if snapshot is None:

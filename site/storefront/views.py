@@ -1251,7 +1251,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                     selected_keys[key] = (any(item.pid == original for item in basket.choices[i])
                                           and not any(item.pid == original for item in basket.extras.get(i, []))
                                           and (current is None or current.pid != original))
-                elif basket.errors.get(i) == PIN_UNVERIFIED:
+                else:
                     selected_keys.pop(key, None)
         left_selected_key = selected_keys.get("lenta", "")
         right_selected_key = selected_keys.get("vv", "")

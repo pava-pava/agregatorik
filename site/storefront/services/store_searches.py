@@ -357,7 +357,8 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     else:
         undo = False
     restore_original = not undo and original_id not in (None, 0) and product_id == original_id
-    initial_id = options[0].pid if options else 0
+    current_offer = basket.at(position)
+    initial_id = current_offer.pid if current_offer else options[0].pid if options else 0
     choice = next((i for i, offer in enumerate(options) if offer.pid == product_id), None)
     if searched is not None:
         if choice is None:

@@ -356,6 +356,55 @@ class LiveSubstituteTests(TestCase):
 
     @patch("storefront.views.search_store")
     @patch("storefront.views.search_live_comparison")
+    def test_new_replacement_undoes_to_manually_restored_article(self, compare, search):
+        needs = parse(self.purchase.text)
+        article_a = Offer(11, "Молоко A 1 л", 1, 10000, 1000, "мл", 5)
+        article_b = Offer(12, "Молоко B 1 л", 1, 11000, 1000, "мл", 5)
+        article_c = Offer(13, "Молоко C 1 л", 1, 12000, 1000, "мл", 5)
+
+        def results(text, store, address, *, needs=None, pinned=None):
+            needs = parse(text) if needs is None else needs
+            if (pinned or {}).get(0) == 12:
+                return Basket(store, needs, [[article_b, article_a, article_c]])
+            if (pinned or {}).get(0) == 11:
+                return Basket(store, needs, [[article_b, article_a, article_c]], picks={0: 1})
+            return Basket(store, needs, [[article_a, article_b, article_c]])
+
+        compare.side_effect = results
+        self.refresh("vv")
+
+        def choose(**fields):
+            page = self.client.get(self.base + "?live=1")
+            ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+            return self.client.post(self.base + "live/choose/", {
+                "store": "vv", "revision": self.revision, "request_id": ticket.request_id,
+                "line_id": self.line.pk, **fields,
+            }, follow=True)
+
+        self.assertEqual(choose(offer_key="12").status_code, 200)
+        self.assertEqual(self.refresh("vv").status_code, 302)
+        manually_restored = choose(offer_key="11")
+        self.assertEqual(manually_restored.status_code, 200)
+        self.assertNotContains(manually_restored, 'class="undo-substitution-form"')
+        self.assertEqual(manually_restored.context["live_stores"]["vv"]["snapshot"].basket.at(0).pid, 11)
+
+        self.assertEqual(self.refresh("vv").status_code, 302)
+        page = self.client.get(self.base + "?live=1")
+        self.assertEqual(page.context["live_stores"]["vv"]["snapshot"].basket.at(0).pid, 11)
+        self.assertNotContains(page, 'class="undo-substitution-form"')
+        replaced_again = choose(offer_key="13")
+        self.assertEqual(replaced_again.status_code, 200)
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantities.get("original:vv"), 11)
+
+        cancelled = choose(action="undo")
+        self.assertEqual(cancelled.status_code, 200)
+        basket = cancelled.context["live_stores"]["vv"]["snapshot"].basket
+        self.assertEqual(basket.at(0).pid, 11)
+        self.assertEqual(basket.quantities, {11: 1})
+
+    @patch("storefront.views.search_store")
+    @patch("storefront.views.search_live_comparison")
     def test_unavailable_pinned_article_can_be_replaced_or_undone(self, compare, search):
         needs = parse(self.purchase.text)
         original = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
