@@ -22,9 +22,10 @@ _STALE = "Список или предложение изменились. Об�
 _STORES = PurchaseOfferChoice.LIVE_STORES
 
 
-def _update_common(purchase, lines, position, amount, unit, *, live=False, basis=1):
+def _update_common(purchase, lines, position, count, basis, *, live=False):
     line = lines[position]
     needs = parse(purchase.text)
+    amount, unit = parse_quantity(str(count * basis), needs[position].unit)
     preserved = {key: value for key, value in line.quantities.items() if key.startswith(("removed:", "extra:", "original:", "pin-target:", "undo-target:"))}
     if needs[position].amount == amount and not set(line.quantities) - {DEMO_BASE, COMMON_BASE, *preserved}:
         return True
@@ -45,7 +46,6 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
         store_quantities[undo_target_key(store)] = [target.amount, target.unit]
         pin_target = line.quantities.get(pin_target_key(store))
         if pin_target and pin_target[1] == "уп":
-            count = common_quantity_count(target, common_quantity_basis(target, line.quantities))
             store_target = [count, "уп"] if target.unit in ("г", "мл", "шт") else [target.amount, target.unit]
             store_quantities[pin_target_key(store)] = store_target
             store_quantities[_STORES[store]] = store_target
@@ -60,7 +60,6 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
             original_id = basket.originals.get(position, line.quantities.get(f"original:{store}"))
             store_target = target
             if chosen and not chosen.weighted and chosen.unit != target.unit and target.unit != "уп":
-                count = common_quantity_count(target, basis)
                 store_target = replace(target, amount=count, unit="уп")
                 store_quantities[_STORES[store]] = [count, "уп"]
                 if line.quantities.get(pin_target_key(store)):
@@ -307,8 +306,7 @@ def comparison_quantity(request, purchase_id, line_id):
             basis = common_quantity_basis(need, line.quantities, offers)
             count, _ = (step_quantity(common_quantity_count(need, basis), "шт", step) if step else
                         parse_quantity(raw_quantity, "шт"))
-            amount, unit = parse_quantity(str(count * basis), need.unit)
-            stored = _update_common(purchase, lines, position, amount, unit, live=live, basis=basis)
+            stored = _update_common(purchase, lines, position, count, basis, live=live)
         elif store in _STORES and live:
             stored = _refresh_single_quantity(
                 purchase, line, position, store, request.POST.get("request_id", ""), raw_quantity, step,
