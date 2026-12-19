@@ -16,6 +16,8 @@ function harness({ dialogOpen }) {
   }
   let opener = new Control();
   const submitter = new Control();
+  const elsewhere = new Control();
+  const basketSummary = Object.assign(new Control(), {id: 'basket-action-right'});
   activeElement = submitter;
   const headers = 'product-line1 store-vv';
   const currentCell = {
@@ -26,7 +28,7 @@ function harness({ dialogOpen }) {
       if (selector === '[data-substitute-open]') return opener;
       return null;
     },
-    replaceChildren() { opener = new Control(); activeElement = body; },
+    replaceChildren() { opener = new Control(); if (activeElement !== elsewhere) activeElement = body; },
     append(error) { this.error = error; }
   };
   const freshCell = {
@@ -41,7 +43,11 @@ function harness({ dialogOpen }) {
   };
   const heading = {id: 'product-line1', querySelectorAll: () => []};
   const currentHeader = {replaceChildren() {}};
-  const currentBasket = {open: false, replaceWith() {}};
+  const currentBasket = {
+    open: false,
+    contains: element => element === basketSummary,
+    replaceWith() { if (activeElement === basketSummary) activeElement = body; }
+  };
   const summary = {replaceChildren() {}};
   const status = {textContent: ''};
   const refreshForm = {
@@ -68,7 +74,11 @@ function harness({ dialogOpen }) {
   const freshForm = {dataset: {liveState: 'ready'}, elements: {revision: {value: '1'}}, querySelector: () => ({textContent: ''})};
   const freshHeader = {id: 'store-vv', childNodes: []};
   const freshHeading = {id: heading.id, childNodes: []};
-  const freshBasket = {open: false, parentElement: {}};
+  const freshBasket = {
+    open: false, parentElement: {},
+    querySelector: selector => selector === '#basket-action-right' ? freshBasketSummary : null
+  };
+  const freshBasketSummary = Object.assign(new Control(), {id: 'basket-action-right'});
   const fresh = {
     getElementById(id) {
       return ({[refreshForm.id]: freshForm, [heading.id]: freshHeading, 'store-vv': freshHeader,
@@ -109,8 +119,27 @@ function harness({ dialogOpen }) {
       headers: {get: () => 'text/html; charset=utf-8'}, text: async () => '<main></main>'
     })
   });
-  return {listeners, chooseForm, submitter, currentCell, get opener() { return opener; }};
+  return {listeners, chooseForm, submitter, currentCell, elsewhere, basketSummary, freshBasketSummary,
+    get activeElement() { return activeElement; }, get opener() { return opener; }};
 }
+
+test('substitution keeps focus on another control reached while the request is pending', async () => {
+  const h = harness({dialogOpen: true});
+  const pending = h.listeners.submit({target: h.chooseForm, submitter: h.submitter, preventDefault() {}});
+  h.elsewhere.focus();
+  await pending;
+  assert.equal(h.elsewhere.focused, true);
+  assert.equal(h.activeElement, h.elsewhere);
+  assert.equal(h.opener.focused, false);
+});
+
+test('live refresh restores focus to the active basket summary after replacing its basket', async () => {
+  const h = harness({dialogOpen: false});
+  const pending = h.listeners.submit({target: h.chooseForm, submitter: h.submitter, preventDefault() {}});
+  h.basketSummary.focus();
+  await pending;
+  assert.equal(h.activeElement, h.freshBasketSummary);
+});
 
 for (const action of ['select', 'undo']) {
   test(`substitution ${action} returns focus to the row action after replacing its card`, async () => {

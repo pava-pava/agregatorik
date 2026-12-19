@@ -26,9 +26,23 @@ def undo_target_key(store):
     return f"undo-target:{store}"
 
 
+def replacement_need(need, quantities, store):
+    target = quantities.get(undo_target_key(store))
+    if target and quantities.get(f"original:{store}") is not None:
+        return replace(need, amount=target[0], unit=target[1])
+    return need
+
+
 def extra_need(need, offer):
     return replace(need, amount=int(offer.amount if offer.weighted else offer.count),
                    unit="г" if offer.weighted else "уп")
+
+
+def offer_matches_need(need, offer):
+    by_pack = not offer.weighted and (need.unit == "уп" or need.unit == "шт" and offer.unit != "шт")
+    if by_pack:
+        return offer.count == need.amount
+    return offer.unit == need.unit and offer.amount == need.amount
 
 
 def quantity_covers(need, offers):

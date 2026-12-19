@@ -290,7 +290,7 @@ class LiveSubstituteTests(TestCase):
         milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
         kefir = Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)
 
-        def results(text, store, address, *, needs=None, pinned=None):
+        def results(text, store, address, *, needs=None, pinned=None, alternative_needs=None):
             needs = parse(text) if needs is None else needs
             return Basket(store, needs, [[kefir, milk] if (pinned or {}).get(0) == 42 else [milk, kefir]])
 

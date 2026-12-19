@@ -16,18 +16,11 @@ from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED, search_live_comparison
-from .quantities import effective_needs, extra_key, extra_need, pin_target_key, undo_target_key
+from .quantities import effective_needs, extra_key, extra_need, offer_matches_need, pin_target_key, replacement_need, undo_target_key
 
 
 class StaleStoreSearch(Exception):
     """The purchase changed while a search request was being registered."""
-
-
-def _offer_matches_need(need, offer):
-    by_pack = not offer.weighted and (need.unit == "уп" or need.unit == "шт" and offer.unit != "шт")
-    if by_pack:
-        return offer.count == need.amount
-    return offer.unit == need.unit and offer.amount == need.amount
 
 
 @dataclass(frozen=True)
@@ -309,13 +302,8 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     original_key = f"original:{store}"
     original_id = line.quantities.get(original_key)
     need = basket.needs[position]
-    if original_id not in (None, 0) and not recovering:
-        saved_target = line.quantities.get(undo_target_key(store))
-        base = parse(slot.purchase.text)[position]
-        if saved_target:
-            need = replace(base, amount=saved_target[0], unit=saved_target[1])
-        else:
-            need = base
+    if original_id is not None:
+        need = replacement_need(parse(slot.purchase.text)[position], line.quantities, store)
     if product_id is None and original_id == 0:
         payload = slot.last_success_payload
         extras = basket.extras.get(position, [])
@@ -401,7 +389,7 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
                 target = replace(target, amount=saved_quantity[0], unit=saved_quantity[1])
         elif line.quantities.get(pin_target_key(store)):
             target = base
-        if not _offer_matches_need(target, options[choice]):
+        if not offer_matches_need(target, options[choice]):
             # A cached card may cover the new request but still have stale price/quantity.
             try:
                 restored = search_live_comparison(
@@ -470,7 +458,7 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
             line.quantities[quantity_key] = [target.amount, target.unit]
         else:
             line.quantities.pop(pin_target_key(store), None)
-            if original_id not in (None, 0) and not recovering:
+            if original_id is not None:
                 line.quantities[quantity_key] = [need.amount, need.unit]
         line.save(update_fields=["quantities"])
         PurchaseOfferChoice.objects.update_or_create(

@@ -9,7 +9,7 @@
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
   <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=46">
   <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=2"></script>
-  <script defer src="{% static 'storefront/shopping.js' %}?v=17"></script>
+  <script defer src="{% static 'storefront/shopping.js' %}?v=18"></script>
   <script defer src="{% static 'storefront/live-catalog.js' %}?v=7"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
   <script defer src="{% static 'storefront/signin.js' %}?v=3"></script>
@@ -24,7 +24,7 @@
   <main class="container">
     <div class="home-heading"><h1>Сравните стоимость продуктов<br>в Ленте и ВкусВилле</h1></div>
     <div class="editor">
-      <form method="post" class="input-section" id="purchase-editor" action="#result">
+      <form method="post" class="input-section" id="purchase-editor" data-saved-text="{{ purchase.text|default_if_none:'' }}" data-saved-address="{{ purchase.address|default_if_none:'' }}" action="#result">
         {% csrf_token %}
         <input type="hidden" name="purchase_id" value="{{ purchase.pk|default_if_none:'' }}">
         <input type="hidden" name="revision" value="{{ purchase.revision|default_if_none:'' }}">

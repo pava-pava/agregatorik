@@ -20,7 +20,10 @@ let catalogRequest = 0;
 const searchText = (value) => value.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim();
 const listLines = () => list.value.split(/[\n;]+|(?<!\d),|,(?!\d)/).map((line) => line.trim()).filter(Boolean);
 const address = document.getElementById("address");
-const savedEditorValues = {text: list?.value, address: address?.value};
+const savedEditorValues = {
+  text: purchaseEditor?.dataset.savedText?.replace(/\r\n?/g, "\n") ?? list?.value,
+  address: purchaseEditor?.dataset.savedAddress ?? address?.value,
+};
 
 document.querySelectorAll(".line-form").forEach((form) => form.addEventListener("submit", (event) => {
   if ((list?.value !== savedEditorValues.text || address?.value !== savedEditorValues.address)

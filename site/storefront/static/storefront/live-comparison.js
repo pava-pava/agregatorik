@@ -35,6 +35,8 @@
     const basketId = `basket-action-${side}`;
     const currentBasket = document.getElementById(basketId)?.parentElement;
     const freshBasket = fresh.getElementById(basketId)?.parentElement;
+    const activeBasketControl = currentBasket?.contains(document.activeElement) ? document.activeElement : null;
+    const activeBasketControlId = activeBasketControl?.id;
     const currentCells = columns(document, store);
     const freshCells = new Map(columns(fresh, store).map(cell => [cell.getAttribute("headers"), cell]));
     const header = fresh.getElementById(`store-${store}`);
@@ -75,6 +77,7 @@
     }
     freshBasket.open = currentBasket.open;
     currentBasket.replaceWith(freshBasket);
+    if (activeBasketControlId) freshBasket.querySelector(`#${activeBasketControlId}`)?.focus({preventScroll: true});
     document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [...updatedCells, freshBasket]}));
   }
 
@@ -134,7 +137,7 @@
     const group = form.closest(".product-group") || (lineId && document.getElementById(`product-${lineId}`)?.closest(".product-group"));
     if (!group) return;
     event.preventDefault();
-    const restoreSubstituteFocus = analog && form.contains(document.activeElement);
+    const focused = form.contains(document.activeElement) ? document.activeElement : null;
     const heading = group.querySelector(".product-heading th");
     const store = form.elements.store.value;
     const cell = store === "all" ? heading : columns(group, store)[0];
@@ -154,7 +157,6 @@
     if (refreshAll) refreshAll.disabled = true;
     generation += 1;
     const body = new FormData(form, event.submitter || undefined);
-    const focused = !analog && form.contains(document.activeElement) ? document.activeElement : null;
     const productId = body.get("product_id");
     const focusName = focused?.name;
     const focusValue = focused?.value;
@@ -206,10 +208,11 @@
       if (refreshAll) refreshAll.disabled = inFlight.size > 0;
       form.removeAttribute("aria-busy");
       locked.forEach(control => { if (control.isConnected) control.disabled = false; });
-      if (restoreSubstituteFocus) {
+      const restoreFocus = focused && (document.activeElement === document.body
+        || document.activeElement === document.documentElement || document.activeElement === focused);
+      if (restoreFocus && analog) {
         cell.querySelector("[data-substitute-open]")?.focus({preventScroll: true});
-      } else if (focused && (document.activeElement === document.body || document.activeElement === document.documentElement
-          || document.activeElement === focused)) {
+      } else if (restoreFocus) {
         const candidates = [...cell.querySelectorAll("form.quantity-form, form.quantity-restore")]
           .filter(candidate => candidate.elements.store?.value === store);
         const replacement = candidates.find(candidate => (candidate.elements.product_id?.value || null) === productId) || candidates[0];

@@ -20,7 +20,7 @@ class ComparisonQuantityTests(TestCase):
         self.search.side_effect = self.single.side_effect = self.result
 
     @staticmethod
-    def result(text, store, address, *, needs=None, pinned=None):
+    def result(text, store, address, *, needs=None, pinned=None, alternative_needs=None):
         needs = parse(text) if needs is None else needs
         rows = []
         for index, need in enumerate(needs):
@@ -162,7 +162,7 @@ class ComparisonQuantityTests(TestCase):
         kefir = Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)
         requested = []
 
-        def market(text, store, address, *, needs=None, pinned=None):
+        def market(text, store, address, *, needs=None, pinned=None, alternative_needs=None):
             needs = parse(text) if needs is None else needs
             requested.append((store, needs[0].amount, needs[0].unit, (pinned or {}).get(0)))
             selected = (pinned or {}).get(0)
@@ -464,9 +464,10 @@ class ComparisonQuantityTests(TestCase):
             "line_id": self.line.pk, "offer_key": "42",
         })
 
-        def recalculate(text, store, address, *, needs, pinned):
+        def recalculate(text, store, address, *, needs, pinned, alternative_needs=None):
             need = needs[0]
             if store == "vv":
+                self.assertEqual((alternative_needs[0].amount, alternative_needs[0].unit), (2000, "мл"))
                 self.assertEqual((need.amount, need.unit), (2, "уп"))
                 offer = Offer(42, "Кефир 900 г", 2, 18000, 1800, "г", 40)
             else:
@@ -489,9 +490,10 @@ class ComparisonQuantityTests(TestCase):
 
         self.purchase.refresh_from_db()
         scaled_kefir = Offer(42, "Кефир 900 г", 2, 18000, 1800, "г", 40)
-        def refreshed(text, store, address, *, needs=None, pinned=None):
+        def refreshed(text, store, address, *, needs=None, pinned=None, alternative_needs=None):
             needs = parse(text) if needs is None else needs
             if store == "vv":
+                self.assertEqual((alternative_needs[0].amount, alternative_needs[0].unit), (2000, "мл"))
                 self.assertEqual((needs[0].amount, needs[0].unit), (2, "уп"))
                 return Basket(store, needs, [[scaled_kefir, Offer(11, "Молоко 500 мл", 2, 10000, 1000, "мл", 5)]])
             return Basket(store, needs, [[milk]])
@@ -520,7 +522,8 @@ class ComparisonQuantityTests(TestCase):
         })
         self.assertEqual(selected_again.status_code, 302)
 
-        def recheck_after_reselect(text, store, address, *, needs=None, pinned=None):
+        def recheck_after_reselect(text, store, address, *, needs=None, pinned=None, alternative_needs=None):
+            self.assertEqual((alternative_needs[0].amount, alternative_needs[0].unit), (2000, "мл"))
             self.assertEqual((needs[0].amount, needs[0].unit), (2, "уп"))
             self.assertEqual(pinned[0], 42)
             return Basket(store, needs, [[scaled_kefir]])
@@ -547,7 +550,7 @@ class ComparisonQuantityTests(TestCase):
         })
         self.assertEqual(selected.status_code, 302)
 
-        self.single.side_effect = lambda text, store, address, *, needs, pinned: Basket(
+        self.single.side_effect = lambda text, store, address, *, needs, pinned, alternative_needs: Basket(
             store, needs, [[Offer(42, "Молоко другой марки 500 мл", 3, 33000, 1500, "мл", 5), original]],
         )
         changed = self.edit("vv", "3", request_id=self.snapshot("vv").ticket.request_id)
@@ -600,7 +603,7 @@ class ComparisonQuantityTests(TestCase):
             "line_id": self.line.pk, "offer_key": "42",
         })
 
-        self.single.side_effect = lambda text, store, address, *, needs, pinned: Basket(
+        self.single.side_effect = lambda text, store, address, *, needs, pinned, alternative_needs: Basket(
             store, needs, [[Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)]],
         )
         lowered = self.client.post(self.endpoint, {
@@ -613,7 +616,7 @@ class ComparisonQuantityTests(TestCase):
 
         milk_after_decrease = Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)
         kefir_after_decrease = Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)
-        self.search.side_effect = lambda text, store, address, *, needs, pinned: Basket(
+        self.search.side_effect = lambda text, store, address, *, needs, pinned, alternative_needs: Basket(
             store, needs, [[kefir_after_decrease, milk_after_decrease]],
         )
         self.refresh("vv")

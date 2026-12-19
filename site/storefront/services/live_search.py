@@ -12,6 +12,7 @@ import re
 from agregatorik.model import AMOUNT, PACK, Basket, Need, catalog_photo_url, offer, options, parse
 from agregatorik.service import Market
 from agregatorik.stores import Client, LENTA, StoreError, VV
+from .quantities import offer_matches_need
 
 
 @dataclass(frozen=True)
@@ -224,12 +225,14 @@ def search_store(text: str, store: str, *, address=None, market_factory=None, in
     return LiveStoreSearchResult(tuple(needs), basket, resolved_address, store_id)
 
 
-def search_live_comparison(text, store, address, *, pinned=None, needs=None):
+def search_live_comparison(text, store, address, *, pinned=None, needs=None, alternative_needs=None):
     seller = LENTA if store == "lenta" else VV
     if seller == LENTA and address and not _MOSCOW.search(address):
         address = f"Москва, {address}"
+    # A pinned substitute may be sold in packs while the other offers must
+    # still cover the original volume or weight. Price each from the raw catalog.
     result = search_store(text, seller, address=address if seller == LENTA else None,
-                          include_images=seller == VV, needs=needs)
+                          include_images=seller == VV, needs=alternative_needs or needs)
     if seller == VV:
         client = Client(VV)
         for index, candidates in enumerate(result.basket.choices):
@@ -243,18 +246,21 @@ def search_live_comparison(text, store, address, *, pinned=None, needs=None):
             seen = {candidate.pid for candidate in candidates}
             candidates.extend(candidate for candidate in alternatives if candidate.pid not in seen)
         result.basket.choices[:] = [[replace(candidate, stock=None) for candidate in row] for row in result.basket.choices]
+    selected_needs = list(result.needs if needs is None else needs)
     if pinned and (seller == VV or result.store_id is not None):
-        _apply_catalog_pins(result, seller, pinned)
-    return Basket(store, list(result.needs), result.basket.choices, errors=result.basket.errors)
+        _apply_catalog_pins(result, seller, pinned, selected_needs)
+    return Basket(store, selected_needs, result.basket.choices, errors=result.basket.errors)
 
 
-def _apply_catalog_pins(result, seller, pinned):
+def _apply_catalog_pins(result, seller, pinned, selected_needs):
     client = Client(seller)
     for index, product_id in pinned.items():
         if not 0 <= index < len(result.needs):
             continue
         candidates = result.basket.choices[index]
-        selected = next((candidate for candidate in candidates if candidate.pid == product_id), None)
+        need = selected_needs[index]
+        selected = next((item for item in candidates if item.pid == product_id
+                         and (need == result.needs[index] or offer_matches_need(need, item))), None)
         if selected is None:
             try:
                 row = (client.details(product_id, result.store_id) if seller == LENTA
@@ -264,7 +270,7 @@ def _apply_catalog_pins(result, seller, pinned):
                         if row["price"]["currency"] != "RUB":
                             raise ValueError("unexpected currency")
                         row = {**row, "available_quantity": None}
-                    selected = offer(seller, result.needs[index], row)
+                    selected = offer(seller, need, row)
             except (StoreError, AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
                 selected = None
         if selected is None:

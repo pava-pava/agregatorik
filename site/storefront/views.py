@@ -25,7 +25,7 @@ from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, Purc
 from .services.live_search import (
     PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
 )
-from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, extra_need, included_basket, pin_target_key, quantity_control, quantity_increment, removal_key, stored_extras, undo_target_key
+from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, extra_need, included_basket, pin_target_key, quantity_control, quantity_increment, removal_key, replacement_need, stored_extras
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -895,11 +895,18 @@ def refresh_live_comparison(request, purchase_id):
         custom = {}
         if pinned:
             custom["pinned"] = pinned
-        if any(PurchaseOfferChoice.LIVE_STORES[store] in line.quantities for line in lines):
-            custom["needs"] = effective_needs(purchase.text, lines, PurchaseOfferChoice.LIVE_STORES[store])
         stored_needs = effective_needs(purchase.text, lines, PurchaseOfferChoice.LIVE_STORES[store])
+        if any(PurchaseOfferChoice.LIVE_STORES[store] in line.quantities for line in lines):
+            custom["needs"] = stored_needs
+        matching_lines = [line.text for line in lines] == split_list(purchase.text)
+        if pinned and matching_lines:
+            alternatives = stored_needs.copy()
+            for index in pinned:
+                alternatives[index] = replacement_need(stored_needs[index], lines[index].quantities, store)
+            if alternatives != stored_needs:
+                custom.update(needs=stored_needs, alternative_needs=alternatives)
         basket = search_live_comparison(purchase.text, store, purchase.address, **custom)
-        if [line.text for line in lines] == split_list(purchase.text):
+        if matching_lines:
             for index, line in enumerate(lines):
                 stored_need = stored_needs[index]
                 if line.quantities.get(PurchaseOfferChoice.LIVE_STORES[store]) or line.quantities.get(pin_target_key(store)):
@@ -990,12 +997,7 @@ def search_live_analog(request, purchase_id):
     address = purchase.address
     if store == "lenta" and not re.search(r"\bмосква\b", address, re.I):
         address = f"Москва, {address}"
-    need = snapshot.basket.needs[index]
-    line = lines[index]
-    saved_target = line.quantities.get(undo_target_key(store))
-    if line.quantities.get(f"original:{store}") and saved_target:
-        canonical = parse(purchase.text)[index]
-        need = replace(canonical, amount=saved_target[0], unit=saved_target[1])
+    need = replacement_need(snapshot.basket.needs[index], lines[index].quantities, store)
     need = replace(need, query=query)
     try:
         seller = LENTA if store == "lenta" else VV
