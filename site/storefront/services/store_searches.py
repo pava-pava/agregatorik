@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED, search_live_comparison
-from .quantities import COMMON_BASE, effective_needs, extra_key, extra_need, pin_target_key
+from .quantities import effective_needs, extra_key, extra_need, pin_target_key
 
 
 class StaleStoreSearch(Exception):
@@ -367,15 +367,15 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         return False
     target = None
     if undo:
-        # Restore the original request units after a replacement was stored in packs.
+        # Restore the requested quantity without treating store-specific packs as
+        # units of the original request (e.g. 3 × 500 ml is 1.5 l, not 3 l).
         base = parse(slot.purchase.text)[position]
         target = basket.needs[position]
+        selected = basket.at(position)
         saved_quantity = line.quantities.get(PurchaseOfferChoice.LIVE_STORES[store])
         if saved_quantity:
             if saved_quantity[1] == "уп" and base.unit != "уп":
-                common = line.quantities.get(COMMON_BASE)
-                basis = common[0] if common and common[1] == base.unit else base.amount
-                target = replace(base, amount=saved_quantity[0] * basis)
+                target = replace(base, amount=selected.amount, unit=selected.unit) if selected and selected.unit == base.unit else base
             else:
                 target = replace(target, amount=saved_quantity[0], unit=saved_quantity[1])
         elif line.quantities.get(pin_target_key(store)):
@@ -439,6 +439,7 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         elif chosen.unit != need.unit and (need.unit != "уп" or chosen.weighted):
             target = extra_need(need, chosen)
             line.quantities[pin_target_key(store)] = [target.amount, target.unit]
+            line.quantities[quantity_key] = [target.amount, target.unit]
         else:
             line.quantities.pop(pin_target_key(store), None)
         line.save(update_fields=["quantities"])

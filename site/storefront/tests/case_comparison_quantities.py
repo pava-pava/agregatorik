@@ -341,31 +341,87 @@ class ComparisonQuantityTests(TestCase):
         self.search.side_effect = refreshed
         self.assertEqual(self.refresh("vv").status_code, 302)
         self.assertFalse(self.client.get(self.base + "?live=1").context["rows"][0]["right"]["quantity_issue"])
+
         ticket = self.snapshot("vv").ticket
 
-        def restore(text, store, address, *, needs, pinned):
+        def recheck_original(text, store, address, *, needs, pinned):
             self.assertEqual((needs[0].amount, needs[0].unit), (2000, "мл"))
             self.assertEqual(pinned[0], milk.pid)
             return Basket(store, needs, [[Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)]])
 
-        with patch("storefront.services.store_searches.search_live_comparison", side_effect=restore):
-            undo = self.client.post(self.base + "live/choose/", {
+        with patch("storefront.services.store_searches.search_live_comparison", side_effect=recheck_original):
+            undone = self.client.post(self.base + "live/choose/", {
                 "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
                 "line_id": self.line.pk, "action": "undo",
             })
-        self.assertEqual(undo.status_code, 302)
-        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 4})
-        self.line.refresh_from_db()
-        self.assertEqual(self.line.quantities.get("lv-vv"), [2000, "мл"])
+        self.assertEqual(undone.status_code, 302)
+        ticket = self.snapshot("vv").ticket
+        selected_again = self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "42",
+        })
+        self.assertEqual(selected_again.status_code, 302)
 
-        self.purchase.refresh_from_db()
+        def recheck_after_reselect(text, store, address, *, needs=None, pinned=None):
+            self.assertEqual((needs[0].amount, needs[0].unit), (2, "уп"))
+            self.assertEqual(pinned[0], 42)
+            return Basket(store, needs, [[scaled_kefir]])
+
+        self.search.side_effect = recheck_after_reselect
+        self.assertEqual(self.refresh("vv").status_code, 302)
+        after_reselect = self.snapshot("vv").basket
+        self.assertEqual(after_reselect.quantities, {42: 2})
+        self.assertFalse(included_basket(after_reselect, check_quantity=True).issue)
+        self.assertFalse(self.client.get(self.base + "?live=1").context["rows"][0]["right"]["quantity_issue"])
+
+    def test_undo_same_pack_alternative_keeps_store_package_count(self):
+        needs = parse(self.purchase.text)
+        original = Offer(11, "Молоко 500 мл", 2, 20000, 1000, "мл", 5)
+        alternative = Offer(42, "Молоко другой марки 500 мл", 2, 22000, 1000, "мл", 5)
+        self.search.side_effect = lambda text, store, address, **kwargs: Basket(
+            store, needs, [[original, alternative]],
+        )
+        self.refresh("vv")
+        ticket = self.snapshot("vv").ticket
+        selected = self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "42",
+        })
+        self.assertEqual(selected.status_code, 302)
+
+        self.single.side_effect = lambda text, store, address, *, needs, pinned: Basket(
+            store, needs, [[Offer(42, "Молоко другой марки 500 мл", 3, 33000, 1500, "мл", 5), original]],
+        )
+        changed = self.edit("vv", "3", request_id=self.snapshot("vv").ticket.request_id)
+        self.assertEqual(changed.status_code, 200)
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantities.get("original:vv"), original.pid)
+        self.assertEqual(self.snapshot("vv").basket.at(0).pid, alternative.pid)
+        ticket = self.snapshot("vv").ticket
+
+        def restore(text, store, address, *, needs, pinned):
+            self.assertEqual((needs[0].amount, needs[0].unit), (1500, "мл"))
+            self.assertEqual(pinned[0], original.pid)
+            return Basket(store, needs, [[Offer(11, "Молоко 500 мл", 3, 30000, 1500, "мл", 5)]])
+
+        with patch("storefront.services.store_searches.search_live_comparison", side_effect=restore):
+            undone = self.client.post(self.base + "live/choose/", {
+                "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
+                "line_id": self.line.pk, "action": "undo",
+            })
+        self.assertEqual(undone.status_code, 302)
+        basket = self.snapshot("vv").basket
+        self.assertEqual(basket.quantities, {11: 3})
+        self.assertEqual(basket.at(0).amount, 1500)
+        self.assertFalse(included_basket(basket, check_quantity=True).issue)
+
         self.search.side_effect = lambda text, store, address, *, needs, pinned: Basket(
-            store, needs, [[Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)]],
+            store, needs, [[Offer(11, "Молоко 500 мл", 3, 30000, 1500, "мл", 5)]],
         )
         self.assertEqual(self.refresh("vv").status_code, 302)
-        basket = self.snapshot("vv").basket
-        self.assertEqual(basket.quantities, {11: 4})
-        self.assertFalse(included_basket(basket, check_quantity=True).issue)
+        refreshed = self.snapshot("vv").basket
+        self.assertEqual(refreshed.quantities, {11: 3})
+        self.assertFalse(included_basket(refreshed, check_quantity=True).issue)
         self.assertFalse(self.client.get(self.base + "?live=1").context["rows"][0]["right"]["quantity_issue"])
 
     def test_undo_after_shared_decrease_reprices_original_to_new_need(self):
