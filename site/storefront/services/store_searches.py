@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED, search_live_comparison
-from .quantities import effective_needs, extra_key, extra_need, pin_target_key
+from .quantities import effective_needs, extra_key, extra_need, pin_target_key, undo_target_key
 
 
 class StaleStoreSearch(Exception):
@@ -329,6 +329,7 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
             line.refresh_from_db()
             line.quantities.pop(original_key, None)
             line.quantities.pop(pin_target_key(store), None)
+            line.quantities.pop(undo_target_key(store), None)
             quantity_key = PurchaseOfferChoice.LIVE_STORES[store]
             if promoted:
                 target = basket.needs[position]
@@ -355,6 +356,7 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         undo = True
     else:
         undo = False
+    restore_original = not undo and original_id not in (None, 0) and product_id == original_id
     initial_id = options[0].pid if options else 0
     choice = next((i for i, offer in enumerate(options) if offer.pid == product_id), None)
     if searched is not None:
@@ -366,16 +368,26 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     if choice is None or not options:
         return False
     target = None
-    if undo:
+    if undo or restore_original:
         # Restore the requested quantity without treating store-specific packs as
         # units of the original request (e.g. 3 × 500 ml is 1.5 l, not 3 l).
         base = parse(slot.purchase.text)[position]
         target = basket.needs[position]
         selected = basket.at(position)
+        saved_target = line.quantities.get(undo_target_key(store))
         saved_quantity = line.quantities.get(PurchaseOfferChoice.LIVE_STORES[store])
-        if saved_quantity:
+        if saved_target:
+            target = replace(base, amount=saved_target[0], unit=saved_target[1])
+        elif saved_quantity:
             if saved_quantity[1] == "уп" and base.unit != "уп":
-                target = replace(base, amount=selected.amount, unit=selected.unit) if selected and selected.unit == base.unit else base
+                source_offer = options[choice]
+                pin_target = line.quantities.get(pin_target_key(store))
+                if selected and selected.unit == base.unit:
+                    target = replace(base, amount=selected.amount, unit=selected.unit)
+                elif not pin_target and source_offer.unit == base.unit and source_offer.count:
+                    target = replace(base, amount=saved_quantity[0] * source_offer.amount // source_offer.count)
+                else:
+                    target = base
             else:
                 target = replace(target, amount=saved_quantity[0], unit=saved_quantity[1])
         elif line.quantities.get(pin_target_key(store)):
@@ -409,12 +421,12 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     basket.picks = {int(index): value for index, value in picks.items()}
     basket.errors.pop(position, None)
     chosen = options[choice]
-    if undo:
+    if undo or restore_original:
         basket.originals.pop(position, None)
     elif original_id is None and not recovering:
         basket.originals[position] = initial_id
     base_needs = parse(slot.purchase.text)
-    if undo:
+    if undo or restore_original:
         basket.needs[position] = target
     need = basket.needs[position]
     update = _encode_basket(basket, base_needs)
@@ -427,14 +439,17 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         line = lines[position]
         line.refresh_from_db()
         quantity_key = PurchaseOfferChoice.LIVE_STORES[store]
-        if undo:
+        if undo or restore_original:
             line.quantities.pop(original_key, None)
             line.quantities[quantity_key] = [target.amount, target.unit]
+            line.quantities.pop(undo_target_key(store), None)
+            line.quantities.pop(pin_target_key(store), None)
         elif original_id is None and not recovering:
             line.quantities[original_key] = initial_id
+            line.quantities[undo_target_key(store)] = [need.amount, need.unit]
         # An alternative changes the article, not the requested quantity. Only
         # incompatible sale units need an independent fallback for exact recheck.
-        if undo:
+        if undo or restore_original:
             line.quantities.pop(pin_target_key(store), None)
         elif chosen.unit != need.unit and (need.unit != "уп" or chosen.weighted):
             target = extra_need(need, chosen)

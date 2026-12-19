@@ -13,7 +13,7 @@ from agregatorik.model import parse, split_list
 from agregatorik.stores import StoreError
 from .models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import search_live_comparison
-from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, common_quantity_count, extra_key, extra_need, pin_target_key, parse_quantity, quantity_increment, removal_key, step_quantity
+from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, common_quantity_count, extra_key, extra_need, pin_target_key, parse_quantity, quantity_increment, removal_key, step_quantity, undo_target_key
 from .services.store_searches import _decode_basket, _encode_basket
 from .views import _fresh_live_snapshot, owner
 
@@ -25,7 +25,7 @@ _STORES = PurchaseOfferChoice.LIVE_STORES
 def _update_common(purchase, lines, position, amount, unit, *, live=False, basis=1):
     line = lines[position]
     needs = parse(purchase.text)
-    preserved = {key: value for key, value in line.quantities.items() if key.startswith(("removed:", "extra:", "original:", "pin-target:"))}
+    preserved = {key: value for key, value in line.quantities.items() if key.startswith(("removed:", "extra:", "original:", "pin-target:", "undo-target:"))}
     if needs[position].amount == amount and not set(line.quantities) - {DEMO_BASE, COMMON_BASE, *preserved}:
         return True
     tokens = split_list(purchase.text)
@@ -47,7 +47,7 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
             basket = snapshot.basket
             saved = snapshot.payload
             chosen = basket.at(position)
-            original_id = basket.originals.get(position)
+            original_id = basket.originals.get(position, line.quantities.get(f"original:{store}"))
             store_target = target
             if chosen and not chosen.weighted and chosen.unit != target.unit and target.unit != "уп":
                 count = common_quantity_count(target, basis)
@@ -66,6 +66,7 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
             basket.needs[position] = store_target
             if original_id:
                 basket.originals[position] = original_id
+                store_quantities[undo_target_key(store)] = [target.amount, target.unit]
             updated_slots.append((store, snapshot.ticket.request_id, saved, _encode_basket(basket, parse(text))))
 
     with transaction.atomic():
@@ -105,7 +106,7 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
                 return False
         original = line.quantities.get(DEMO_BASE, [needs[position].amount, unit])
         current = PurchaseLine.objects.get(pk=line.pk)
-        preserved = {key: value for key, value in current.quantities.items() if key.startswith(("removed:", "extra:", "original:", "pin-target:"))}
+        preserved = {key: value for key, value in current.quantities.items() if key.startswith(("removed:", "extra:", "original:", "pin-target:", "undo-target:"))}
         PurchaseLine.objects.filter(pk=line.pk).update(text=tokens[position], quantities={**preserved, **store_quantities, DEMO_BASE: original, COMMON_BASE: [basis, unit]})
     return True
 
@@ -244,6 +245,13 @@ def _refresh_single_quantity(purchase, line, position, store, request_id, raw_qu
             current.quantities[_STORES[store]] = [amount, unit]
         if not is_extra and step not in ("remove", "restore"):
             current.quantities.pop(pin_target_key(store), None)
+            if line.quantities.get(f"original:{store}"):
+                original_need = base_needs[position]
+                selected = basket.at(position)
+                if selected and selected.unit == original_need.unit:
+                    current.quantities[undo_target_key(store)] = [selected.amount, selected.unit]
+                else:
+                    current.quantities.setdefault(undo_target_key(store), [original_need.amount, original_need.unit])
         current.save(update_fields=["quantities"])
         if chosen and not is_extra:
             PurchaseOfferChoice.objects.update_or_create(

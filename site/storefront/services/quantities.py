@@ -22,6 +22,10 @@ def pin_target_key(store):
     return f"pin-target:{store}"
 
 
+def undo_target_key(store):
+    return f"undo-target:{store}"
+
+
 def extra_need(need, offer):
     return replace(need, amount=int(offer.amount if offer.weighted else offer.count),
                    unit="г" if offer.weighted else "уп")
