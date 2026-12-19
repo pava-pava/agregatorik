@@ -27,22 +27,42 @@ def extra_need(need, offer):
                    unit="г" if offer.weighted else "уп")
 
 
+def quantity_covers(need, offers):
+    total = 0
+    for offer in offers:
+        by_pack = not offer.weighted and (need.unit == "уп" or need.unit == "шт" and offer.unit != "шт")
+        if by_pack:
+            total += offer.count
+        elif offer.unit == need.unit:
+            total += offer.amount
+        else:
+            return False
+    return bool(offers) and total >= need.amount
+
+
 def stored_extras(line, store):
     return [Offer(**item) for item in line.quantities.get(extra_key(store), [])]
 
 
-def included_basket(basket):
+def included_basket(basket, *, check_quantity=False):
     indices = [index for index in range(len(basket.needs)) if basket.picks.get(index, 0) is not None]
+    invalid = {
+        index for index in indices
+        if not quantity_covers(basket.needs[index], basket.all_at(index))
+    } if check_quantity else set()
     needs = [basket.needs[index] for index in indices]
-    choices = [basket.choices[index] for index in indices]
+    choices = [([] if index in invalid else [basket.at(index)] if basket.at(index) else []) for index in indices]
     for index in indices:
+        if index in invalid:
+            continue
         for extra in basket.extras.get(index, []):
             needs.append(extra_need(basket.needs[index], extra))
             choices.append([extra])
     return replace(
         basket, needs=needs, choices=choices, extras={},
-        picks={i: basket.picks[index] for i, index in enumerate(indices) if index in basket.picks},
+        picks={i: None if index in invalid else 0 for i, index in enumerate(indices)},
         errors={i: basket.errors[index] for i, index in enumerate(indices) if index in basket.errors},
+        originals={i: basket.originals[index] for i, index in enumerate(indices) if index in basket.originals},
     )
 
 
@@ -103,7 +123,11 @@ def effective_needs(text, lines, store):
         return needs
     for index, line in enumerate(lines):
         quantity = line.quantities.get(store)
+        fallback = line.quantities.get(pin_target_key("lenta" if store == "lv-lenta" else "vv"))
         if quantity:
             amount, unit = quantity
+            needs[index] = replace(needs[index], amount=amount, unit=unit)
+        elif fallback:
+            amount, unit = fallback
             needs[index] = replace(needs[index], amount=amount, unit=unit)
     return needs

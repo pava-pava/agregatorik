@@ -55,6 +55,9 @@ def recheck(purchase, source, fees):
             ):
                 current = None
                 issue = "Фасовка или единица продажи изменилась. Выберите товар заново."
+            if current and chosen.stock is not None and current.count > chosen.stock:
+                issue = "Недостаточно товара для выбранного количества."
+                current = replace(current, cost=None)
             if current and seller == VV and chosen.promotion and not current.promotion:
                 issue = "Условия прежней скидки не подтверждены."
                 current = replace(current, cost=None)
@@ -77,11 +80,11 @@ def recheck(purchase, source, fees):
             "old_price": rub(chosen.cost) if chosen and chosen.cost is not None else "",
             "price": rub(current.cost) if current and current.cost is not None else "",
             "changed": bool(current and chosen.cost != current.cost),
-            "issue": issue if current is None or current.cost is None else "",
+            "issue": issue if issue and (current is None or current.cost is None) else "",
         })
 
     basket = Basket(seller, source.needs, choices, fees=fees)
-    issue = basket.issue
+    issue = basket.issue or next((row["issue"] for row in rows if row["issue"]), "")
     if seller == LENTA:
         for article_id, count in basket.quantities.items():
             limits = articles[article_id].get("saleLimit") or {}

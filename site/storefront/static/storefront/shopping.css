@@ -483,3 +483,11 @@ main > .saved-purchases { grid-column: 1 / -1; }
 }
 .quantity-stepper .quantity-stepper-value small { margin: 0; color: inherit; font-size: var(--text-xs); }
 @media (max-width: 40rem) { .comparison-issue-link { min-height: 44px; } }
+
+@media (min-width: 24.0625rem) and (max-width: 40rem) {
+  body > header.container { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-xs) var(--space-sm); }
+  body > header.container .brand-home { grid-column: 1 / -1; }
+  body > header.container .city { justify-self: start; margin-inline-start: 0; }
+  body > header.container .header-lists { margin-left: 0; }
+  body > header.container .account-signin-trigger { justify-self: end; }
+}

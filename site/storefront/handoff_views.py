@@ -74,7 +74,7 @@ def seller_handoff(request, purchase_id, store):
         return page()
     if not slot or request.POST.get("revision") != str(purchase.revision):
         return page("Список, адрес или выдача изменились. Обновите предложения в сравнении.", 409)
-    source = included_basket(snapshot.basket)
+    source = included_basket(snapshot.basket, check_quantity=True)
     if not source.needs:
         return page("В этой корзине нет товаров для передачи.", 409)
     if request.POST.get("action") == "review":

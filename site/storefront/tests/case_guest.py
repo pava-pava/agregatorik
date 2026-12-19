@@ -654,6 +654,17 @@ class DemoTests(TestCase):
         self.assertEqual(len(client.session['demo_offer_choices']['lenta']), 2)
         self.assertEqual(Purchase.objects.count(), 0)
 
+    def test_demo_substitute_cost_and_savings_use_current_quantity(self):
+        from storefront.views import _apply_demo_offer_choices, _test_substitute, _test_substitute_options
+        from storefront.demo import example
+        needs, lenta, vv = example()
+        selected = _test_substitute(needs[0], "test-sub-0", 0, "vv")
+        self.assertEqual(selected["cost"], 18000)
+        choices = _apply_demo_offer_choices(vv, needs, "vv", {"vv": {"0": "test-sub-0"}})
+        scaled = choices.choices[0][0]
+        self.assertEqual((scaled.count, scaled.cost), (1, 18000))
+        self.assertEqual(_test_substitute_options(needs[0], 0, current_cost=20000)[0]["price_difference"], "20 ₽")
+
     def test_demo_legacy_banana_choice_migrates_without_changing_fee_signature(self):
         from storefront.demo import example
         from storefront.views import _fee_signature

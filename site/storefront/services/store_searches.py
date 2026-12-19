@@ -9,13 +9,14 @@ from datetime import timedelta
 import uuid
 
 from agregatorik.model import Basket, Need, Offer, parse, split_list
+from agregatorik.stores import StoreError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
-from .live_search import PIN_UNVERIFIED
-from .quantities import effective_needs, extra_key, extra_need, pin_target_key
+from .live_search import PIN_UNVERIFIED, search_live_comparison
+from .quantities import effective_needs, extra_key, extra_need, pin_target_key, quantity_covers
 
 
 class StaleStoreSearch(Exception):
@@ -151,6 +152,8 @@ def _encode_basket(basket: Basket, base_needs=None) -> dict:
         payload["picks"] = {str(index): value for index, value in basket.picks.items()}
     if basket.extras:
         payload["extras"] = {str(index): [asdict(item) for item in items] for index, items in basket.extras.items() if items}
+    if basket.originals:
+        payload["originals"] = {str(index): pid for index, pid in basket.originals.items()}
     return payload
 
 
@@ -168,7 +171,7 @@ def _is_full_failure(basket: Basket) -> bool:
 
 
 def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
-    if not isinstance(payload, dict) or set(payload) - {"choices", "errors", "picks", "quantities", "extras"}:
+    if not isinstance(payload, dict) or set(payload) - {"choices", "errors", "picks", "quantities", "extras", "originals"}:
         return None
     choices_payload = payload.get("choices")
     errors_payload = payload.get("errors")
@@ -236,7 +239,16 @@ def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
             extras[index] = [Offer(**item) for item in items]
         except (TypeError, ValueError):
             return None
-    return Basket(store, effective, choices, errors=errors, picks=picks, extras=extras)
+    originals = payload.get("originals", {})
+    if not isinstance(originals, dict):
+        return None
+    try:
+        originals = {int(index): pid for index, pid in originals.items()
+                     if index.isascii() and index.isdecimal() and int(index) < len(choices)
+                     and type(pid) is int and pid >= 0}
+    except (AttributeError, ValueError):
+        return None
+    return Basket(store, effective, choices, errors=errors, picks=picks, extras=extras, originals=originals)
 
 
 def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, line_id, product_id, searched=None, add=False):
@@ -346,6 +358,20 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
             options[choice] = searched
     if choice is None or not options:
         return False
+    if undo and not quantity_covers(basket.needs[position], [options[choice]]):
+        # The cached card may reflect the quantity before the shared counter
+        # changed. Recheck the original article against the current need.
+        try:
+            restored = search_live_comparison(
+                line.text, store, slot.purchase.address,
+                pinned={0: product_id}, needs=[basket.needs[position]],
+            )
+        except (StoreError, ValueError):
+            return False
+        offer = restored.at(0)
+        if restored.errors or not offer or offer.pid != product_id:
+            return False
+        options[choice] = offer
     if any(item.pid == options[choice].pid for item in basket.extras.get(position, [])):
         return False
     if undo and choice:
@@ -362,6 +388,10 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     basket.picks = {int(index): value for index, value in picks.items()}
     basket.errors.pop(position, None)
     chosen = options[choice]
+    if undo:
+        basket.originals.pop(position, None)
+    elif original_id is None and not recovering:
+        basket.originals[position] = initial_id
     base_needs = parse(slot.purchase.text)
     need = basket.needs[position]
     update = _encode_basket(basket, base_needs)
@@ -380,7 +410,9 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
             line.quantities[original_key] = initial_id
         # An alternative changes the article, not the requested quantity. Only
         # incompatible sale units need an independent fallback for exact recheck.
-        if chosen.unit != need.unit and (need.unit != "уп" or chosen.weighted):
+        if undo:
+            line.quantities.pop(pin_target_key(store), None)
+        elif chosen.unit != need.unit and (need.unit != "уп" or chosen.weighted):
             target = extra_need(need, chosen)
             line.quantities[pin_target_key(store)] = [target.amount, target.unit]
         else:

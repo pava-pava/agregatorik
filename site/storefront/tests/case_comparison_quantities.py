@@ -3,7 +3,8 @@ from unittest.mock import patch
 from django.test import Client, TestCase
 
 from agregatorik.model import Basket, Offer, parse
-from storefront.models import Purchase, PurchaseStoreSearch
+from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
+from storefront.services.quantities import included_basket
 from storefront.services.store_searches import read_store_search
 
 
@@ -93,12 +94,20 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual(self.edit("all", "2").status_code, 200)
         self.purchase.refresh_from_db()
         self.assertIsNone(self.snapshot("vv").basket.at(0))
-        response = self.client.post(self.base + "live/choose/", {
-            "store": "vv", "revision": self.purchase.revision, "request_id": self.snapshot("vv").ticket.request_id,
-            "line_id": self.line.pk, "action": "undo",
-        }, follow=True)
+        def recheck_milk(text, store, address, *, needs=None, pinned=None):
+            need = needs[0]
+            count = (need.amount + 499) // 500
+            item = Offer(11, "Молоко 500 мл", count, count * 5000, count * 500, "мл", 5)
+            return Basket(store, needs, [[item]])
+        with patch("storefront.services.store_searches.search_live_comparison", side_effect=recheck_milk) as recheck:
+            response = self.client.post(self.base + "live/choose/", {
+                "store": "vv", "revision": self.purchase.revision, "request_id": self.snapshot("vv").ticket.request_id,
+                "line_id": self.line.pk, "action": "undo",
+            }, follow=True)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 2})
+        self.assertEqual(self.snapshot("vv").basket.at(0).count, 4)
+        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 4})
+        self.assertEqual(recheck.call_args.kwargs["needs"][0].amount, 2000)
 
     def test_common_quantity_refreshes_only_the_changed_line_in_ready_stores(self):
         self.purchase.text += "\nМолоко 2 л"
@@ -134,6 +143,42 @@ class ComparisonQuantityTests(TestCase):
         self.assertContains(response, "300 ₽")
         response = self.edit("all", "2", live=False)
         self.assertContains(response, "200 ₽")
+
+    def test_demo_substitute_cost_scales_with_the_saved_common_quantity(self):
+        PurchaseOfferChoice.objects.create(
+            line=self.line, store="vv", revision=self.purchase.revision, offer_key="test-sub-0",
+        )
+        response = self.edit("all", "2", live=False)
+        self.assertEqual(response.context["rows"][0]["left"]["price"], "200 ₽")
+        self.assertEqual(response.context["rows"][0]["right"]["price"], "360 ₽")
+        self.assertEqual(response.context["rows"][0]["right"]["quantity_control"]["value"], "2")
+        alternative = response.context["rows"][0]["substitute_options"][0]
+        self.assertEqual((alternative["price"], alternative["price_difference"]), ("360 ₽", "0 ₽"))
+
+    def test_short_offer_is_incomplete_for_comparison_and_handoff(self):
+        self.edit("all", "2", live=False)
+        self.purchase.refresh_from_db()
+        def short_offer(text, store, address, *, needs=None, pinned=None):
+            needs = parse(text) if needs is None else needs
+            return Basket(store, needs, [[Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 4)]])
+        self.search.side_effect = short_offer
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        review = page.context["basket_reviews"][1]
+        self.assertEqual(review["selected"], 0)
+        self.assertEqual(review["remaining"], 1)
+        self.assertIn("неполная проверка", page.context["vv"]["coverage_label"])
+        self.assertTrue(page.context["rows"][0]["right"]["unresolved"], page.context["rows"][0]["right"])
+        self.assertEqual(len(review["missing"]), 1)
+        self.assertIn("Недостаточное количество", review["missing"][0]["reason"])
+        included = included_basket(self.snapshot("vv").basket, check_quantity=True)
+        self.assertEqual(included.selected, [])
+        self.assertTrue(included.issue)
+        handoff = self.client.post(self.base + "live/vv/handoff/", {
+            "action": "review", "revision": self.purchase.revision,
+        }, follow=True)
+        self.assertContains(handoff, "Передача недоступна")
+        self.assertNotContains(handoff, "Подтвердить состав")
 
     def test_demo_common_and_store_steps_keep_unit_price_and_count_consistent(self):
         def step(store, revision, quantity="1"):

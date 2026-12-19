@@ -47,18 +47,16 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
             basket = snapshot.basket
             saved = snapshot.payload
             chosen = basket.at(position)
+            original_id = basket.originals.get(position)
             store_target = target
-            if chosen and not chosen.weighted and chosen.unit != target.unit and target.unit != "уп":
+            sizing_offer = next((offer for offer in basket.choices[position] if offer.pid == original_id), None) if original_id else chosen
+            if sizing_offer and not sizing_offer.weighted and sizing_offer.unit != target.unit and target.unit != "уп":
                 count = common_quantity_count(target, basis)
                 store_target = replace(target, amount=count, unit="уп")
                 store_quantities[_STORES[store]] = [count, "уп"]
             custom = {"pinned": {0: chosen.pid}} if chosen else {}
             if position in basket.errors and basket.choices[position]:
-                fresh = search_live_comparison(tokens[position], store, purchase.address, needs=[store_target])
-                if fresh.errors:
-                    raise ValueError("Магазин не подтвердил это количество. Повторите попытку.")
-                basket.choices[position] = fresh.choices[0]
-                basket.picks.pop(position, None)
+                basket.needs[position] = store_target
             elif basket.picks.get(position, 0) is not None and position not in basket.errors:
                 fresh = search_live_comparison(tokens[position], store, purchase.address, needs=[store_target], **custom)
                 if fresh.errors or (chosen and (not fresh.at(0) or fresh.at(0).pid != chosen.pid)):
@@ -66,7 +64,11 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
                 basket.choices[position] = fresh.choices[0]
                 basket.picks.pop(position, None)
                 basket.errors.pop(position, None)
-            basket.needs[position] = store_target
+            if original_id and store_target.unit == "уп":
+                basket.needs[position] = target
+                basket.originals[position] = original_id
+            else:
+                basket.needs[position] = store_target
             updated_slots.append((store, snapshot.ticket.request_id, saved, _encode_basket(basket, parse(text))))
 
     with transaction.atomic():
@@ -86,6 +88,9 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
                 continue
             for index, row in enumerate(lines):
                 selected = basket.at(index)
+                if selected is None and basket.originals.get(index):
+                    selected = next((item for item in basket.choices[index]
+                                     if item.pid == basket.originals[index]), None)
                 if selected:
                     PurchaseOfferChoice.objects.update_or_create(
                         line=row, store=_STORES[slot.store],
@@ -240,6 +245,7 @@ def _refresh_single_quantity(purchase, line, position, store, request_id, raw_qu
             current.quantities[_STORES[store]] = [amount, unit]
         if not is_extra and step not in ("remove", "restore"):
             current.quantities.pop(pin_target_key(store), None)
+            current.quantities.pop(f"original:{store}", None)
         current.save(update_fields=["quantities"])
         if chosen and not is_extra:
             PurchaseOfferChoice.objects.update_or_create(

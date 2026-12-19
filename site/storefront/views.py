@@ -152,7 +152,7 @@ def _test_substitute(need, key, position, store):
     return {"name": f"{need.query.capitalize()} · вариант {suffix}", "cost": price, "packaging": pack}
 
 
-def _test_substitute_options(need, position, store="vv", bread_eligible=False, current_cost=None):
+def _test_substitute_options(need, position, store="vv", bread_eligible=False, current_cost=None, quantity_factor=1):
     keys = ("banana-a", "banana-b", "test-sub-2", "test-sub-3", "test-sub-4", "test-sub-5") if store == "vv" and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" else tuple(f"test-sub-{i}" for i in range(6))
     result = []
     if store == "vv" and bread_eligible and need.query.casefold() == "хлеб" and need.amount == 1 and need.unit == "уп":
@@ -161,6 +161,11 @@ def _test_substitute_options(need, position, store="vv", bread_eligible=False, c
     for key in keys:
         option = _test_substitute(need, key, position, store)
         result.append({"key": key, **option, "price": rub(option["cost"])})
+    if quantity_factor > 1:
+        for option in result:
+            option["cost"] *= quantity_factor
+            option["price"] = rub(option["cost"])
+            option["packaging"] = f"{option['packaging']} × {quantity_factor}"
     if current_cost is not None:
         for option in result:
             delta = option["cost"] - current_cost
@@ -789,9 +794,17 @@ def purchase_comparison(request, purchase_id):
                 continue
             offer = catalog_offer(store, key, line.text, quantity_changed=True)
             if offer is None:
-                option = _test_substitute(needs[pos], key, pos, store)
+                quantities = line.quantities
+                original = quantities.get(DEMO_BASE)
+                base_need = (replace(needs[pos], amount=original[0], unit=original[1])
+                             if original and original[1] == needs[pos].unit else needs[pos])
+                option = _test_substitute(base_need, key, pos, store)
                 if option:
-                    offer = Offer(91000 + pos, option["name"], 1, option["cost"], needs[pos].amount, needs[pos].unit, None)
+                    count = common_quantity_count(needs[pos], common_quantity_basis(needs[pos], quantities))
+                    original_count = common_quantity_count(base_need, common_quantity_basis(base_need, quantities))
+                    count = max(1, (count + original_count - 1) // original_count)
+                    offer = Offer(91000 + pos, option["name"], count,
+                                  option["cost"] * count, base_need.amount * count, base_need.unit, None)
             if offer is not None:
                 basket = baskets[store]
                 offers = [basket.at(i) for i in range(len(needs))]
@@ -807,7 +820,7 @@ def purchase_comparison(request, purchase_id):
                 continue
             quantities = lines[i].quantities if i < len(lines) else {}
             basis = quantities.get(DEMO_BASE)
-            if not 80000 <= selected.pid < 91000:
+            if selected.pid < 80000:
                 need = needs[i]
                 original = replace(need, amount=basis[0]) if basis and basis[1] == need.unit else need
                 count = common_quantity_count(need, common_quantity_basis(need, quantities))
@@ -819,10 +832,15 @@ def purchase_comparison(request, purchase_id):
                     ),
                 )
             if target != needs[i]:
+                is_test_substitute = selected.pid >= 91000
+                factor = common_quantity_count(target, common_quantity_basis(target, quantities)) if is_test_substitute else target.amount
+                original_count = selected.count
                 selected = replace(
-                    selected, count=target.amount,
-                    amount=int(selected.amount * target.amount / selected.count),
-                    cost=None if selected.cost is None else selected.cost * target.amount // selected.count,
+                    selected, count=factor,
+                    amount=int(selected.amount * factor / original_count),
+                    cost=None if selected.cost is None else int(
+                        (Decimal(selected.cost) * factor / original_count).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                    ),
                 )
             basket.choices[i] = [selected]
         basket.needs = requested
@@ -880,6 +898,9 @@ def refresh_live_comparison(request, purchase_id):
         basket = search_live_comparison(purchase.text, store, purchase.address, **custom)
         if [line.text for line in lines] == split_list(purchase.text):
             for index, line in enumerate(lines):
+                stored_need = effective_needs(purchase.text, [line], PurchaseOfferChoice.LIVE_STORES[store])[0]
+                if line.quantities.get(PurchaseOfferChoice.LIVE_STORES[store]) or line.quantities.get(pin_target_key(store)):
+                    basket.needs[index] = stored_need
                 fallback = line.quantities.get(pin_target_key(store))
                 if basket.errors.get(index) == PIN_UNVERIFIED and fallback and index in pinned:
                     target = replace(basket.needs[index], amount=fallback[0], unit=fallback[1])
@@ -1130,14 +1151,16 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         problems = []
         if offer.cost is None:
             problems.append("Цена не подтверждена")
-        if offer.stock is not None and basket.quantities[offer.pid] > offer.stock:
+        stock_shortage = offer.stock is not None and basket.quantities[offer.pid] > offer.stock
+        if stock_shortage:
             problems.append("Недостаточно товара")
         offer_details = amount_details(offer, extra_need(basket.needs[index], offer) if extra is not None else basket.needs[index])
         if offer_details["shortage"]:
             problems.append("Недостаточное количество для запроса")
         elif offer_details["quantity_problem"]:
             problems.append("Количество нельзя сопоставить с запросом")
-        action = "edit" if offer_details["shortage"] or offer_details["quantity_problem"] else ""
+        quantity_issue = stock_shortage or offer_details["shortage"] or offer_details["quantity_problem"]
+        action = "edit" if quantity_issue else ""
         photo_lookup = (reverse("comparison_product_photo", args=[purchase.pk, key, offer.pid])
                         if live_stores else "")
         increment = quantity_increment(offer, key)
@@ -1156,7 +1179,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "cost": offer.cost,
                 "unit_price": _offer_unit_price(offer), "price_unit": "кг" if offer.weighted else "шт",
                 "price": rub(offer.cost) if offer.cost is not None else None,
-                "problem": ". ".join(problems), "unresolved": bool(problems),
+                "problem": ". ".join(problems), "unresolved": bool(problems), "quantity_issue": quantity_issue,
                 "availability_unknown": offer.stock is None, "action": action}
 
     quantities_by_line = {str(pk): values for pk, values in purchase.lines.values_list("pk", "quantities")} if purchase else {}
@@ -1187,8 +1210,18 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                              if i in basket.picks and line_id and (selected := basket.at(i))
                              and not any(extra.pid == basket.choices[i][0].pid for extra in basket.extras.get(i, []))}
         else:
-            right_substitutes = _test_substitute_options(need, i, "vv", i == len(needs) - 1, right.get("cost"))
-            left_substitutes = _test_substitute_options(need, i, "lenta", current_cost=left.get("cost"))
+            line_quantities = quantities_by_line.get(line_id, {})
+            base_quantity = line_quantities.get(DEMO_BASE)
+            substitute_need = (replace(need, amount=base_quantity[0], unit=base_quantity[1])
+                               if purchase is not None and base_quantity and base_quantity[1] == need.unit else need)
+            quantity_factor = (common_quantity_count(need, common_quantity_basis(need, line_quantities))
+                               if purchase is not None else 1)
+            right_substitutes = _test_substitute_options(
+                substitute_need, i, "vv", i == len(needs) - 1, right.get("cost"), quantity_factor,
+            )
+            left_substitutes = _test_substitute_options(
+                substitute_need, i, "lenta", current_cost=left.get("cost"), quantity_factor=quantity_factor,
+            )
             selected_keys = ((choice_options or {}).get(line_id, {}) if purchase is not None else
                              {store: picks.get(str(position), "") for store, picks in (demo_offer_choices or {}).items()})
         if live_stores is not None:
@@ -1197,8 +1230,10 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 if original == 0:
                     selected_keys[key] = True
                 elif original is not None:
+                    current = basket.at(i)
                     selected_keys[key] = (any(item.pid == original for item in basket.choices[i])
-                                          and not any(item.pid == original for item in basket.extras.get(i, [])))
+                                          and not any(item.pid == original for item in basket.extras.get(i, []))
+                                          and (current is None or current.pid != original))
                 elif basket.errors.get(i) == PIN_UNVERIFIED:
                     selected_keys.pop(key, None)
         left_selected_key = selected_keys.get("lenta", "")
@@ -1235,13 +1270,17 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if live_stores and (state := live_stores[basket_store_key(basket)]["status"]) != "ready":
             return {"selected": 0, "known": 0, "sum": None, "failed": state == "failed",
                     "coverage_label": live_labels[state], "sum_label": "—", "known_label": "Известно цен: 0"}
-        selected_rows = [i for i in range(len(needs)) if i not in basket.errors and basket.all_at(i)]
-        selected = [offer for i in range(len(needs))
-                    for offer in (basket.all_at(i) if i not in basket.errors else basket.extras.get(i, []))]
+        side = "left" if basket.store == LENTA else "right"
+        invalid_rows = {i for i in range(len(needs))
+                        if live_stores is not None
+                        if i not in basket.errors and rows[i][side].get("quantity_issue")}
+        incomplete = set(basket.errors) | invalid_rows
+        selected_rows = [i for i in range(len(needs)) if i not in incomplete and basket.all_at(i)]
+        selected = [offer for i in selected_rows for offer in basket.all_at(i)]
         prices = [offer.cost for offer in selected if offer.cost is not None]
-        failures = sum(i in basket.errors for i in range(len(needs)))
+        failures = len(basket.errors)
         total_failure = bool(needs) and failures == len(needs) and not selected
-        partial_failure = bool(failures and not total_failure)
+        partial_failure = bool(failures or invalid_rows) and not total_failure
         total = rub(sum(prices)) if prices else None
         if total_failure:
             coverage_label, sum_label = "Не удалось проверить", "Сумма неизвестна"
@@ -1293,7 +1332,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             extra_products = [{"label": row["label"], "offer_name": extra["name"],
                                "price": extra["price"], "problem": extra["problem"]}
                               for extra in offer_details.get("extras", []) if extra.get("name")]
-            if not offer_details.get("name"):
+            if not offer_details.get("name") or live_stores is not None and offer_details.get("quantity_issue"):
                 products.extend(extra_products)
                 missing.append({
                     "label": row["label"],
@@ -1354,7 +1393,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             request.session[key] = record
         feedback = request.session.pop(key + ":feedback", {}) if fee_error_side == side else {}
         fees = record.get("fees", [None, None, None]) if record else [None, None, None]
-        included = included_basket(basket)
+        included = included_basket(basket, check_quantity=live_stores is not None)
         priced = replace(included, fees=tuple(fees))
         products_complete = bool(included.selected) and len(included.selected) == len(included.needs) and all(offer.cost is not None for offer in included.selected)
         products_issue = included.issue

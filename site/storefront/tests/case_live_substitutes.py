@@ -301,6 +301,10 @@ class LiveSubstituteTests(TestCase):
                 "line_id": self.line.pk, **fields,
             }, follow=True)
         self.assertEqual(choose(offer_key="12").status_code, 200)
+        page = choose(offer_key="11")
+        self.assertFalse(page.context["rows"][0]["right_demo_selected_key"])
+        self.assertNotContains(page, 'class="undo-substitution-form"')
+        page = choose(offer_key="12")
         page = choose(action="add", offer_key="11")
         self.assertFalse(page.context["rows"][0]["right_demo_selected_key"])
         compare.return_value = Basket("vv", needs, [[third]], errors={0: PIN_UNVERIFIED})

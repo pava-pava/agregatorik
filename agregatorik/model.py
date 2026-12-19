@@ -420,6 +420,7 @@ class Basket:
     fees: tuple[int | None, int | None, int | None] | None = None  # delivery, other charges, minimum
     picks: dict = field(default_factory=dict)
     extras: dict = field(default_factory=dict)
+    originals: dict = field(default_factory=dict)
 
     def at(self, i):
         if i in self.errors:
