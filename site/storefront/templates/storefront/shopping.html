@@ -9,7 +9,7 @@
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
   <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=46">
   <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=2"></script>
-  <script defer src="{% static 'storefront/shopping.js' %}?v=18"></script>
+  <script defer src="{% static 'storefront/shopping.js' %}?v=19"></script>
   <script defer src="{% static 'storefront/live-catalog.js' %}?v=7"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
   <script defer src="{% static 'storefront/signin.js' %}?v=3"></script>
@@ -28,7 +28,7 @@
         {% csrf_token %}
         <input type="hidden" name="purchase_id" value="{{ purchase.pk|default_if_none:'' }}">
         <input type="hidden" name="revision" value="{{ purchase.revision|default_if_none:'' }}">
-        {% for choice in form_catalog_choices %}<input type="hidden" name="catalog_choice" value="{{ choice }}">{% endfor %}
+        {% for choice in form_catalog_choices %}<input type="hidden" data-saved-catalog-choice="{{ choice.value }}" data-saved-catalog-line="{{ choice.line }}">{% endfor %}
         <div class="field-title">
           <label for="text">Что купить?</label>
           <p id="list-hint">По одному продукту на строку, до 15 позиций</p>

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from .stores import LENTA, VV, StoreError
 
 NUM = r"\d+(?:[.,]\d+)?"
+_VV_STORES = (VV, "vv")
 UNITS = r"килограмм(?:а|ов)?|кг|грамм(?:а|ов)?|гр?|миллилитр(?:а|ов)?|мл|литр(?:а|ов)?|л|штук[аи]?|шт|пач(?:ка|ки|ек)|упаков(?:ка|ки|ок)|уп|бутыл(?:ка|ки|ок)"
 AMOUNT = re.compile(rf"(?<![\w.,])({NUM})\s*({UNITS})\b\.?", re.IGNORECASE)
 PACK = re.compile(rf"(?:(\d+)\s*[*хx×]\s*)?({NUM})\s*(кг|мл|шт|гр?|л)\b", re.IGNORECASE)
@@ -436,7 +437,7 @@ class Basket:
     def _priced_rows(self):
         rows = [([chosen] if (chosen := self._raw_at(i)) else []) + self.extras.get(i, [])
                 for i in range(len(self.needs))]
-        if self.store != VV:
+        if self.store not in _VV_STORES:
             return rows
         groups = {}
         for index, row in enumerate(rows):
@@ -458,15 +459,20 @@ class Basket:
         return rows
 
     def at(self, i):
-        row = self._priced_rows()[i]
-        return row[0] if row else None
+        return self._priced_rows()[i][0] if self._raw_at(i) else None
 
     def all_at(self, i):
         return self._priced_rows()[i]
 
+    def extras_at(self, i):
+        if not self.extras.get(i):
+            return []
+        row = self.all_at(i)
+        return row[1:] if self._raw_at(i) else row
+
     @property
     def selected(self):
-        return [item for i in range(len(self.needs)) for item in self.all_at(i)]
+        return [item for row in self._priced_rows() for item in row]
 
     @property
     def subtotal(self):
@@ -486,7 +492,7 @@ class Basket:
         counts = self.quantities
         if any(
             (p.stock is not None and counts[p.pid] > p.stock)
-            or (self.store == VV and counts[p.pid] > 40)
+            or (self.store in _VV_STORES and counts[p.pid] > 40)
             for p in self.selected
         ):
             return "превышено доступное количество"

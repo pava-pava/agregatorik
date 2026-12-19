@@ -3,13 +3,16 @@ const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function harness({savedText = 'Молоко 1 л', savedAddress = 'Тверская, 13'} = {}) {
+function harness({savedText = 'Молоко 1 л', savedAddress = 'Тверская, 13', choices = []} = {}) {
   const handlers = {};
   const list = {value: 'Молоко 1 л'};
   const address = {value: 'Тверская, 13'};
   const lineForm = {addEventListener: (name, callback) => { handlers[name] = callback; }};
   const dialog = {addEventListener() {}};
-  const editor = {dataset: {savedText, savedAddress}, addEventListener() {}};
+  const editor = {
+    dataset: {savedText, savedAddress},
+    addEventListener(name, callback) { if (name === 'formdata') handlers.formdata = callback; },
+  };
   const confirms = [];
   let answer = false;
   const document = {
@@ -22,6 +25,7 @@ function harness({savedText = 'Молоко 1 л', savedAddress = 'Тверск�
       })[id] || null;
     },
     querySelectorAll(selector) {
+      if (selector === '[data-saved-catalog-choice]') return choices;
       return selector === '.line-form' ? [lineForm] : [];
     },
   };
@@ -36,6 +40,22 @@ function harness({savedText = 'Молоко 1 л', savedAddress = 'Тверск�
   });
   return {handlers, list, address, confirms, setAnswer: value => { answer = value; }};
 }
+
+test('a restored catalog choice follows its draft line and never attaches to a new product', () => {
+  const h = harness({choices: [{
+    dataset: {savedCatalogChoice: '0:lenta:live-33', savedCatalogLine: 'Молоко 500 мл'},
+  }]});
+  function selections(text) {
+    h.list.value = text;
+    const formData = new URLSearchParams();
+    h.handlers.formdata({formData});
+    return formData.getAll('catalog_choice');
+  }
+  assert.deepEqual(selections('Молоко 500 мл'), ['0:lenta:live-33']);
+  assert.deepEqual(selections('Сок 500 мл'), []);
+  assert.deepEqual(selections('Сок 500 мл\nМолоко 500 мл'), ['1:lenta:live-33']);
+  assert.deepEqual(selections('Сок 500 мл\nМолоко 500 мл\nМолоко 500 мл'), []);
+});
 
 test('individual line save is cancelled when the bulk editor has an unsaved draft', () => {
   const h = harness();

@@ -266,15 +266,19 @@ def sync_lines(purchase, *, retain_all_choices=False):
     return result
 
 
-def save_catalog_choices(values, purchase, lines):
+def _catalog_selections(values, lines):
     for value in values[:30]:
-        position, separator, selection = value.partition(":")
+        position, _, selection = value.partition(":")
         store, _, key = selection.partition(":")
-        if not separator or not position.isascii() or not position.isdecimal() or len(position) > 2:
+        if not re.fullmatch(r"[0-9]{1,2}", position) or not store or not key:
             continue
         index = int(position)
-        if index >= len(lines):
-            continue
+        if index < len(lines):
+            yield index, store, key
+
+
+def save_catalog_choices(values, purchase, lines):
+    for index, store, key in _catalog_selections(values, lines):
         if store in PurchaseOfferChoice.LIVE_STORES and re.fullmatch(r"live-[1-9][0-9]{0,17}", key):
             store = PurchaseOfferChoice.LIVE_STORES[store]
         elif catalog_offer(store, key, lines[index].text) is None:
@@ -394,11 +398,11 @@ def home(request):
     address_form_label = "Дом"
     address_form_new = ""
     form_catalog_choices = []
-    if request.method == "GET" and "site_address_form" in request.session:
-        draft = request.session["site_address_form"]
-        if (isinstance(draft, dict) and purchase is not None
-                and str(purchase.pk) == str(draft.get("purchase_id"))):
-            request.session.pop("site_address_form", None)
+    draft_id = request.GET.get("address_draft", "")
+    if request.method == "GET" and purchase and re.fullmatch("[0-9a-f]{32}", draft_id):
+        key = f"address_draft:{current_owner}:{purchase.pk}:{draft_id}"
+        draft = cache.get(key)
+        if draft and cache.delete(key):
             if purchase.revision != draft.get("revision"):
                 conflict = PurchaseConflict.objects.create(
                     purchase=purchase, address=draft.get("address", ""), text=draft.get("text", ""),
@@ -412,6 +416,7 @@ def home(request):
             address_form_new = draft.get("new", "")
             form_catalog_choices = draft.get("catalog_choices", [])
     primary_address = account.primary_address if account else request.session.get("site_primary_address", "")
+    address_draft = False
     if request.method == "POST":
         action = request.POST.get("intent", "")
         selected_address = request.POST.get("select_address", "")
@@ -469,29 +474,35 @@ def home(request):
                 address_book_changed = True
             if address_book_changed and not save_address_book(request, account, address_book, primary_address):
                 address_book_error = "Адресная книга изменилась в другой вкладке. Проверьте её и повторите действие."
-            if action != "set_primary" and current_address:
+            address_draft = bool(address_book_error) or action in ("set_primary", "rename_address", "delete_address")
+            purchase_id = request.POST.get("purchase_id", "")
+            if address_draft and not purchase_id:
+                # The first draft has no ID yet. Return it to the submitting tab
+                # directly, even if another tab has since saved a purchase.
+                purchase = None
                 form_text, form_address = text, current_address
-            if address_book_error:
-                request.session["site_address_form"] = {
-                    "purchase_id": request.POST.get("purchase_id", ""),
-                    "revision": int(request.POST["revision"]) if request.POST.get("revision", "").isdecimal() else None,
+                if address_book_error:
+                    address_form_label = request.POST.get("label", "Дом")
+                    address_form_new = request.POST.get("new_address", "")
+                form_catalog_choices = request.POST.getlist("catalog_choice")[:30]
+            elif address_draft:
+                if not re.fullmatch("[0-9]{1,18}", purchase_id):
+                    raise Http404
+                try:
+                    revision = int(request.POST.get("revision", ""))
+                except ValueError:
+                    revision = None
+                # Each redirect consumes its own copy, even for two tabs on the same purchase.
+                draft_id = uuid.uuid4().hex
+                cache.set(f"address_draft:{current_owner}:{purchase_id}:{draft_id}", {
+                    "revision": revision,
                     "text": text, "address": current_address, "error": address_book_error,
-                    "label": request.POST.get("label", "Дом"),
-                    "new": request.POST.get("new_address", ""),
-                    "catalog_choices": request.POST.getlist("catalog_choice"),
-                }
-                purchase_id = request.POST.get("purchase_id", "")
-                return redirect(f"{reverse('home')}?purchase_id={purchase_id}" if purchase_id.isdecimal() else reverse("home"))
-            if action in ("set_primary", "rename_address", "delete_address"):
-                request.session["site_address_form"] = {
-                    "purchase_id": request.POST.get("purchase_id", ""),
-                    "revision": int(request.POST["revision"]) if request.POST.get("revision", "").isdecimal() else None,
-                    "text": text, "address": current_address, "error": "",
-                    "label": "Дом", "new": "",
-                    "catalog_choices": request.POST.getlist("catalog_choice"),
-                }
-                purchase_id = request.POST.get("purchase_id", "")
-                return redirect(f"{reverse('home')}?purchase_id={purchase_id}" if purchase_id.isdecimal() else reverse("home"))
+                    "label": request.POST.get("label", "Дом") if address_book_error else "Дом",
+                    "new": request.POST.get("new_address", "") if address_book_error else "",
+                    "catalog_choices": request.POST.getlist("catalog_choice")[:30],
+                }, timeout=300)
+                return redirect(f"{reverse('home')}?purchase_id={purchase_id}&address_draft={draft_id}")
+    if request.method == "POST" and not address_draft:
         posted_id = request.POST.get("purchase_id", "")
         if action in ("resolve_conflict", "discard_conflict"):
             if not posted_id.isdecimal():
@@ -650,6 +661,12 @@ def home(request):
     if saved_address and (not address_label or address_label.casefold() == "адрес"):
         address_label = effective_address
     address_label = address_label or "Адрес"
+    if form_catalog_choices:
+        entries = split_list(form_text)
+        form_catalog_choices = [
+            {"value": f"{index}:{store}:{key}", "line": entries[index]}
+            for index, store, key in _catalog_selections(form_catalog_choices, entries)
+        ]
     return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": effective_address, "form_catalog_choices": form_catalog_choices, "header_address_label": address_label, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new, "store_catalogs": store_catalogs(), "catalog_categories": CATEGORIES})
 
 
@@ -969,7 +986,8 @@ def refresh_live_comparison(request, purchase_id):
                     except (StoreError, ValueError):
                         current = None
                     if not current or current.pid != extra.pid:
-                        current = replace(extra, cost=None)
+                        # A stale promotion must not turn a failed lookup into a known price.
+                        current = replace(extra, cost=None, promotion="", promo_unit_cost=None)
                     basket.extras.setdefault(index, []).append(current)
     except (ValueError, StoreError):
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
@@ -1235,11 +1253,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         left, right = details(lenta, i), details(vv, i)
         if live_stores:
             for basket, card in ((lenta, left), (vv, right)):
-                extras = [details(basket, i, item) for item in basket.extras.get(i, [])]
+                extras = [details(basket, i, item) for item in basket.extras_at(i)]
                 card["extras"] = extras
                 if any(item.get("unresolved") for item in extras):
                     card["unresolved"] = True
-                if any(item.get("quantity_issue") or item.get("stock_shortage") for item in extras):
+                card["primary_quantity_issue"] = card.get("quantity_issue", False)
+                if any(item.get("quantity_issue") for item in extras):
                     card["quantity_issue"] = True
         line_id = line_ids[i] if line_ids and i < len(line_ids) else ""
         options = (alternative_rows or {}).get((i, "vv"))
@@ -1395,31 +1414,31 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "line_id": line_id,
                 "substitute_signature": fee_reviews[side]["signature"],
             }
-            extra_products = [{"label": row["label"], "offer_name": extra["name"],
-                               "price": extra["price"], "problem": extra["problem"]}
-                              for extra in offer_details.get("extras", []) if extra.get("name")]
-            if not offer_details.get("name") or live_stores is not None and offer_details.get("quantity_issue"):
-                products.extend(extra_products)
+            if not offer_details.get("name") or offer_details.get("primary_quantity_issue"):
                 missing.append({
                     "label": row["label"],
                     "reason": ("Убрано из этой корзины" if offer_details.get("removed")
                                else offer_details.get("problem") or "Предложение не найдено"),
                     "recover": offer_details.get("recover", False),
-                    **{**picker, "selected_key": picker["selected_key"]},
+                    **picker,
                 })
-                continue
-            problem = offer_details.get("problem", "")
-            if problem == "Цена не подтверждена":
-                problem = ""
-            selected_option = _test_substitute(needs[position], selected_key, position, store) if selected_key and live_stores is None else None
-            products.append({
-                "label": row["label"],
-                "offer_name": offer_details.get("name") if live_stores is not None else selected_option["name"] if selected_option else "",
-                "price": offer_details.get("price"),
-                "problem": problem,
-                **picker,
-            })
-            products.extend(extra_products)
+            else:
+                problem = offer_details.get("problem", "")
+                selected_option = _test_substitute(needs[position], selected_key, position, store) if selected_key and live_stores is None else None
+                products.append({
+                    "label": row["label"],
+                    "offer_name": offer_details.get("name") if live_stores is not None else selected_option["name"] if selected_option else "",
+                    "price": offer_details.get("price"),
+                    "problem": "" if problem == "Цена не подтверждена" else problem,
+                    **picker,
+                })
+            for extra in offer_details.get("extras", []):
+                if not extra.get("name"):
+                    continue
+                if extra["quantity_issue"]:
+                    missing.append({"label": extra["name"], "reason": extra["problem"]})
+                else:
+                    products.append({"label": row["label"], "offer_name": extra["name"], "price": extra["price"]})
         return {
             "store": store,
             "side": side,
@@ -1628,6 +1647,7 @@ def change_line(request, purchase_id, line_id):
                     else:
                         if line.text != submitted:
                             line.quantities = {}
+                            PurchaseOfferChoice.objects.filter(line=line).delete()
                         line.text = submitted
                         line.save(update_fields=["text", "quantities"])
                     purchase.refresh_from_db()

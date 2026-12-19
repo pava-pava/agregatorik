@@ -134,6 +134,23 @@ class ModelTests(unittest.TestCase):
         self.assertEqual([item.cost for item in basket.selected], [8400, 8400])
         self.assertFalse(basket.issue)
 
+    def test_vv_alias_reprices_promotion_and_at_never_returns_extra(self):
+        row = dict(
+            VROW, id=70502, name="Творог 5%", unit="кг",
+            price={"current": 280, "old": 320, "discount_info": "При покупке от 600 г"},
+        )
+        first = offer(VV, Need("творог", 300, "г"), row)
+        second = offer(VV, Need("творог", 300, "г"), row)
+        basket = Basket("vv", [Need("молоко", 1, "уп")], [[]], extras={0: [second]})
+        self.assertIsNone(basket.at(0))
+        basket = Basket("vv", [Need("творог", 300, "г"), Need("творог", 300, "г")],
+                        [[first], [first]], fees=(10000, 1000, 0))
+        self.assertEqual((basket.subtotal, basket.total), (16800, 27800))
+        milk = offer(VV, Need("молоко", 1, "уп"), dict(VROW, id=900, name="Молоко 1 л", price={"current": 50}))
+        extras = Basket("vv", [Need("молоко", 1, "уп"), Need("молоко", 1, "уп")],
+                        [[milk], [milk]], extras={0: [first], 1: [second]})
+        self.assertEqual([item.cost for i in range(2) for item in extras.extras_at(i)], [8400, 8400])
+
     def test_package_promotion_and_unknown_requirements(self):
         row = dict(VROW, price={"current": 65, "old": 77, "discount_info": "При покупке от 2 шт только онлайн"})
         self.assertIsNone(offer(VV, Need("молоко", 1, "уп"), row).cost)

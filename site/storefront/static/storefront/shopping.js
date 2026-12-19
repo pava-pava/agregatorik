@@ -14,7 +14,10 @@ const demoResults = Object.fromEntries(catalogStores.map((section) => [section.d
   })),
 }]));
 const purchaseEditor = document.getElementById("purchase-editor");
-const catalogChoices = [];
+const catalogChoices = [...document.querySelectorAll("[data-saved-catalog-choice]")].map(input => {
+  const [index, store, key] = input.dataset.savedCatalogChoice.split(":");
+  return {index: Number(index), line: input.dataset.savedCatalogLine, store, key};
+});
 let catalogCategory = "all";
 let catalogRequest = 0;
 const searchText = (value) => value.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim();

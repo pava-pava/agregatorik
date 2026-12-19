@@ -80,10 +80,10 @@ class GuestPurchaseTests(TestCase):
         self.assertContains(comparison, 'class="brand-home" href="/"')
         purchase.refresh_from_db()
         old_revision, old_text, old_address = purchase.revision, purchase.text, purchase.address
-        action({'set_primary': 'Ленина, 2', 'address': 'Мира, 1', 'text': 'черновой список'})
+        response = action({'set_primary': 'Ленина, 2', 'address': 'Мира, 1', 'text': 'черновой список'})
         purchase.refresh_from_db()
         self.assertEqual((purchase.revision, purchase.text, purchase.address), (old_revision, old_text, old_address))
-        page = client.get('/')
+        page = client.get(response['Location'])
         self.assertContains(page, 'черновой список')
         self.assertContains(page, 'Основной')
         self.assertContains(page, 'Москва · Дом')
@@ -93,6 +93,40 @@ class GuestPurchaseTests(TestCase):
         self.assertContains(page, 'Москва · Работа')
         other = Client().get('/')
         self.assertNotContains(other, 'Мира, 1')
+
+    def test_invalid_address_keeps_each_unsaved_tab_separate(self):
+        client = Client()
+        client.get('/')
+
+        def submit(text):
+            return client.post('/', {
+                'intent': 'save_address', 'text': text, 'address': 'Арбат, 1',
+                'purchase_id': '', 'revision': '', 'new_address': '',
+            })
+
+        first = submit('Молоко 1 л')
+        second = submit('Сок 500 мл')
+        for response, text in [(first, 'Молоко 1 л'), (second, 'Сок 500 мл')]:
+            page = client.get(response['Location']) if response.status_code == 302 else response
+            self.assertContains(page, 'Укажите улицу и дом')
+            self.assertEqual(page.context['form_text'], text)
+            self.assertEqual(page.context['form_address'], 'Арбат, 1')
+            self.assertIsNone(page.context['purchase'])
+        self.assertFalse(Purchase.objects.exists())
+
+    def test_address_redirects_return_their_own_drafts_for_the_same_purchase(self):
+        client = Client()
+        post_home(client, 'Арбат, 1', 'Хлеб')
+        purchase = Purchase.objects.get()
+        data = {'purchase_id': purchase.pk, 'revision': purchase.revision,
+                'address': purchase.address, 'intent': 'save_address', 'new_address': ''}
+        first = client.post('/', {**data, 'text': 'Творог 300 г'})
+        second = client.post('/', {**data, 'text': 'Сок 500 мл'})
+        for response, text in [(second, 'Сок 500 мл'), (first, 'Творог 300 г')]:
+            page = client.get(response['Location'])
+            self.assertContains(page, 'Укажите улицу и дом')
+            self.assertEqual(page.context['form_text'], text)
+        self.assertEqual(client.get('/').context['form_text'], 'Хлеб')
 
     def test_address_book_rejects_empty_and_duplicate_without_creating_purchase(self):
         client = Client()
@@ -120,7 +154,7 @@ class GuestPurchaseTests(TestCase):
         data = {'purchase_id': purchase.pk, 'revision': purchase.revision, 'address': purchase.address, 'text': 'несохранённый список'}
         response = client.post('/', {**data, 'rename_address': 'Мира, 1', 'rename_label_Мира, 1': 'Квартира'})
         self.assertEqual(response.status_code, 302)
-        page = client.get('/')
+        page = client.get(response['Location'])
         self.assertContains(page, 'Москва · Квартира')
         self.assertContains(page, 'несохранённый список')
         self.assertEqual(client.session['site_addresses'][0]['label'], 'Квартира')
@@ -130,7 +164,7 @@ class GuestPurchaseTests(TestCase):
         response = client.post('/', {**data, 'text': 'текущий черновик', 'delete_address': 'Мира, 1'})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(client.session.get('site_primary_address'), '')
-        page = client.get('/')
+        page = client.get(response['Location'])
         self.assertContains(page, 'Москва · Адрес')
         self.assertContains(page, 'текущий черновик')
         self.assertEqual([item['address'] for item in client.session['site_addresses']], ['Ленина, 2'])
@@ -169,7 +203,8 @@ class GuestPurchaseTests(TestCase):
         page = client.get(response['Location'])
         self.assertEqual(page.context['purchase'].pk, original.pk)
         self.assertContains(page, 'Молоко 930 мл')
-        self.assertContains(page, 'name="catalog_choice" value="0:vv:catalog-milk-930"')
+        self.assertContains(page, 'data-saved-catalog-choice="0:vv:catalog-milk-930"')
+        self.assertContains(page, 'data-saved-catalog-line="Молоко 930 мл"')
 
         client.post('/', {
             'purchase_id': original.pk, 'revision': original.revision,
@@ -1041,6 +1076,20 @@ class LineEditingTests(TestCase):
         self.purchase.refresh_from_db()
         self.assertEqual(self.purchase.text, 'молоко 3 л')
         self.assertEqual(self.purchase.lines.get().pk, self.second.pk)
+
+    def test_editing_one_line_drops_only_its_offer_choices(self):
+        first_choice = PurchaseOfferChoice.objects.create(
+            line=self.first, store="lv-vv", offer_key="live-1", revision=self.purchase.revision,
+        )
+        PurchaseOfferChoice.objects.create(
+            line=self.second, store="lv-vv", offer_key="live-2", revision=self.purchase.revision,
+        )
+        self.client.post(self.url(self.second), {
+            "snapshot": self.snapshot(), "revision": self.purchase.revision,
+            "line_text": "сок 2 л", "action": "save",
+        })
+        self.assertFalse(PurchaseOfferChoice.objects.filter(line=self.second).exists())
+        self.assertTrue(PurchaseOfferChoice.objects.filter(pk=first_choice.pk).exists())
 
     def test_comparison_edits_uuid_line_and_returns_to_same_comparison_anchor(self):
         comparison_url = f'/purchases/{self.purchase.pk}/comparison/'

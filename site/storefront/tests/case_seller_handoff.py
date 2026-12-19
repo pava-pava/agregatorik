@@ -67,6 +67,30 @@ class SellerHandoffTests(TestCase):
         self.assertContains(self.confirm(token), self.share.return_value)
         self.share.assert_called_once()
 
+    def test_unchanged_combined_discount_keeps_delivery_fees(self):
+        self.client.post("/", {
+            "purchase_id": self.purchase.pk, "revision": self.revision,
+            "text": "Творог 300 г\nТворог 300 г", "address": self.purchase.address,
+        })
+        self.purchase.refresh_from_db()
+        self.revision = str(self.purchase.revision)
+        article = {
+            "id": 70502, "name": "Творог", "unit": "кг",
+            "price": {"current": 280, "currency": "RUB", "discount_info": "При покупке от 600 г"},
+        }
+        self.details.return_value = article
+        with patch("agregatorik.stores.Client.call", return_value={"items": [article], "products": []}):
+            self.client.post(self.base + "live/refresh/", {"store": "vv", "revision": self.revision})
+        page = self.client.get(self.base + "?live=1")
+        self.assertEqual(page.context["vv"]["sum"], "168 ₽")
+        self.client.post(self.base + "fees/", {
+            "store": "vv", "revision": self.revision, "live": "1", "fee": ["100", "10", "0"],
+            "signature": page.context["basket_reviews"][1]["fees"]["signature"],
+        })
+        review = self.review()
+        self.assertContains(review, "278 ₽")
+        self.assertNotContains(review, "Было:")
+
     def test_foreign_and_stale_review_do_not_share(self):
         token = self.review().context["review"]["id"]
         other = Client()

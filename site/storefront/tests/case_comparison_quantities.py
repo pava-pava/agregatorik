@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.test import Client, TestCase
 
 from agregatorik.model import Basket, Offer, parse
+from agregatorik.stores import StoreError
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from storefront.services.quantities import included_basket
 from storefront.services.store_searches import read_store_search
@@ -966,3 +967,31 @@ class ComparisonQuantityTests(TestCase):
         self.assertIn("Подобрано 0 из 2", page.context["vv"]["coverage_label"])
         self.assertNotContains(page, "Все позиции списка подобраны")
         self.assertIsNone(page.context["vv"]["sum"])
+        review = page.context["basket_reviews"][1]
+        self.assertEqual([p["offer_name"] for p in review["products"]], ["Молоко", "Молоко"])
+        self.assertEqual([(p["label"], p["reason"]) for p in review["missing"]],
+                         [("Кефир 900 г", "Недостаточно товара")] * 2)
+
+    def test_extra_promotion_is_not_a_confirmed_price_after_lookup_failure(self):
+        needs = parse(self.purchase.text)
+        milk = Offer(11, "Молоко 1 л", 1, 20000, 1000, "мл", None)
+        kefir = Offer(12, "Кефир 1 л", 1, 6000, 1000, "мл", None,
+                      promotion="При покупке от 1 шт", promo_unit_cost=6000)
+        self.search.side_effect = [
+            Basket("vv", needs, [[milk, kefir]]),
+            Basket("vv", needs, [[milk]]),
+            StoreError("нет ответа"),
+        ]
+        self.refresh("vv")
+        page = self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.purchase.revision,
+            "request_id": self.snapshot("vv").ticket.request_id,
+            "line_id": self.line.pk, "action": "add", "offer_key": kefir.pid,
+        }, follow=True)
+        self.assertEqual(page.context["vv"]["sum"], "260 ₽")
+        self.assertEqual(len(page.context["basket_reviews"][1]["products"]), 2)
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        self.assertEqual(page.context["vv"]["sum"], "200 ₽")
+        self.assertEqual(page.context["vv"]["known"], 1)
+        self.assertContains(page, "Цена не подтверждена")
