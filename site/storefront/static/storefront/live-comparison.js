@@ -134,6 +134,7 @@
     const group = form.closest(".product-group") || (lineId && document.getElementById(`product-${lineId}`)?.closest(".product-group"));
     if (!group) return;
     event.preventDefault();
+    const restoreSubstituteFocus = analog && form.contains(document.activeElement);
     const heading = group.querySelector(".product-heading th");
     const store = form.elements.store.value;
     const cell = store === "all" ? heading : columns(group, store)[0];
@@ -205,7 +206,9 @@
       if (refreshAll) refreshAll.disabled = inFlight.size > 0;
       form.removeAttribute("aria-busy");
       locked.forEach(control => { if (control.isConnected) control.disabled = false; });
-      if (focused && (document.activeElement === document.body || document.activeElement === document.documentElement
+      if (restoreSubstituteFocus) {
+        cell.querySelector("[data-substitute-open]")?.focus({preventScroll: true});
+      } else if (focused && (document.activeElement === document.body || document.activeElement === document.documentElement
           || document.activeElement === focused)) {
         const candidates = [...cell.querySelectorAll("form.quantity-form, form.quantity-restore")]
           .filter(candidate => candidate.elements.store?.value === store);
