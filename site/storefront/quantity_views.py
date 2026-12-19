@@ -38,10 +38,17 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
 
     updated_slots = []
     target = replace(needs[position], amount=amount, unit=unit)
-    store_quantities = {
-        undo_target_key(store): [target.amount, target.unit]
-        for store in _STORES if line.quantities.get(f"original:{store}")
-    }
+    store_quantities = {}
+    for store in _STORES:
+        if not line.quantities.get(f"original:{store}"):
+            continue
+        store_quantities[undo_target_key(store)] = [target.amount, target.unit]
+        pin_target = line.quantities.get(pin_target_key(store))
+        if pin_target and pin_target[1] == "уп":
+            count = common_quantity_count(target, common_quantity_basis(target, line.quantities))
+            store_target = [count, "уп"] if target.unit in ("г", "мл", "шт") else [target.amount, target.unit]
+            store_quantities[pin_target_key(store)] = store_target
+            store_quantities[_STORES[store]] = store_target
     if live:
         for store in _STORES:
             snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
@@ -56,6 +63,8 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
                 count = common_quantity_count(target, basis)
                 store_target = replace(target, amount=count, unit="уп")
                 store_quantities[_STORES[store]] = [count, "уп"]
+                if line.quantities.get(pin_target_key(store)):
+                    store_quantities[pin_target_key(store)] = [count, "уп"]
             custom = {"pinned": {0: chosen.pid}} if chosen else {}
             if position in basket.errors and basket.choices[position]:
                 basket.needs[position] = store_target

@@ -122,12 +122,14 @@ def parse_quantity(value, unit):
 
 def effective_needs(text, lines, store):
     needs = parse(text)
+    live_store = store.removeprefix("lv-")
+    has_live_target = live_store in ("lenta", "vv") and store == "lv-" + live_store
     lines = list(lines)
     if [line.text for line in lines] != split_list(text):
         return needs
     for index, line in enumerate(lines):
         quantity = line.quantities.get(store)
-        fallback = line.quantities.get(pin_target_key("lenta" if store == "lv-lenta" else "vv"))
+        fallback = line.quantities.get(pin_target_key(live_store)) if has_live_target else None
         if quantity:
             amount, unit = quantity
             needs[index] = replace(needs[index], amount=amount, unit=unit)

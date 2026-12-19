@@ -19,6 +19,15 @@ let catalogCategory = "all";
 let catalogRequest = 0;
 const searchText = (value) => value.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim();
 const listLines = () => list.value.split(/[\n;]+|(?<!\d),|,(?!\d)/).map((line) => line.trim()).filter(Boolean);
+const address = document.getElementById("address");
+const savedEditorValues = {text: list?.value, address: address?.value};
+
+document.querySelectorAll(".line-form").forEach((form) => form.addEventListener("submit", (event) => {
+  if ((list?.value !== savedEditorValues.text || address?.value !== savedEditorValues.address)
+      && !window.confirm("В общем редакторе есть несохранённые изменения списка или адреса. Они будут потеряны при сохранении позиции. Продолжить?")) {
+    event.preventDefault();
+  }
+}));
 
 document.getElementById("address-book-button")?.addEventListener("click", () => addressDialog?.showModal());
 document.getElementById("address-book-open")?.addEventListener("click", (event) => { if (addressDialog?.showModal) { event.preventDefault(); addressDialog.showModal(); } });

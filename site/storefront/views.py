@@ -25,7 +25,7 @@ from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, Purc
 from .services.live_search import (
     PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
 )
-from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, extra_need, included_basket, pin_target_key, quantity_control, quantity_increment, removal_key, stored_extras
+from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, extra_need, included_basket, pin_target_key, quantity_control, quantity_increment, removal_key, stored_extras, undo_target_key
 from .services.store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search,
     read_store_search, read_store_search_status,
@@ -974,7 +974,8 @@ def search_live_analog(request, purchase_id):
     if store not in ("lenta", "vv") or request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
     snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
-    line_ids = [str(line.pk) for line in purchase.lines.all()]
+    lines = list(purchase.lines.all())
+    line_ids = [str(line.pk) for line in lines]
     line_id = request.POST.get("line_id", "")
     if not snapshot or str(snapshot.ticket.request_id) != request.POST.get("request_id") or line_id not in line_ids:
         return HttpResponse(status=409)
@@ -989,7 +990,13 @@ def search_live_analog(request, purchase_id):
     address = purchase.address
     if store == "lenta" and not re.search(r"\bмосква\b", address, re.I):
         address = f"Москва, {address}"
-    need = replace(snapshot.basket.needs[index], query=query)
+    need = snapshot.basket.needs[index]
+    line = lines[index]
+    saved_target = line.quantities.get(undo_target_key(store))
+    if line.quantities.get(f"original:{store}") and saved_target:
+        canonical = parse(purchase.text)[index]
+        need = replace(canonical, amount=saved_target[0], unit=saved_target[1])
+    need = replace(need, query=query)
     try:
         seller = LENTA if store == "lenta" else VV
         lookup = {"address": address if store == "lenta" else None, "include_images": store == "vv"}

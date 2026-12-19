@@ -155,6 +155,55 @@ class ComparisonQuantityTests(TestCase):
         self.assertEqual((basket.at(0).pid, basket.at(0).count, basket.needs[0].amount), (11, 2, 2000))
         self.assertFalse(included_basket(basket, check_quantity=True).issue)
 
+    def test_selected_alternative_quantity_survives_two_common_changes_around_store_failure(self):
+        from math import ceil
+        from agregatorik.stores import StoreError
+
+        milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 40)
+        kefir = Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)
+        requested = []
+
+        def market(text, store, address, *, needs=None, pinned=None):
+            needs = parse(text) if needs is None else needs
+            requested.append((store, needs[0].amount, needs[0].unit, (pinned or {}).get(0)))
+            selected = (pinned or {}).get(0)
+            need = needs[0]
+            if selected == 42:
+                count = need.amount if need.unit == "уп" else ceil(need.amount / 900)
+                item = Offer(42, kefir.name, count, count * 9000, count * 900, "г", 40)
+                return Basket(store, needs, [[item]])
+            if selected == 11:
+                count = need.amount if need.unit == "уп" else ceil(need.amount / 1000)
+                item = Offer(11, milk.name, count, count * 10000, count * 1000, "мл", 40)
+                return Basket(store, needs, [[item]])
+            return Basket(store, needs, [[milk, kefir]])
+
+        self.search.side_effect = self.single.side_effect = market
+        self.refresh("lenta")
+        self.refresh("vv")
+        ticket = self.snapshot("lenta").ticket
+        self.client.post(self.base + "live/choose/", {
+            "store": "lenta", "revision": self.purchase.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": "42",
+        })
+        self.assertEqual(self.edit("all", "2").status_code, 200)
+        self.purchase.refresh_from_db()
+
+        def fail(*args, **kwargs):
+            raise StoreError("temporary failure")
+        self.search.side_effect = fail
+        self.assertEqual(self.refresh("lenta").status_code, 302)
+        self.assertEqual(self.edit("all", "3").status_code, 200)
+        self.purchase.refresh_from_db()
+
+        self.search.side_effect = market
+        self.assertEqual(self.refresh("lenta").status_code, 302)
+        basket = self.snapshot("lenta").basket
+        self.line.refresh_from_db()
+        self.assertEqual((basket.at(0).pid, basket.at(0).count, basket.at(0).cost), (42, 3, 27000),
+                         f"needs={requested}; quantities={self.line.quantities}")
+        self.assertFalse(included_basket(basket, check_quantity=True).issue)
+
     def test_test_comparison_quantity_updates_live_undo_target(self):
         self.refresh("lenta")
         self.refresh("vv")
@@ -217,6 +266,15 @@ class ComparisonQuantityTests(TestCase):
         self.assertContains(response, "300 ₽")
         response = self.edit("all", "2", live=False)
         self.assertContains(response, "200 ₽")
+
+    def test_demo_comparison_ignores_live_weighted_quantity_pin(self):
+        self.line.quantities = {"pin-target:vv": [500, "г"]}
+        self.line.save(update_fields=["quantities"])
+
+        page = self.client.get(self.base)
+
+        self.assertEqual(page.context["rows"][0]["left"]["quantity_control"]["value"], "1")
+        self.assertEqual(page.context["rows"][0]["left"]["price"], "100 ₽")
 
     def test_demo_substitute_cost_scales_with_the_saved_common_quantity(self):
         PurchaseOfferChoice.objects.create(

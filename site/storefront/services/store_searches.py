@@ -308,6 +308,14 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     line = lines[position]
     original_key = f"original:{store}"
     original_id = line.quantities.get(original_key)
+    need = basket.needs[position]
+    if original_id not in (None, 0) and not recovering:
+        saved_target = line.quantities.get(undo_target_key(store))
+        base = parse(slot.purchase.text)[position]
+        if saved_target:
+            need = replace(base, amount=saved_target[0], unit=saved_target[1])
+        else:
+            need = base
     if product_id is None and original_id == 0:
         payload = slot.last_success_payload
         extras = basket.extras.get(position, [])
@@ -429,7 +437,12 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     base_needs = parse(slot.purchase.text)
     if undo or restore_original:
         basket.needs[position] = target
-    need = basket.needs[position]
+    elif chosen.unit != need.unit and (need.unit != "уп" or chosen.weighted):
+        target = extra_need(need, chosen)
+        basket.needs[position] = target
+    else:
+        target = need
+        basket.needs[position] = need
     update = _encode_basket(basket, base_needs)
     with transaction.atomic():
         ticket = uuid.uuid4()
@@ -448,16 +461,17 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         elif original_id is None and not recovering:
             line.quantities[original_key] = initial_id
             line.quantities[undo_target_key(store)] = [need.amount, need.unit]
-        # An alternative changes the article, not the requested quantity. Only
-        # incompatible sale units need an independent fallback for exact recheck.
+        # Retain the canonical request separately; the selected article can need
+        # a package-count target for its own quantity checks.
         if undo or restore_original:
             line.quantities.pop(pin_target_key(store), None)
         elif chosen.unit != need.unit and (need.unit != "уп" or chosen.weighted):
-            target = extra_need(need, chosen)
             line.quantities[pin_target_key(store)] = [target.amount, target.unit]
             line.quantities[quantity_key] = [target.amount, target.unit]
         else:
             line.quantities.pop(pin_target_key(store), None)
+            if original_id not in (None, 0) and not recovering:
+                line.quantities[quantity_key] = [need.amount, need.unit]
         line.save(update_fields=["quantities"])
         PurchaseOfferChoice.objects.update_or_create(
             line=line, store=quantity_key,
