@@ -293,7 +293,7 @@ class ComparisonQuantityTests(TestCase):
 
     def test_common_plus_accepts_selected_product_with_different_unit(self):
         needs = parse(self.purchase.text)
-        milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
+        milk = Offer(11, "Молоко 500 мл", 2, 10000, 1000, "мл", 5)
         kefir = Offer(42, "Кефир 900 г", 1, 9000, 900, "г", 40)
         self.search.side_effect = lambda text, store, address, **kwargs: Basket(
             store, needs, [[milk, kefir]] if store == "vv" else [[milk]],
@@ -313,7 +313,7 @@ class ComparisonQuantityTests(TestCase):
                 offer = Offer(42, "Кефир 900 г", 2, 18000, 1800, "г", 40)
             else:
                 self.assertEqual((need.amount, need.unit), (2000, "мл"))
-                offer = Offer(11, "Молоко 1 л", 2, 20000, 2000, "мл", 5)
+                offer = Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)
             self.assertEqual(pinned[0], offer.pid)
             return Basket(store, needs, [[offer]])
 
@@ -323,8 +323,9 @@ class ComparisonQuantityTests(TestCase):
             "revision": self.purchase.revision, "live": "1",
         }, follow=True)
         self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["rows"][0]["right"]["quantity_issue"])
         self.assertEqual(self.snapshot("vv").basket.quantities, {42: 2})
-        self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 2})
+        self.assertEqual(self.snapshot("lenta").basket.quantities, {11: 4})
         self.line.refresh_from_db()
         self.assertEqual(self.line.quantities.get("lv-vv"), [2, "уп"])
 
@@ -334,17 +335,18 @@ class ComparisonQuantityTests(TestCase):
             needs = parse(text) if needs is None else needs
             if store == "vv":
                 self.assertEqual((needs[0].amount, needs[0].unit), (2, "уп"))
-                return Basket(store, needs, [[scaled_kefir, milk]])
+                return Basket(store, needs, [[scaled_kefir, Offer(11, "Молоко 500 мл", 2, 10000, 1000, "мл", 5)]])
             return Basket(store, needs, [[milk]])
 
         self.search.side_effect = refreshed
         self.assertEqual(self.refresh("vv").status_code, 302)
+        self.assertFalse(self.client.get(self.base + "?live=1").context["rows"][0]["right"]["quantity_issue"])
         ticket = self.snapshot("vv").ticket
 
         def restore(text, store, address, *, needs, pinned):
             self.assertEqual((needs[0].amount, needs[0].unit), (2000, "мл"))
             self.assertEqual(pinned[0], milk.pid)
-            return Basket(store, needs, [[Offer(11, "Молоко 1 л", 2, 20000, 2000, "мл", 5)]])
+            return Basket(store, needs, [[Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)]])
 
         with patch("storefront.services.store_searches.search_live_comparison", side_effect=restore):
             undo = self.client.post(self.base + "live/choose/", {
@@ -352,7 +354,19 @@ class ComparisonQuantityTests(TestCase):
                 "line_id": self.line.pk, "action": "undo",
             })
         self.assertEqual(undo.status_code, 302)
-        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 2})
+        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 4})
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantities.get("lv-vv"), [2000, "мл"])
+
+        self.purchase.refresh_from_db()
+        self.search.side_effect = lambda text, store, address, *, needs, pinned: Basket(
+            store, needs, [[Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)]],
+        )
+        self.assertEqual(self.refresh("vv").status_code, 302)
+        basket = self.snapshot("vv").basket
+        self.assertEqual(basket.quantities, {11: 4})
+        self.assertFalse(included_basket(basket, check_quantity=True).issue)
+        self.assertFalse(self.client.get(self.base + "?live=1").context["rows"][0]["right"]["quantity_issue"])
 
     def test_undo_after_shared_decrease_reprices_original_to_new_need(self):
         from storefront.services.quantities import COMMON_BASE

@@ -1353,6 +1353,29 @@ class TestOfferChoiceTests(TestCase):
         applied = self.client.get(response['Location']).context['rows'][0]['right']['price']
         self.assertEqual(applied, preview)
 
+    def test_egg_substitute_preview_matches_after_shared_quantity_eleven(self):
+        post_home(self.client, 'Тверская 13', 'Яйца 10 шт')
+        self.purchase.refresh_from_db()
+        line = self.purchase.lines.get()
+        quantity_url = f'/purchases/{self.purchase.pk}/lines/{line.pk}/quantity/'
+        changed = self.client.post(quantity_url, {
+            'store': 'all', 'quantity': '11', 'revision': str(self.purchase.revision),
+        }, follow=True)
+        self.assertEqual(changed.status_code, 200)
+        row = next(row for row in changed.context['rows'] if row['position'] == 0)
+        preview = row['substitute_options'][0]['price']
+        self.assertEqual(preview, '360 ₽')
+
+        self.purchase.refresh_from_db()
+        response = self.client.post(f'/purchases/{self.purchase.pk}/offers/choose/', {
+            'line_id': str(line.pk), 'store': 'vv', 'offer_key': 'test-sub-0',
+            'revision': str(self.purchase.revision),
+        })
+        self.assertEqual(response.status_code, 302)
+        applied_page = self.client.get(response['Location'])
+        applied = next(row for row in applied_page.context['rows'] if row['position'] == 0)['right']['price']
+        self.assertEqual(applied, preview)
+
     def test_substitute_preview_tracks_one_stores_quantity(self):
         line = self.purchase.lines.get(position=0)
         quantity_url = f'/purchases/{self.purchase.pk}/lines/{line.pk}/quantity/'

@@ -243,7 +243,7 @@ class LiveSubstituteTests(TestCase):
         searched_need = search.call_args.kwargs["needs"][0]
         self.assertEqual((searched_need.amount, searched_need.unit), (1000, "мл"))
         self.line.refresh_from_db()
-        self.assertNotIn("lv-vv", self.line.quantities)
+        self.assertEqual(self.line.quantities["lv-vv"], [1000, "мл"])
 
     @patch("storefront.views.search_store")
     @patch("storefront.views.search_live_comparison")

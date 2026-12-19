@@ -63,11 +63,9 @@ def _update_common(purchase, lines, position, amount, unit, *, live=False, basis
                 basket.choices[position] = fresh.choices[0]
                 basket.picks.pop(position, None)
                 basket.errors.pop(position, None)
-            if original_id and store_target.unit == "уп":
-                basket.needs[position] = target
+            basket.needs[position] = store_target
+            if original_id:
                 basket.originals[position] = original_id
-            else:
-                basket.needs[position] = store_target
             updated_slots.append((store, snapshot.ticket.request_id, saved, _encode_basket(basket, parse(text))))
 
     with transaction.atomic():

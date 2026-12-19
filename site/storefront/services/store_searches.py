@@ -365,30 +365,34 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
             options[choice] = searched
     if choice is None or not options:
         return False
-    if undo and not _offer_matches_need(basket.needs[position], options[choice]):
-        # A cached card can contain more packs than the current request. Recheck
-        # even when it covers the smaller quantity so the basket is repriced.
+    target = None
+    if undo:
+        # Restore the original request units after a replacement was stored in packs.
+        base = parse(slot.purchase.text)[position]
         target = basket.needs[position]
         saved_quantity = line.quantities.get(PurchaseOfferChoice.LIVE_STORES[store])
         if saved_quantity:
-            base = parse(slot.purchase.text)[position]
             if saved_quantity[1] == "уп" and base.unit != "уп":
                 common = line.quantities.get(COMMON_BASE)
                 basis = common[0] if common and common[1] == base.unit else base.amount
                 target = replace(base, amount=saved_quantity[0] * basis)
             else:
                 target = replace(target, amount=saved_quantity[0], unit=saved_quantity[1])
-        try:
-            restored = search_live_comparison(
-                line.text, store, slot.purchase.address,
-                pinned={0: product_id}, needs=[target],
-            )
-        except (StoreError, ValueError):
-            return False
-        offer = restored.at(0)
-        if restored.errors or not offer or offer.pid != product_id:
-            return False
-        options[choice] = offer
+        elif line.quantities.get(pin_target_key(store)):
+            target = base
+        if not _offer_matches_need(target, options[choice]):
+            # A cached card may cover the new request but still have stale price/quantity.
+            try:
+                restored = search_live_comparison(
+                    line.text, store, slot.purchase.address,
+                    pinned={0: product_id}, needs=[target],
+                )
+            except (StoreError, ValueError):
+                return False
+            offer = restored.at(0)
+            if restored.errors or not offer or offer.pid != product_id:
+                return False
+            options[choice] = offer
     if any(item.pid == options[choice].pid for item in basket.extras.get(position, [])):
         return False
     if undo and choice:
@@ -410,6 +414,8 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     elif original_id is None and not recovering:
         basket.originals[position] = initial_id
     base_needs = parse(slot.purchase.text)
+    if undo:
+        basket.needs[position] = target
     need = basket.needs[position]
     update = _encode_basket(basket, base_needs)
     with transaction.atomic():
@@ -423,6 +429,7 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         quantity_key = PurchaseOfferChoice.LIVE_STORES[store]
         if undo:
             line.quantities.pop(original_key, None)
+            line.quantities[quantity_key] = [target.amount, target.unit]
         elif original_id is None and not recovering:
             line.quantities[original_key] = initial_id
         # An alternative changes the article, not the requested quantity. Only

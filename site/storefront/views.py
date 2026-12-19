@@ -1217,16 +1217,22 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             base_quantity = line_quantities.get(DEMO_BASE)
             substitute_need = (replace(need, amount=base_quantity[0], unit=base_quantity[1])
                                if purchase is not None and base_quantity and base_quantity[1] == need.unit else need)
-            quantity_factor = (common_quantity_count(need, common_quantity_basis(need, line_quantities))
-                               if purchase is not None else 1)
+            quantity_factor = 1
             left_quantity_factor = right_quantity_factor = quantity_factor
             if purchase is not None and not live_stores:
-                pack_basis = common_quantity_basis(need, line_quantities, [lenta.at(i), vv.at(i)])
-                quantity_factor = common_quantity_count(
-                    need, pack_basis
+                original_count = common_quantity_count(
+                    substitute_need, common_quantity_basis(substitute_need, line_quantities)
                 )
-                left_quantity_factor = (line_quantities.get("lenta") or [quantity_factor])[0]
-                right_quantity_factor = (line_quantities.get("vv") or [quantity_factor])[0]
+                requested_count = common_quantity_count(
+                    need, common_quantity_basis(need, line_quantities)
+                )
+                quantity_factor = max(1, (requested_count + original_count - 1) // original_count)
+                left_quantity_factor = (line_quantities.get("lenta") or [quantity_factor, ""])[0]
+                right_quantity_factor = (line_quantities.get("vv") or [quantity_factor, ""])[0]
+                if not line_quantities.get("lenta") or line_quantities["lenta"][1] != "уп":
+                    left_quantity_factor = quantity_factor
+                if not line_quantities.get("vv") or line_quantities["vv"][1] != "уп":
+                    right_quantity_factor = quantity_factor
             right_substitutes = _test_substitute_options(
                 substitute_need, i, "vv", i == len(needs) - 1, right.get("cost"), right_quantity_factor,
             )
