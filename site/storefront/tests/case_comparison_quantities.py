@@ -932,3 +932,37 @@ class ComparisonQuantityTests(TestCase):
         market.return_value.share.return_value = "https://vkusvill.ru/preview/"
         self.client.post(route, {**data, "action": "confirm", "review_id": preview.context["review"]["id"]})
         self.assertEqual(market.return_value.share.call_args.args[0].quantities, {11: 3})
+
+    def test_included_basket_checks_extra_in_its_own_unit(self):
+        need = parse("Молоко 1 л")[0]
+        milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 10)
+        kefir = Offer(12, "Кефир 900 г", 1, 20000, 900, "г", 10)
+        basket = Basket("vv", [need], [[milk]], extras={0: [kefir]})
+
+        included = included_basket(basket, check_quantity=True)
+
+        self.assertEqual([item.unit for item in included.needs], ["мл", "г"])
+        self.assertEqual(included.selected, [milk, kefir])
+        self.assertFalse(included.issue)
+
+    def test_extra_stock_shortage_is_excluded_from_comparison_summary(self):
+        needs = parse("Молоко 1 л\nМолоко 2 л")
+        self.purchase.text = "Молоко 1 л\nМолоко 2 л"
+        self.purchase.revision += 1
+        self.purchase.save(update_fields=["text", "revision"])
+        self.purchase.lines.create(position=1, text="Молоко 2 л")
+        milk = Offer(11, "Молоко", 2, 20000, 2000, "мл", 10)
+        extra = Offer(12, "Кефир 900 г", 1, 20000, 900, "г", 1)
+        self.search.side_effect = None
+        self.search.return_value = Basket("vv", needs, [[milk], [milk]],
+                                          extras={0: [extra], 1: [extra]})
+
+        refreshed = self.refresh("vv")
+        self.assertEqual(refreshed.status_code, 302)
+        page = self.client.get(self.base + "?live=1")
+
+        self.assertEqual(self.snapshot("vv").basket.quantities, {11: 4, 12: 2})
+        self.assertTrue(page.context["rows"][0]["right"].get("quantity_issue"), page.context["rows"][0]["right"])
+        self.assertIn("Подобрано 0 из 2", page.context["vv"]["coverage_label"])
+        self.assertNotContains(page, "Все позиции списка подобраны")
+        self.assertIsNone(page.context["vv"]["sum"])

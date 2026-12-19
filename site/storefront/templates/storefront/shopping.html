@@ -28,6 +28,7 @@
         {% csrf_token %}
         <input type="hidden" name="purchase_id" value="{{ purchase.pk|default_if_none:'' }}">
         <input type="hidden" name="revision" value="{{ purchase.revision|default_if_none:'' }}">
+        {% for choice in form_catalog_choices %}<input type="hidden" name="catalog_choice" value="{{ choice }}">{% endfor %}
         <div class="field-title">
           <label for="text">Что купить?</label>
           <p id="list-hint">По одному продукту на строку, до 15 позиций</p>

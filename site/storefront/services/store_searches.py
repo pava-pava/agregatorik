@@ -128,8 +128,9 @@ _ERROR_MESSAGES = {
 }
 _OFFER_FIELDS = {
     "pid", "name", "count", "cost", "amount", "unit", "stock",
-    "weighted", "ean", "promotion",
+    "weighted", "ean", "promotion", "promo_unit_cost",
 }
+_OFFER_REQUIRED_FIELDS = _OFFER_FIELDS - {"promo_unit_cost"}
 
 
 def _encode_basket(basket: Basket, base_needs=None) -> dict:
@@ -164,7 +165,7 @@ def _is_full_failure(basket: Basket) -> bool:
         size > 0
         and len(basket.choices) == size
         and all(not row for row in basket.choices)
-        and not any(item.cost is not None for items in basket.extras.values() for item in items)
+        and not any(item.cost is not None for item in basket.selected)
         and set(basket.errors) == set(range(size))
         and all(_error_code(message) != "pinned_unverified" for message in basket.errors.values())
     )
@@ -185,12 +186,15 @@ def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
             return None
         decoded_row = []
         for item in row:
-            if not isinstance(item, dict) or not _OFFER_FIELDS <= set(item) <= _OFFER_FIELDS | {"image"}:
+            if not isinstance(item, dict) or not _OFFER_REQUIRED_FIELDS <= set(item) <= _OFFER_FIELDS | {"image"}:
                 return None
             try:
-                decoded_row.append(Offer(**item))
+                offer = Offer(**item)
             except (TypeError, ValueError):
                 return None
+            if offer.promotion and offer.promo_unit_cost is None:
+                return None
+            decoded_row.append(offer)
         choices.append(decoded_row)
     errors = {}
     for raw_index, code in errors_payload.items():
@@ -233,11 +237,13 @@ def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
         index = int(raw_index)
         if index >= len(choices) or not isinstance(items, list):
             return None
-        if any(not isinstance(item, dict) or not _OFFER_FIELDS <= set(item) <= _OFFER_FIELDS | {"image"} for item in items):
+        if any(not isinstance(item, dict) or not _OFFER_REQUIRED_FIELDS <= set(item) <= _OFFER_FIELDS | {"image"} for item in items):
             return None
         try:
             extras[index] = [Offer(**item) for item in items]
         except (TypeError, ValueError):
+            return None
+        if any(item.promotion and item.promo_unit_cost is None for item in extras[index]):
             return None
     originals = payload.get("originals", {})
     if not isinstance(originals, dict):

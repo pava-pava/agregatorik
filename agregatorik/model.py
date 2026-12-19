@@ -4,7 +4,7 @@ import html
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlsplit
@@ -250,6 +250,7 @@ class Offer:
     ean: str = ""
     promotion: str = ""
     image: str = ""
+    promo_unit_cost: int | None = None
 
     def describe(self):
         scale = 1000 if self.unit in ("г", "мл") else 1
@@ -370,8 +371,11 @@ def offer(store, need, row):
     if (stock is not None and count > stock) or (vv and count > 40):
         return None
     promotion = ""
+    promo_unit_cost = None
     if vv:
         price, promotion = vv_price(row["price"], count, weighted)
+        if promotion:
+            promo_unit_cost = kopecks(Decimal(str(row["price"]["current"])))
     return Offer(
         row["id"],
         name,
@@ -384,6 +388,7 @@ def offer(store, need, row):
         row.get("ean", ""),
         promotion,
         catalog_photo_url(row, vv),
+        promo_unit_cost,
     )
 
 
@@ -422,15 +427,42 @@ class Basket:
     extras: dict = field(default_factory=dict)
     originals: dict = field(default_factory=dict)
 
-    def at(self, i):
+    def _raw_at(self, i):
         if i in self.errors:
             return None
         pick = self.picks.get(i, 0)
         return self.choices[i][pick] if self.choices[i] and pick is not None else None
 
+    def _priced_rows(self):
+        rows = [([chosen] if (chosen := self._raw_at(i)) else []) + self.extras.get(i, [])
+                for i in range(len(self.needs))]
+        if self.store != VV:
+            return rows
+        groups = {}
+        for index, row in enumerate(rows):
+            for offset, item in enumerate(row):
+                if item.promo_unit_cost is not None and item.promotion:
+                    groups.setdefault((item.pid, item.promotion, item.weighted), []).append((index, offset, item))
+        for group in groups.values():
+            sample = group[0][2]
+            total_count = sum(Decimal(str(item.count)) for _, _, item in group)
+            price, _ = vv_price({
+                "current": Decimal(sample.promo_unit_cost) / 100,
+                "discount_info": sample.promotion,
+            }, total_count, sample.weighted)
+            if price is not None:
+                for index, offset, item in group:
+                    rows[index][offset] = replace(
+                        item, cost=kopecks(Decimal(str(price)) * Decimal(str(item.count)))
+                    )
+        return rows
+
+    def at(self, i):
+        row = self._priced_rows()[i]
+        return row[0] if row else None
+
     def all_at(self, i):
-        chosen = self.at(i)
-        return ([chosen] if chosen else []) + self.extras.get(i, [])
+        return self._priced_rows()[i]
 
     @property
     def selected(self):

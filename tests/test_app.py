@@ -120,6 +120,20 @@ class ModelTests(unittest.TestCase):
         self.assertIsNone(basket.total)
         self.assertIn("цен не подтверждена", basket.summary())
 
+    def test_quantity_promotion_aggregates_same_article_across_lines(self):
+        row = dict(
+            VROW, id=70502, name="Творог 5%", unit="кг",
+            price={"current": 280, "old": 320, "discount_info": "При покупке от 600 г"},
+        )
+        first = offer(VV, Need("творог", 300, "г"), row)
+        second = offer(VV, Need("творог", 300, "г"), row)
+        basket = Basket(VV, [Need("творог", 300, "г"), Need("творог", 300, "г")],
+                        [[first], [second]], fees=(0, 0, 0))
+
+        self.assertEqual(basket.subtotal, 16800)
+        self.assertEqual([item.cost for item in basket.selected], [8400, 8400])
+        self.assertFalse(basket.issue)
+
     def test_package_promotion_and_unknown_requirements(self):
         row = dict(VROW, price={"current": 65, "old": 77, "discount_info": "При покупке от 2 шт только онлайн"})
         self.assertIsNone(offer(VV, Need("молоко", 1, "уп"), row).cost)

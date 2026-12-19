@@ -146,6 +146,95 @@ class GuestPurchaseTests(TestCase):
         self.assertEqual(new_page.context['form_address'], '')
         self.assertEqual(client.session.get('site_primary_address'), '')
 
+    def test_address_rename_stays_bound_to_original_purchase_and_catalog_choice(self):
+        client = Client()
+        post_home(client, 'Тверская, 13', 'Молоко 930 мл')
+        original = Purchase.objects.get()
+        session = client.session
+        session['site_addresses'] = [{'address': 'Тверская, 13', 'label': 'Адрес'}]
+        session.save()
+        original_choice = '0:vv:catalog-milk-930'
+        PurchaseOfferChoice.objects.create(line=original.lines.get(), store='vv', offer_key='catalog-milk-930', revision=original.revision)
+        client.post('/purchases/new/')
+        post_home(client, 'Арбат, 1', 'Сыр 200 г')
+        other = Purchase.objects.exclude(pk=original.pk).get()
+
+        response = client.post('/', {
+            'purchase_id': original.pk, 'revision': original.revision,
+            'address': original.address, 'text': original.text,
+            'catalog_choice': [original_choice],
+            'rename_address': 'Тверская, 13', 'rename_label_Тверская, 13': 'Дом',
+        })
+        self.assertIn(f'purchase_id={original.pk}', response['Location'])
+        page = client.get(response['Location'])
+        self.assertEqual(page.context['purchase'].pk, original.pk)
+        self.assertContains(page, 'Молоко 930 мл')
+        self.assertContains(page, 'name="catalog_choice" value="0:vv:catalog-milk-930"')
+
+        client.post('/', {
+            'purchase_id': original.pk, 'revision': original.revision,
+            'address': original.address, 'text': original.text,
+            'catalog_choice': [original_choice], 'intent': 'compare',
+        })
+        original.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(original.text, 'Молоко 930 мл')
+        self.assertEqual(other.text, 'Сыр 200 г')
+        self.assertEqual(PurchaseOfferChoice.objects.get(line__purchase=original).offer_key, 'catalog-milk-930')
+
+    def test_deleting_line_renumbers_and_retains_neighbor_selection(self):
+        client = Client()
+        post_home(client, 'Тверская, 13', 'Молоко 1 л\nКефир 900 г')
+        purchase = Purchase.objects.get()
+        first, second = list(purchase.lines.all())
+        PurchaseOfferChoice.objects.create(line=second, store='vv', offer_key='test-sub-3', revision=purchase.revision)
+        snapshot = hashlib.sha256(purchase.text.encode()).hexdigest()
+
+        response = client.post(f'/purchases/{purchase.pk}/lines/{first.pk}/', {
+            'snapshot': snapshot, 'revision': purchase.revision,
+            'line_text': first.text, 'action': 'delete', 'return_to': 'comparison',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        purchase.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(purchase.text, 'Кефир 900 г')
+        self.assertEqual(second.position, 0)
+        self.assertEqual(second.offer_choices.get().revision, purchase.revision)
+        page = client.get(f'/purchases/{purchase.pk}/comparison/')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'вариант')
+
+    def test_stale_address_form_becomes_conflict_instead_of_overwriting_purchase(self):
+        client = Client()
+        post_home(client, 'Тверская, 13', 'Молоко 930 мл')
+        purchase = Purchase.objects.get()
+        choice = '0:vv:catalog-milk-930'
+        response = client.post('/', {
+            'purchase_id': purchase.pk, 'revision': purchase.revision,
+            'address': purchase.address, 'text': purchase.text, 'catalog_choice': [choice],
+            'rename_address': 'Тверская, 13', 'rename_label_Тверская, 13': 'Дом',
+        })
+        Purchase.objects.filter(pk=purchase.pk).update(
+            address='Арбат, 1', revision=purchase.revision + 1,
+        )
+
+        conflict_redirect = client.get(response['Location'])
+        conflict_page = client.get(conflict_redirect['Location'])
+        conflict = PurchaseConflict.objects.get(purchase=purchase)
+        self.assertContains(conflict_page, 'Черновик этой вкладки сохранён отдельно')
+        self.assertEqual(conflict.text, 'Молоко 930 мл')
+        self.assertEqual(client.session[f'site_conflict_catalog_choices_{conflict.pk}'], [choice])
+
+        resolved = client.post('/', {
+            'purchase_id': purchase.pk, 'revision': purchase.revision + 1,
+            'conflict_id': conflict.pk, 'intent': 'resolve_conflict',
+        })
+        self.assertIn(f'purchase_id={purchase.pk}', resolved['Location'])
+        self.assertNotIn('conflict=', resolved['Location'])
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.address, 'Тверская, 13')
+
     def test_first_address_on_empty_guest_purchase_uses_prg_without_list_error(self):
         client = Client()
         response = client.post('/', {'intent': 'save_address', 'new_address': 'Тверская, 13', 'label': 'Дом', 'address': '', 'text': ''})

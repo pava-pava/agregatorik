@@ -393,8 +393,24 @@ def home(request):
     address_book_error = ""
     address_form_label = "Дом"
     address_form_new = ""
+    form_catalog_choices = []
     if request.method == "GET" and "site_address_form" in request.session:
-        form_text, form_address, address_book_error, address_form_label, address_form_new = request.session.pop("site_address_form")
+        draft = request.session["site_address_form"]
+        if (isinstance(draft, dict) and purchase is not None
+                and str(purchase.pk) == str(draft.get("purchase_id"))):
+            request.session.pop("site_address_form", None)
+            if purchase.revision != draft.get("revision"):
+                conflict = PurchaseConflict.objects.create(
+                    purchase=purchase, address=draft.get("address", ""), text=draft.get("text", ""),
+                    base_revision=draft.get("revision"),
+                )
+                request.session[f"site_conflict_catalog_choices_{conflict.pk}"] = draft.get("catalog_choices", [])
+                return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={conflict.pk}#conflicts")
+            form_text, form_address = draft.get("text", ""), draft.get("address", "")
+            address_book_error = draft.get("error", "")
+            address_form_label = draft.get("label", "Дом")
+            address_form_new = draft.get("new", "")
+            form_catalog_choices = draft.get("catalog_choices", [])
     primary_address = account.primary_address if account else request.session.get("site_primary_address", "")
     if request.method == "POST":
         action = request.POST.get("intent", "")
@@ -456,11 +472,26 @@ def home(request):
             if action != "set_primary" and current_address:
                 form_text, form_address = text, current_address
             if address_book_error:
-                request.session["site_address_form"] = [text, current_address, address_book_error, request.POST.get("label", "Дом"), request.POST.get("new_address", "")]
-                return redirect("home")
+                request.session["site_address_form"] = {
+                    "purchase_id": request.POST.get("purchase_id", ""),
+                    "revision": int(request.POST["revision"]) if request.POST.get("revision", "").isdecimal() else None,
+                    "text": text, "address": current_address, "error": address_book_error,
+                    "label": request.POST.get("label", "Дом"),
+                    "new": request.POST.get("new_address", ""),
+                    "catalog_choices": request.POST.getlist("catalog_choice"),
+                }
+                purchase_id = request.POST.get("purchase_id", "")
+                return redirect(f"{reverse('home')}?purchase_id={purchase_id}" if purchase_id.isdecimal() else reverse("home"))
             if action in ("set_primary", "rename_address", "delete_address"):
-                request.session["site_address_form"] = [text, current_address, "", "Дом", ""]
-                return redirect("home")
+                request.session["site_address_form"] = {
+                    "purchase_id": request.POST.get("purchase_id", ""),
+                    "revision": int(request.POST["revision"]) if request.POST.get("revision", "").isdecimal() else None,
+                    "text": text, "address": current_address, "error": "",
+                    "label": "Дом", "new": "",
+                    "catalog_choices": request.POST.getlist("catalog_choice"),
+                }
+                purchase_id = request.POST.get("purchase_id", "")
+                return redirect(f"{reverse('home')}?purchase_id={purchase_id}" if purchase_id.isdecimal() else reverse("home"))
         posted_id = request.POST.get("purchase_id", "")
         if action in ("resolve_conflict", "discard_conflict"):
             if not posted_id.isdecimal():
@@ -474,6 +505,7 @@ def home(request):
             request.session["site_purchase"] = purchase.pk
             if action == "discard_conflict":
                 draft.delete()
+                request.session.pop(f"site_conflict_catalog_choices_{draft.pk}", None)
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#conflicts")
 
             try:
@@ -490,7 +522,10 @@ def home(request):
                     if changed:
                         purchase.address, purchase.text = draft.address, draft.text
                         purchase.revision = expected_revision + 1
-                        sync_lines(purchase)
+                        save_catalog_choices(
+                            request.session.pop(f"site_conflict_catalog_choices_{draft.pk}", []),
+                            purchase, sync_lines(purchase),
+                        )
                         draft.delete()
                     else:
                         purchase.refresh_from_db()
@@ -615,7 +650,7 @@ def home(request):
     if saved_address and (not address_label or address_label.casefold() == "адрес"):
         address_label = effective_address
     address_label = address_label or "Адрес"
-    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": effective_address, "header_address_label": address_label, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new, "store_catalogs": store_catalogs(), "catalog_categories": CATEGORIES})
+    return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": effective_address, "form_catalog_choices": form_catalog_choices, "header_address_label": address_label, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new, "store_catalogs": store_catalogs(), "catalog_categories": CATEGORIES})
 
 
 @require_POST
@@ -1204,6 +1239,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 card["extras"] = extras
                 if any(item.get("unresolved") for item in extras):
                     card["unresolved"] = True
+                if any(item.get("quantity_issue") or item.get("stock_shortage") for item in extras):
+                    card["quantity_issue"] = True
         line_id = line_ids[i] if line_ids and i < len(line_ids) else ""
         options = (alternative_rows or {}).get((i, "vv"))
         left_options = (alternative_rows or {}).get((i, "lenta"))
@@ -1593,6 +1630,8 @@ def change_line(request, purchase_id, line_id):
                             line.quantities = {}
                         line.text = submitted
                         line.save(update_fields=["text", "quantities"])
+                    purchase.refresh_from_db()
+                    sync_lines(purchase, retain_all_choices=True)
     request.session["site_purchase"] = purchase.pk
     if return_to_comparison:
         destination = reverse("purchase_comparison", kwargs={"purchase_id": purchase.pk})

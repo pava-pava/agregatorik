@@ -84,6 +84,14 @@ def recheck(purchase, source, fees):
         })
 
     basket = Basket(seller, source.needs, choices, fees=fees)
+    for index, row in enumerate(rows):
+        current = basket.at(index)
+        row["price"] = rub(current.cost) if current and current.cost is not None else ""
+        row["changed"] = bool(current and source.at(index).cost != current.cost)
+        if current and current.cost is not None:
+            row["issue"] = ""
+        elif current:
+            row["issue"] = "Цена не подтверждена."
     issue = basket.issue or next((row["issue"] for row in rows if row["issue"]), "")
     if seller == LENTA:
         for article_id, count in basket.quantities.items():

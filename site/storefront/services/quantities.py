@@ -38,6 +38,12 @@ def extra_need(need, offer):
                    unit="г" if offer.weighted else "уп")
 
 
+def extra_product_need(need, offer):
+    if offer.weighted or offer.unit in ("г", "мл"):
+        return replace(need, amount=int(offer.amount), unit=offer.unit)
+    return replace(need, amount=int(offer.count), unit="уп")
+
+
 def offer_matches_need(need, offer):
     by_pack = not offer.weighted and (need.unit == "уп" or need.unit == "шт" and offer.unit != "шт")
     if by_pack:
@@ -46,6 +52,8 @@ def offer_matches_need(need, offer):
 
 
 def quantity_covers(need, offers):
+    if not offers or any(offer is None for offer in offers):
+        return False
     total = 0
     for offer in offers:
         by_pack = not offer.weighted and (need.unit == "уп" or need.unit == "шт" and offer.unit != "шт")
@@ -66,19 +74,21 @@ def included_basket(basket, *, check_quantity=False):
     indices = [index for index in range(len(basket.needs)) if basket.picks.get(index, 0) is not None]
     invalid = {
         index for index in indices
-        if not quantity_covers(basket.needs[index], basket.all_at(index))
+        if not quantity_covers(basket.needs[index], [basket.at(index)])
     } if check_quantity else set()
     needs = [basket.needs[index] for index in indices]
     choices = [([] if index in invalid else [basket.at(index)] if basket.at(index) else []) for index in indices]
+    picks = {i: None if index in invalid else 0 for i, index in enumerate(indices)}
     for index in indices:
-        if index in invalid:
-            continue
         for extra in basket.extras.get(index, []):
-            needs.append(extra_need(basket.needs[index], extra))
-            choices.append([extra])
+            need = extra_product_need(basket.needs[index], extra)
+            needs.append(need)
+            covered = not check_quantity or quantity_covers(need, [extra])
+            choices.append([extra] if covered else [])
+            picks[len(picks)] = 0 if covered else None
     return replace(
         basket, needs=needs, choices=choices, extras={},
-        picks={i: None if index in invalid else 0 for i, index in enumerate(indices)},
+        picks=picks,
         errors={i: basket.errors[index] for i, index in enumerate(indices) if index in basket.errors},
         originals={i: basket.originals[index] for i, index in enumerate(indices) if index in basket.originals},
     )
