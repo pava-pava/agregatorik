@@ -484,13 +484,54 @@ class GuestPurchaseTests(TestCase):
                           'address': '   ', 'text': 'хлеб 1 уп'})
         draft = PurchaseConflict.objects.get(purchase=purchase)
         purchase.refresh_from_db()
+        saved_revision = purchase.revision
         response = client.post('/', {'intent': 'resolve_conflict', 'after_resolve': 'compare',
                                      'purchase_id': purchase.pk, 'revision': purchase.revision,
                                      'conflict_id': draft.pk}, follow=True)
         self.assertContains(response, 'Укажите адрес доставки')
         self.assertContains(response, 'value="   "')
         self.assertNotContains(response, 'Сравнение корзин')
-        self.assertEqual(response.context['form_address'], '   ')
+        self.assertEqual(response.context['form_address'], 'Тверская 14')
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), ('Тверская 14', 'яйца 10 шт', saved_revision))
+        self.assertTrue(PurchaseConflict.objects.filter(pk=draft.pk).exists())
+        response = client.post('/', {'intent': 'resolve_conflict', 'purchase_id': purchase.pk,
+                                     'revision': saved_revision, 'conflict_id': draft.pk,
+                                     'draft_address': 'Байкальская 41к2'})
+        self.assertEqual(response.status_code, 302)
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), ('Байкальская 41к2', 'хлеб 1 уп', saved_revision + 1))
+        self.assertFalse(PurchaseConflict.objects.filter(pk=draft.pk).exists())
+
+    def test_correcting_conflict_address_keeps_catalog_choice_and_respects_new_revision(self):
+        client = Client()
+        post_home(client, 'Тверская 13', 'молоко 1 л')
+        purchase = Purchase.objects.get()
+        stale = purchase.revision
+        post_home(client, 'Тверская 14', 'яйца 10 шт')
+        choice = '0:lenta:catalog-milk-930'
+        client.post('/', {'purchase_id': purchase.pk, 'revision': stale,
+                          'address': 'Москва, Байкальская улица,', 'text': 'Молоко 930 мл',
+                          'catalog_choice': [choice]})
+        draft = PurchaseConflict.objects.get(purchase=purchase)
+        purchase.refresh_from_db()
+        opened_revision = purchase.revision
+        post_home(client, 'Тверская 15', 'хлеб 1 уп')
+        response = client.post('/', {'intent': 'resolve_conflict', 'purchase_id': purchase.pk,
+                                     'revision': opened_revision, 'conflict_id': draft.pk,
+                                     'draft_address': 'Байкальская 41к2'}, follow=True)
+        self.assertContains(response, 'Байкальская 41к2')
+        draft.refresh_from_db()
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Тверская 15', 'хлеб 1 уп'))
+        self.assertEqual((draft.address, draft.text, draft.catalog_choices), ('Байкальская 41к2', 'Молоко 930 мл', [choice]))
+        client.post('/', {'intent': 'resolve_conflict', 'purchase_id': purchase.pk,
+                          'revision': purchase.revision, 'conflict_id': draft.pk,
+                          'draft_address': draft.address})
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text), ('Байкальская 41к2', 'Молоко 930 мл'))
+        self.assertEqual(PurchaseOfferChoice.objects.get(line__purchase=purchase, store='lenta').offer_key, 'catalog-milk-930')
+        self.assertFalse(PurchaseConflict.objects.filter(pk=draft.pk).exists())
 
     def test_new_purchase_keeps_previous(self):
         c = Client()

@@ -396,8 +396,9 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .purchase-conflict dl { margin-block: var(--space-md); }
 .purchase-conflict dl div { margin-block: var(--space-sm); }
 .purchase-conflict dd { margin-inline-start: 0; overflow-wrap: anywhere; }
-.purchase-conflict pre { margin: 0; white-space: pre-wrap; font: inherit; }
+.purchase-conflict pre { margin: 0; white-space: pre-wrap; font: inherit; color: var(--color-ink); }
 .conflict-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.conflict-restore { display: grid; gap: var(--space-sm); flex: 1 1 100%; min-width: 0; }
 @media (max-width: 50rem) { .home-heading { grid-column: auto; } .header-lists { font-size: var(--text-sm); } .city { font-size: var(--text-sm); } main > .saved-purchases { grid-column: auto; } }
 .add-line { margin-top: var(--space-xs); border: 0; padding-inline: 0; background: transparent; color: var(--color-accent); }
 .product-input-actions .add-line { margin-top: 0; }

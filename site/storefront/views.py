@@ -443,7 +443,7 @@ def home(request):
         needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
         error = list_error or ("Проверьте название и количество в отмеченных строках." if line_errors else "")
     if request.method == "GET" and purchase and request.GET.get("invalid_conflict_address") == "1":
-        error = "Укажите полный адрес в редакторе. Черновик с неполным адресом не может заменить сохранённую покупку."
+        error = "Уточните адрес в поле черновика и повторите восстановление."
     form_text = purchase.text if purchase else ""
     form_address = purchase.address if purchase else ""
     address_book = [entry.copy() for entry in account.addresses] if account else request.session.get("site_addresses", [])
@@ -574,7 +574,11 @@ def home(request):
                 request.session.pop(f"site_conflict_catalog_choices_{draft.pk}", None)
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#conflicts")
 
-            if draft.address.strip() and _address_problem(draft.address) and not _address_problem(purchase.address):
+            proposed_address = request.POST.get("draft_address", draft.address)[:200]
+            if proposed_address != draft.address:
+                PurchaseConflict.objects.filter(pk=draft.pk, purchase=purchase).update(address=proposed_address)
+                draft.address = proposed_address
+            if _address_problem(proposed_address) and not _address_problem(purchase.address):
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={draft.pk}&invalid_conflict_address=1#conflicts")
 
             try:
@@ -619,6 +623,9 @@ def home(request):
         elif action == "set_primary":
             form_address = request.POST.get("address", "")[:200]
             form_text = request.POST.get("text", "")[:4000]
+        elif action == "" and form_address == "" and primary_address and not _address_problem(primary_address):
+            # An explicitly empty ordinary editor uses the selected default address.
+            form_address = primary_address
         target = None
         if posted_id:
             if not posted_id.isdecimal():
@@ -658,7 +665,7 @@ def home(request):
                 expected_revision = None
             changed = 0
             invalid_address = (expected_revision == purchase.revision
-                               and (form_address.strip() or action == "compare") and _address_problem(form_address)
+                               and _address_problem(form_address)
                                and not _address_problem(purchase.address))
             if invalid_address:
                 needs, line_errors, list_error, address_error = validate_purchase_input(form_address, form_text)
@@ -718,6 +725,7 @@ def home(request):
     for draft in pending_conflicts:
         draft.is_notice = str(draft.pk) == notice_id
         draft.version_moved = draft.base_revision is None or draft.base_revision != purchase.revision
+        draft.address_error = ("Укажите адрес доставки." if not draft.address.strip() else _address_problem(draft.address))
     sample_needs, sample_lenta, sample_vv = example()
     sample = {"lenta_sum": rub(sample_lenta.subtotal), "vv_sum": rub(sample_vv.subtotal), "lenta_count": len(sample_lenta.selected), "vv_count": len(sample_vv.selected), "count": len(sample_needs)}
     effective_address = form_address or primary_address

@@ -50,6 +50,17 @@ class PublicCatalogTests(TestCase):
         purchase.refresh_from_db()
         self.assertEqual((purchase.address, purchase.text, purchase.revision), ("Тверская, 13", "Молоко 1 л", revision))
 
+    def test_check_list_does_not_overwrite_saved_address_with_whitespace(self):
+        self.client.post("/", {"text": "Молоко 1 л", "address": "Тверская, 13"})
+        purchase = Purchase.objects.get()
+        revision = purchase.revision
+        response = self.client.post("/", {"purchase_id": purchase.pk, "revision": revision, "text": "Молоко 2 л", "address": "   "})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Укажите адрес доставки.")
+        self.assertEqual(response.context["form_text"], "Молоко 2 л")
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), ("Тверская, 13", "Молоко 1 л", revision))
+
     @patch("agregatorik.stores.request.urlopen")
     def test_partial_street_cannot_be_saved_as_complete_address(self, urlopen):
         response = self.client.post("/", {"intent": "save_address", "new_address": "Москва, Байкальская улица,", "text": "молоко 1 л", "label": "Дом"}, follow=True)

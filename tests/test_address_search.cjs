@@ -65,7 +65,7 @@ test('street search starts before house number, then house search debounces chan
   assert.equal(page.results.children.length, 3);
   page.type('Москва, Байкальская улица, 4');
   page.type('Москва, Байкальская улица, 41');
-  assert.equal(page.timers.size, 0);
+  assert.equal(page.timers.size, 1);
   assert.equal(page.requests.length, 2);
   assert.equal(page.results.children.length, 2);
   page.type('Москва, Байкальская улица, 41к2');
@@ -77,6 +77,62 @@ test('street search starts before house number, then house search debounces chan
   assert.equal(page.results.hidden, true);
   assert.equal(page.timers.size, 0);
   assert.equal(page.status.textContent, 'Адрес выбран');
+});
+
+const street1905 = 'Москва, улица 1905 года';
+const houses1905 = [1, 3, 4].map(number => `${street1905}, 7, строение ${number}`);
+
+async function selectStreet1905(page) {
+  page.type('1905 года');
+  const search = page.runTimer();
+  page.replyStreets(0, [street1905]);
+  await search;
+  page.results.children[0].click();
+}
+
+test('street house list and exact lookup merge in both response orders', async () => {
+  for (const exactFirst of [true, false]) {
+    const page = harness();
+    await selectStreet1905(page);
+    page.type(`${street1905}, 7`);
+    const exact = page.runTimer();
+    if (exactFirst) {
+      page.reply(2, houses1905.slice(1));
+      await exact;
+      assert.equal(page.results.children.length, 2);
+      page.reply(1, houses1905);
+      await new Promise(setImmediate);
+    } else {
+      page.reply(1, houses1905);
+      await new Promise(setImmediate);
+      assert.equal(page.results.children.length, 3);
+      page.reply(2, houses1905.slice(1));
+      await exact;
+    }
+    assert.deepEqual(page.results.children.map(child => child.textContent), houses1905);
+  }
+});
+
+test('late street list never reopens dismissed or selected suggestions', async () => {
+  for (const choose of [false, true]) {
+    const page = harness();
+    await selectStreet1905(page);
+    page.type(`${street1905}, 7`);
+    const exact = page.runTimer();
+    page.reply(2, houses1905.slice(1));
+    await exact;
+    if (choose) page.results.children[0].click();
+    else page.key('Escape');
+    page.reply(1, houses1905);
+    await new Promise(setImmediate);
+    assert.equal(page.results.hidden, true);
+    assert.equal(page.results.children.length, 0);
+    if (choose) assert.equal(page.input.value, houses1905[1]);
+    else {
+      page.focus();
+      assert.deepEqual(page.results.children.map(child => child.textContent), houses1905);
+    }
+  }
 });
 
 test('changing or dismissing the address discards pending and displayed choices', async () => {

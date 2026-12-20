@@ -7,10 +7,10 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=49">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=50">
   <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=2"></script>
   <script defer src="{% static 'storefront/shopping.js' %}?v=20"></script>
-  <script defer src="{% static 'storefront/address-search.js' %}?v=4"></script>
+  <script defer src="{% static 'storefront/address-search.js' %}?v=5"></script>
   <script defer src="{% static 'storefront/live-catalog.js' %}?v=7"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
   <script defer src="{% static 'storefront/signin.js' %}?v=3"></script>
@@ -69,10 +69,19 @@
           <h3 id="conflict-title-{{ draft.pk }}">Черновик {{ forloop.counter }}</h3>
           {% if draft.is_notice %}<p role="status">Черновик этой вкладки сохранён отдельно.</p>{% endif %}
           {% if draft.version_moved %}<p role="alert" class="form-error">Сохранённая версия изменилась после создания черновика. Проверьте текущие значения выше перед подтверждением.</p>{% endif %}
-          <dl><div><dt>Адрес в черновике</dt><dd>{{ draft.address|default:"Адрес не указан" }}</dd></div><div><dt>Список в черновике</dt><dd><pre>{{ draft.text|default:"Список пуст" }}</pre></dd></div></dl>
+          <dl><div><dt>Список в черновике</dt><dd><pre>{{ draft.text|default:"Список пуст" }}</pre></dd></div></dl>
           <div class="conflict-actions">
-            <form method="post" action="{% url 'home' %}">
+            <form class="conflict-restore" method="post" action="{% url 'home' %}">
               {% csrf_token %}<input type="hidden" name="purchase_id" value="{{ purchase.pk }}"><input type="hidden" name="revision" value="{{ purchase.revision }}"><input type="hidden" name="conflict_id" value="{{ draft.pk }}"><input type="hidden" name="intent" value="resolve_conflict">
+              <div class="address-search" data-address-search="{% url 'address_search' %}">
+                <label for="conflict-address-{{ draft.pk }}">Адрес в черновике</label>
+                <div class="address-search-field">
+                  <input id="conflict-address-{{ draft.pk }}" name="draft_address" maxlength="160" autocomplete="off" value="{{ draft.address }}" placeholder="Тверская, 13"{% if draft.address_error %} aria-invalid="true" aria-describedby="conflict-address-error-{{ draft.pk }}"{% endif %}>
+                  <div id="conflict-address-options-{{ draft.pk }}" data-address-results role="listbox" aria-label="Найденные адреса" hidden></div>
+                </div>
+                {% if draft.address_error %}<p id="conflict-address-error-{{ draft.pk }}" class="form-error" data-address-validation-error role="alert">{{ draft.address_error }}</p>{% endif %}
+                <p data-address-status role="status" hidden></p>
+              </div>
               <button type="submit">Заменить текущую версию этим черновиком</button>
             </form>
             <form method="post" action="{% url 'home' %}">

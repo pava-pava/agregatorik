@@ -2,6 +2,7 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
   const input = group.querySelector("input");
   const status = group.querySelector("[data-address-status]");
   const results = group.querySelector("[data-address-results]");
+  const validation = group.querySelector("[data-address-validation-error]");
   let generation = 0;
   let timer;
   let pending = false;
@@ -11,11 +12,20 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
   let edited = false;
   let selectedStreet = null;
   let streetHouses = null;
+  let streetGeneration = 0;
+  let wantsSuggestions = false;
 
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-controls", results.id);
   input.setAttribute("aria-expanded", "false");
+
+  function clearValidation() {
+    if (validation) {
+      validation.hidden = true;
+      input.removeAttribute("aria-invalid");
+    }
+  }
 
   function reset() {
     generation += 1;
@@ -32,18 +42,22 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
 
   function choose(address, street) {
     reset();
+    wantsSuggestions = false;
     if (street || !selectedStreet || !address.startsWith(`${selectedStreet},`)) {
+      streetGeneration += 1;
       selectedStreet = street ? address : null;
       streetHouses = null;
     }
     selectedValue = street ? `${address}, ` : address;
     input.value = selectedValue;
+    clearValidation();
     input.dispatchEvent(new Event("input", {bubbles: true}));
     status.hidden = false;
     status.textContent = street ? "Укажите номер дома" : "Адрес выбран";
     input.focus();
     if (street) {
       selectedValue = null;
+      wantsSuggestions = true;
       pending = true;
       search(input.value.trim(), generation, address);
     }
@@ -63,10 +77,13 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
   }
 
   function show(data) {
+    const activeLabel = [...results.querySelectorAll('[role="option"]')][active]?.textContent;
     results.replaceChildren();
     results.removeAttribute("aria-busy");
     const street = Array.isArray(data.streets);
     const choices = street ? data.streets : data.addresses;
+    active = activeLabel ? choices.indexOf(activeLabel) : -1;
+    input.removeAttribute("aria-activedescendant");
     status.hidden = false;
     status.textContent = choices.length ? (street ? "Выберите улицу" : "Выберите адрес")
       : "Адрес не найден. Уточните улицу или номер дома.";
@@ -76,7 +93,8 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
       option.id = `${results.id}-${index}`;
       option.tabIndex = -1;
       option.setAttribute("role", "option");
-      option.setAttribute("aria-selected", "false");
+      option.setAttribute("aria-selected", String(index === active));
+      if (index === active) input.setAttribute("aria-activedescendant", option.id);
       option.textContent = address;
       option.addEventListener("click", () => choose(address, street));
       results.append(option);
@@ -85,8 +103,18 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     input.setAttribute("aria-expanded", String(!results.hidden));
   }
 
+  function showCurrent(query, data = null) {
+    const houses = filteredHouses(query);
+    if (houses !== null) {
+      show({addresses: [...new Set([...houses, ...(data?.addresses || [])])]});
+    } else if (data) {
+      show(data);
+    }
+  }
+
   async function search(query, request, street = null) {
     if (request !== generation || input.value.trim() !== query) return;
+    const selection = streetGeneration;
     status.hidden = false;
     status.textContent = street ? "Загружаем дома и корпуса…" : "Ищем адрес…";
     if (street) {
@@ -104,19 +132,36 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
         headers: {"X-CSRFToken": document.querySelector('#purchase-editor [name="csrfmiddlewaretoken"]').value},
       });
       const data = await response.json();
-      if (street && response.ok && selectedStreet === street) streetHouses = data.addresses;
+      if (street && response.ok && selectedStreet === street && selection === streetGeneration) {
+        streetHouses = data.addresses;
+        if (wantsSuggestions && input.value !== selectedValue && input.value.startsWith(`${street},`)) {
+          const currentQuery = input.value.trim();
+          const currentData = cached?.query === currentQuery ? cached.data : null;
+          showCurrent(currentQuery, currentData);
+        }
+      }
       if (request !== generation || input.value.trim() !== query) return;
       if (!response.ok) {
+        if (filteredHouses(query)?.length) {
+          showCurrent(query);
+          return;
+        }
         results.replaceChildren();
         results.hidden = true;
         input.setAttribute("aria-expanded", "false");
         status.textContent = data.error || "Не удалось найти адрес.";
         return;
       }
-      cached = {query, data};
-      show(data);
+      if (!street) {
+        cached = {query, data};
+        showCurrent(query, data);
+      }
     } catch {
       if (request === generation) {
+        if (filteredHouses(query)?.length) {
+          showCurrent(query);
+          return;
+        }
         results.replaceChildren();
         results.hidden = true;
         input.setAttribute("aria-expanded", "false");
@@ -135,15 +180,17 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     reset();
     const query = input.value.trim();
     if (!/(?:[а-яё].*){3}/iu.test(query)) return;
+    wantsSuggestions = true;
     const houses = filteredHouses(query);
-    if (houses?.length || (houses !== null && query === `${selectedStreet},`)) {
-      show({addresses: houses});
+    if (houses !== null && query === `${selectedStreet},`) {
+      showCurrent(query);
       return;
     }
     if (cached?.query === query) {
-      show(cached.data);
+      showCurrent(query, cached.data);
       return;
     }
+    if (houses?.length) showCurrent(query);
     pending = true;
     const request = generation;
     timer = setTimeout(() => search(query, request, query === `${selectedStreet},` ? selectedStreet : null), 550);
@@ -151,12 +198,15 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
 
   input.addEventListener("input", () => {
     if (input.value === selectedValue) return;
+    clearValidation();
     selectedValue = null;
     if (selectedStreet && !input.value.startsWith(`${selectedStreet},`)) {
+      streetGeneration += 1;
       selectedStreet = null;
       streetHouses = null;
     }
     edited = true;
+    wantsSuggestions = false;
     reset();
     startSearch();
   });
@@ -166,6 +216,7 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     if (event.key === "Escape" && (pending || !results.hidden)) {
       event.preventDefault();
       event.stopPropagation();
+      wantsSuggestions = false;
       reset();
       return;
     }
@@ -190,6 +241,7 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
   });
 
   function dismiss() {
+    wantsSuggestions = false;
     if (pending || !results.hidden) reset();
   }
   group.addEventListener("focusout", (event) => {
