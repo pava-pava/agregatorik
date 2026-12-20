@@ -19,12 +19,11 @@ class StoreError(Exception):
 
 def _address_key(value):
     value = value.casefold().replace("ё", "е")
+    value = re.sub(r"\b(\d+)-ти\b", r"\1", value)
     value = re.sub(r"\b(?:пр-т|просп\.?)\b", "проспект", value)
     value = re.sub(r"\bпер\.?\b", "переулок", value)
     value = re.sub(r"\bнаб\.?\b", "набережная", value)
-    value = re.sub(r"\b(?:город|г|москва|улица|ул|дом|д)\b", " ", value)
-    value = re.sub(r"\b(?:корпус|корп)\b", "к", value)
-    value = re.sub(r"\b(?:строение|стр)\b", "с", value)
+    value = re.sub(r"\b(?:город|г|москва|улица|ул)\b", " ", value)
     return re.sub(r"[\s,.]+", "", value)
 
 
@@ -34,28 +33,46 @@ class AddressError(StoreError):
 
 _HOUSE = r"[0-9]{1,4}[а-яё]?(?:/[0-9]{1,4}[а-яё]?)?"
 _ADDRESS = re.compile(
-    rf"([а-яё0-9 .-]{{2,90}}?)\s*,?\s*(?:дом\s+|д\.?\s*)?({_HOUSE})"
+    rf"([а-яё0-9 .-]{{2,90}}?)(?:\s*,\s*|\s+)(?:дом\s+|д\.?\s*)?({_HOUSE})"
     rf"(?:\s*,?\s*(?:корпус|корп\.?|к\.?)\s*({_HOUSE}))?"
     rf"(?:\s*,?\s*(?:строение|стр\.?|с\.?)\s*({_HOUSE}))?", re.I,
 )
 _PRIVATE = re.compile(r"\b(?:кв(?=\W|\d|$)|квартир|подъезд|этаж|домофон|код(?=\W|\d|$)|коммент|телефон)", re.I)
+_STREET_TYPE = r"(?:улица|ул\.?|проспект|пр-т|переулок|пер\.?|проезд|шоссе|бульвар|площадь|набережная|наб\.?)"
+
+
+def _address_input(address):
+    if not isinstance(address, str) or len(address) > 160 or _PRIVATE.search(address) or any(c in address for c in "\r\n\t"):
+        raise AddressError("Укажите только улицу, дом, корпус или строение без квартиры и других деталей.")
+    return re.sub(r"^\s*(?:россия\s*,\s*)?(?:г\.?\s*)?москва(?:\s|,)+", "", address.strip(), flags=re.I)
+
+
+def _street_name(value):
+    street = " ".join(value.strip().split())
+    if not re.fullmatch(r"[а-яё0-9 .-]{2,90}", street, re.I) or _PRIVATE.search(street):
+        raise AddressError("Укажите название улицы в Москве.")
+    # A number at the start of a street name (e.g. 8 Марта), an ordinal,
+    # or a year is legitimate. Reject other bare numbers before geocoding.
+    words = re.sub(rf"^(?:{_STREET_TYPE}\s+)?\d{{1,3}}\s+(?=[а-яё])", "", street, flags=re.I)
+    words = re.sub(r"\b\d{1,3}-(?:я|й|е|ти|летия)\b|\b\d{4}\s+года\b", "", words, flags=re.I)
+    words = re.sub(rf"\b{_STREET_TYPE}\b", "", words, flags=re.I)
+    if re.search(r"\d", words) or not re.search(r"[а-яё]", words, re.I):
+        raise AddressError("Уточните улицу без дополнительных номеров.")
+    return street
 
 
 def _address_parts(address):
-    if not isinstance(address, str) or len(address) > 160 or _PRIVATE.search(address) or any(c in address for c in "\r\n\t"):
-        raise AddressError("Укажите только улицу, дом, корпус или строение без квартиры и других деталей.")
-    raw = re.sub(r"^\s*(?:россия\s*,\s*)?(?:г\.?\s*)?москва(?:\s|,)+", "", address.strip(), flags=re.I)
+    raw = _address_input(address)
     match = _ADDRESS.fullmatch(raw)
     if not match:
         raise AddressError("Укажите улицу и номер дома в Москве.")
     street, house, corp, building = match.groups()
-    street = " ".join(street.strip().split())
-    # Numbered streets can contain ordinals or a year, but a second bare number
-    # may be an apartment or entry code and must never reach the provider.
-    street_words = re.sub(r"\b\d{1,2}-(?:я|й|е)\b|\b\d{4}\s+года\b", "", street, flags=re.I)
-    if re.search(r"\d", street_words) or not re.search(r"[а-яё]", street_words, re.I):
-        raise AddressError("Уточните улицу и номер дома без дополнительных номеров.")
-    return street, house.lower(), (corp or "").lower(), (building or "").lower()
+    return _street_name(street), house.lower(), (corp or "").lower(), (building or "").lower()
+
+
+def validate_moscow_address(address):
+    """Check a complete address without contacting the geocoder."""
+    _address_parts(address)
 
 
 def _format_address(parts):
@@ -63,49 +80,92 @@ def _format_address(parts):
     return f"Москва, {street}, {house}" + (f", корпус {corp}" if corp else "") + (f", строение {building}" if building else "")
 
 
-def _address_matches(address, *, variants=False):
-    parts = _address_parts(address)
-    query = _format_address(parts)
-    url = "https://photon.komoot.io/api/?" + urlencode({"q": query, "limit": 10})
+def _photon_features(query, **options):
+    url = "https://photon.komoot.io/api/?" + urlencode({"q": query, "limit": 10, **options})
     try:
         req = request.Request(url, headers={"User-Agent": "Agregatorik/0.1 (https://github.com/pava-pava/agregatorik)"})
         with request.urlopen(req, timeout=12) as res:
             features = json.load(res)["features"]
-        matches = set()
-        for feature in features:
-            props = feature["properties"]
-            if props.get("city") != "Москва" or not props.get("street") or not props.get("housenumber"):
-                continue
-            try:
-                found = _address_parts(f'{props["street"]}, {props["housenumber"]}')
-            except AddressError:
-                continue
-            if _address_key(parts[0]) != _address_key(found[0]) or parts[1] != found[1]:
-                continue
-            if parts[2:] != found[2:] and (not variants or any(parts[2:])):
-                continue
-            lon, lat = feature["geometry"]["coordinates"]
-            if all(type(n) in (int, float) and math.isfinite(n) for n in (lat, lon)) and 54 < lat < 57 and 36 < lon < 39:
-                matches.add((_format_address(found), lat, lon))
+        if not isinstance(features, list):
+            raise ValueError("invalid geocoder features")
+        return features
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise StoreError("не удалось определить координаты адреса") from exc
+
+
+def search_moscow_streets(address):
+    """Suggest Moscow streets before a house number is entered."""
+    street = _street_name(_address_input(address).rstrip(", "))
+    key = _address_key(street)
+    if len(key) < 3:
+        return []
+    features = _photon_features(f"Москва, {street}", layer="street", limit=30,
+                                bbox="36.8,55.1,38.2,56.1", lat=55.75, lon=37.62)
+    matches = set()
+    for feature in features:
+        props = feature.get("properties", {}) if isinstance(feature, dict) else {}
+        if not isinstance(props, dict) or props.get("city") != "Москва" or not isinstance(props.get("name"), str):
+            continue
+        try:
+            name = _street_name(props["name"])
+        except AddressError:
+            continue
+        if key in _address_key(name):
+            matches.add(name)
+    return [f"Москва, {name}" for name in sorted(matches, key=lambda name: (_address_key(name) != key, len(name), name))[:10]]
+
+
+def _address_matches(address, *, variants=False):
+    parts = _address_parts(address)
+    query = _format_address(parts)
+    matches = {}
+    for feature in _photon_features(query):
+        if not isinstance(feature, dict):
+            continue
+        props = feature.get("properties", {})
+        if not isinstance(props, dict) or props.get("city") != "Москва" or not props.get("street") or not props.get("housenumber"):
+            continue
+        try:
+            found = _address_parts(f'{props["street"]}, {props["housenumber"]}')
+            lon, lat = feature["geometry"]["coordinates"]
+        except (AddressError, KeyError, TypeError, ValueError):
+            continue
+        if _address_key(parts[0]) != _address_key(found[0]) or parts[1] != found[1]:
+            continue
+        if parts[2:] != found[2:] and (not variants or any(parts[2:])):
+            continue
+        if all(type(n) in (int, float) and math.isfinite(n) for n in (lat, lon)) and 54 < lat < 57 and 36 < lon < 39:
+            matches.setdefault(found[1:], set()).add((_format_address(found), lat, lon))
     return query, matches
 
 
+def _local_coordinates(matches):
+    points = sorted({(lat, lon) for _, lat, lon in matches})
+    if not points:
+        return None
+    # Several shops may share one building address. Allow a local cluster up
+    # to 150 m in diameter, but do not merge distant buildings.
+    longitude_scale = 111320 * math.cos(math.radians(points[0][0]))
+    if any(math.hypot((a[0] - b[0]) * 111320, (a[1] - b[1]) * longitude_scale) > 150
+           for a in points for b in points):
+        return None
+    return tuple(sum(point[index] for point in points) / len(points) for index in (0, 1))
+
+
 def search_moscow_addresses(address):
-    """Return exact house and corpus variants for explicit user selection."""
+    """Return only house and corpus variants with usable coordinates."""
     _, matches = _address_matches(address, variants=True)
-    return sorted({label for label, _, _ in matches})
+    return sorted(min((label for label, _, _ in group), key=lambda label: (len(label), label))
+                  for group in matches.values() if _local_coordinates(group) is not None)
 
 
 def geocode_moscow(address):
     """Resolve an exact Moscow house through the Photon OpenStreetMap geocoder."""
     query, matches = _address_matches(address)
-    coordinates = {(lat, lon) for _, lat, lon in matches}
-    if len(coordinates) != 1:
+    coordinates = _local_coordinates(next(iter(matches.values()), ()))
+    if coordinates is None:
         raise StoreError("для этого адреса не найден продуктовый магазин")
-    lat, lon = coordinates.pop()
-    return lat, lon, query
+    return *coordinates, query
 
 
 class Client:

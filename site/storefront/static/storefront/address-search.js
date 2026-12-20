@@ -7,6 +7,8 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
   let pending = false;
   let active = -1;
   let selectedValue = null;
+  let cached = null;
+  let edited = false;
 
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-autocomplete", "list");
@@ -25,14 +27,35 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     input.removeAttribute("aria-activedescendant");
   }
 
-  function choose(address) {
+  function choose(address, street) {
     reset();
-    selectedValue = address;
-    input.value = address;
+    selectedValue = street ? `${address}, ` : address;
+    input.value = selectedValue;
     input.dispatchEvent(new Event("input", {bubbles: true}));
     status.hidden = false;
-    status.textContent = "Адрес выбран";
+    status.textContent = street ? "Укажите номер дома" : "Адрес выбран";
     input.focus();
+  }
+
+  function show(data) {
+    const street = Array.isArray(data.streets);
+    const choices = street ? data.streets : data.addresses;
+    status.hidden = false;
+    status.textContent = choices.length ? (street ? "Выберите улицу" : "Выберите адрес")
+      : "Адрес не найден. Уточните улицу или номер дома.";
+    for (const [index, address] of choices.entries()) {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.id = `${results.id}-${index}`;
+      option.tabIndex = -1;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.textContent = address;
+      option.addEventListener("click", () => choose(address, street));
+      results.append(option);
+    }
+    results.hidden = !choices.length;
+    input.setAttribute("aria-expanded", String(!results.hidden));
   }
 
   async function search(query, request) {
@@ -51,20 +74,8 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
         status.textContent = data.error || "Не удалось найти адрес.";
         return;
       }
-      status.textContent = data.addresses.length ? "Выберите адрес" : "Адрес не найден. Уточните улицу или номер дома.";
-      for (const [index, address] of data.addresses.entries()) {
-        const option = document.createElement("button");
-        option.type = "button";
-        option.id = `${results.id}-${index}`;
-        option.tabIndex = -1;
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", "false");
-        option.textContent = address;
-        option.addEventListener("click", () => choose(address));
-        results.append(option);
-      }
-      results.hidden = !data.addresses.length;
-      input.setAttribute("aria-expanded", String(!results.hidden));
+      cached = {query, data};
+      show(data);
     } catch {
       if (request === generation) status.textContent = "Не удалось найти адрес. Измените запрос и попробуйте снова.";
     } finally {
@@ -72,17 +83,28 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     }
   }
 
-  input.addEventListener("input", () => {
-    if (input.value === selectedValue) return;
-    selectedValue = null;
+  function startSearch() {
+    if (input.value === selectedValue || pending || !results.hidden) return;
     reset();
     const query = input.value.trim();
-    // The server accepts street and house only. Wait for a house number before searching.
-    if (!/[а-яё]/iu.test(query) || !/\d[а-яё]?$/iu.test(query)) return;
+    if (!/(?:[а-яё].*){3}/iu.test(query)) return;
+    if (cached?.query === query) {
+      show(cached.data);
+      return;
+    }
     pending = true;
     const request = generation;
     timer = setTimeout(() => search(query, request), 550);
+  }
+
+  input.addEventListener("input", () => {
+    if (input.value === selectedValue) return;
+    selectedValue = null;
+    edited = true;
+    reset();
+    startSearch();
   });
+  input.addEventListener("focus", () => { if (edited) startSearch(); });
 
   input.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && (pending || !results.hidden)) {
@@ -90,6 +112,10 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
       event.stopPropagation();
       reset();
       return;
+    }
+    if (results.hidden && event.key === "ArrowDown") {
+      startSearch();
+      if (pending) event.preventDefault();
     }
     if (results.hidden) return;
     const options = [...results.querySelectorAll('[role="option"]')];

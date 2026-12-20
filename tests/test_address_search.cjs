@@ -36,21 +36,33 @@ function harness() {
     type(value) { input.value = value; input.listeners.input(); },
     runTimer() { const [id, fn] = timers.entries().next().value; timers.delete(id); return fn(); },
     reply(index, addresses) { requests[index].resolve({ok: true, json: async () => ({addresses})}); },
+    replyStreets(index, streets) { requests[index].resolve({ok: true, json: async () => ({addresses: [], streets})}); },
+    focus() { input.listeners.focus(); },
     key(key) { const event = {key, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {}}; input.listeners.keydown(event); return event; },
   };
 }
 
-test('search waits for a house number and debounces changes', async () => {
+test('street search starts before house number, then house search debounces changes', async () => {
   const page = harness();
-  page.type('Байкальская');
-  assert.equal(page.timers.size, 0);
-  page.type('Байкальская 4');
-  page.type('Байкальская 41');
+  page.type('Бай');
+  page.type('Байкал');
   assert.equal(page.timers.size, 1);
   assert.equal(page.requests.length, 0);
+  const streetPending = page.runTimer();
+  assert.equal(page.requests[0].options.body.get('address'), 'Байкал');
+  page.replyStreets(0, ['Москва, Байкальская улица']);
+  await streetPending;
+  assert.equal(page.status.textContent, 'Выберите улицу');
+  page.results.children[0].click();
+  assert.equal(page.input.value, 'Москва, Байкальская улица, ');
+  assert.equal(page.status.textContent, 'Укажите номер дома');
+  assert.equal(page.timers.size, 0);
+  page.type('Москва, Байкальская улица, 4');
+  page.type('Москва, Байкальская улица, 41');
+  assert.equal(page.timers.size, 1);
   const pending = page.runTimer();
-  assert.equal(page.requests[0].options.body.get('address'), 'Байкальская 41');
-  page.reply(0, ['Москва, Байкальская улица, 41, корпус 1']);
+  assert.equal(page.requests[1].options.body.get('address'), 'Москва, Байкальская улица, 41');
+  page.reply(1, ['Москва, Байкальская улица, 41, корпус 1']);
   await pending;
   assert.equal(page.input.attributes['aria-expanded'], 'true');
   page.results.children[0].click();
@@ -72,6 +84,11 @@ test('changing or dismissing the address discards pending and displayed choices'
   await previous;
   assert.equal(page.results.children.length, 1);
   assert.equal(page.results.children[0].textContent, 'Москва, Тверская улица, 13');
+  assert.equal(page.key('Escape').prevented, true);
+  assert.equal(page.results.hidden, true);
+  page.focus();
+  assert.equal(page.results.children[0].textContent, 'Москва, Тверская улица, 13');
+  assert.equal(page.key('Escape').prevented, true);
   assert.equal(page.key('ArrowDown').prevented, true);
   assert.equal(page.input.attributes['aria-activedescendant'], 'address-options-0');
   assert.equal(page.key('Enter').prevented, true);

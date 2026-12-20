@@ -19,7 +19,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub, size
-from agregatorik.stores import AddressError, LENTA, VV, StoreError, search_moscow_addresses
+from agregatorik.stores import AddressError, LENTA, VV, StoreError, search_moscow_addresses, search_moscow_streets, validate_moscow_address
 from .catalog import CATEGORIES, catalog_offer, demo_catalog_photo, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
@@ -316,6 +316,14 @@ def redirect_to_purchase_comparison(purchase):
     return redirect(f"{destination}?live=1")
 
 
+def _address_problem(address):
+    try:
+        validate_moscow_address(address)
+    except AddressError as exc:
+        return str(exc)
+    return ""
+
+
 def validate_purchase_input(address, text):
     """Validate site form rows without changing the shared bot/Mini App parser."""
     rows = [(number, product) for number, physical in enumerate(text.splitlines(), 1)
@@ -340,6 +348,8 @@ def validate_purchase_input(address, text):
                 errors.append({"line": number, "message": message})
     if not address.strip():
         address_error = "Укажите адрес доставки."
+    else:
+        address_error = _address_problem(address)
     if list_error or errors or address_error:
         return [], errors, list_error, address_error
     # Per product validation above handles line errors and split_list gives the
@@ -367,7 +377,11 @@ def save_address_book(request, account, addresses, primary):
 @require_POST
 def address_search(request):
     try:
-        addresses = search_moscow_addresses(request.POST.get("address", ""))
+        value = request.POST.get("address", "")
+        try:
+            addresses = search_moscow_addresses(value)
+        except AddressError:
+            return JsonResponse({"addresses": [], "streets": search_moscow_streets(value)})
     except AddressError as exc:
         return JsonResponse({"error": str(exc)}, status=422)
     except StoreError:
@@ -471,8 +485,11 @@ def home(request):
                 new_address = request.POST.get("new_address", "")[:200].strip()
                 label = request.POST.get("label", "")[:40].strip() or new_address or "Адрес"
                 duplicate = any(x.get("address", "").casefold() == new_address.casefold() for x in address_book)
+                new_address_error = _address_problem(new_address) if new_address else ""
                 if not new_address:
                     address_book_error = "Укажите улицу и дом, чтобы сохранить адрес."
+                elif new_address_error:
+                    address_book_error = new_address_error
                 elif len(address_book) >= 10:
                     address_book_error = "В адресной книге можно сохранить не больше 10 адресов."
                 elif duplicate:

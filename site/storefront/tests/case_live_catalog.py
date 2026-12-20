@@ -24,6 +24,23 @@ class PublicCatalogTests(TestCase):
         search.assert_called_once_with("Байкальская 41")
         self.assertFalse(Purchase.objects.exists())
 
+    @patch("storefront.views.search_moscow_streets", return_value=["Москва, Байкальская улица"])
+    def test_address_search_returns_streets_before_house_number(self, search):
+        response = self.client.post("/addresses/search/", {"address": "Байкал"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"addresses": [], "streets": ["Москва, Байкальская улица"]})
+        search.assert_called_once_with("Байкал")
+
+    @patch("agregatorik.stores.request.urlopen")
+    def test_partial_street_cannot_be_saved_as_complete_address(self, urlopen):
+        response = self.client.post("/", {"intent": "save_address", "new_address": "Москва, Байкальская улица,", "text": "молоко 1 л", "label": "Дом"}, follow=True)
+        self.assertContains(response, "Укажите улицу и номер дома в Москве.")
+        self.assertFalse(self.client.session.get("site_addresses"))
+        response = self.client.post("/", {"intent": "compare", "address": "Москва, Байкальская улица,", "text": "молоко 1 л"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Укажите улицу и номер дома в Москве.")
+        urlopen.assert_not_called()
+
     @patch("storefront.services.live_search.Client")
     def test_public_cards_use_store_fields_and_send_only_the_query(self, make_client):
         source = make_client.return_value
