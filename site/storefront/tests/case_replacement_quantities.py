@@ -20,6 +20,7 @@ class ReplacementQuantityTests(TestCase):
             33: dict(id=33, name="Кефир 900 г", package="900 г", price=100, stock=40),
         }
         self.milk = []
+        self.enterContext(patch("agregatorik.stores.geocode_moscow", return_value=(55.76, 37.61, "Москва, Тверская, 13")))
         self.retailer = self.enterContext(patch("agregatorik.stores.Client.call", side_effect=self.catalog))
 
     def catalog(self, method, **params):

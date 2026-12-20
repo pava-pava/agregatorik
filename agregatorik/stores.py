@@ -1,10 +1,12 @@
 """Public Streamable HTTP MCP. Only search, product detail and share links."""
 
 import json
+import math
+import re
 import threading
 import time
 from urllib import error, request
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 LENTA = "Лента"
 VV = "ВкусВилл"
@@ -13,6 +15,40 @@ ENDPOINTS = {LENTA: "https://mcp.lenta.com/mcp", VV: "https://mcp.vkusvill.ru/mc
 
 class StoreError(Exception):
     pass
+
+
+def _address_key(value):
+    value = value.casefold().replace("ё", "е")
+    value = re.sub(r"\b(?:город|г|москва|улица|ул|дом|д)\b", " ", value)
+    value = re.sub(r"\b(?:корпус|корп)\b", "к", value)
+    value = re.sub(r"\b(?:строение|стр)\b", "с", value)
+    return re.sub(r"[\s,.]+", "", value)
+
+
+def geocode_moscow(address):
+    """Resolve an exact Moscow house through the Photon OpenStreetMap geocoder."""
+    query = address if re.search(r"\bмосква\b", address, re.I) else f"Москва, {address}"
+    url = "https://photon.komoot.io/api/?" + urlencode({"q": query, "limit": 10})
+    try:
+        req = request.Request(url, headers={"User-Agent": "Agregatorik/0.1 (https://github.com/pava-pava/agregatorik)"})
+        with request.urlopen(req, timeout=12) as res:
+            features = json.load(res)["features"]
+        matches = set()
+        for feature in features:
+            props = feature["properties"]
+            if props.get("city") != "Москва" or not props.get("street") or not props.get("housenumber"):
+                continue
+            if _address_key(query) != _address_key(f'{props["street"]} {props["housenumber"]}'):
+                continue
+            lon, lat = feature["geometry"]["coordinates"]
+            if all(type(n) in (int, float) and math.isfinite(n) for n in (lat, lon)) and 54 < lat < 57 and 36 < lon < 39:
+                matches.add((lat, lon))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise StoreError("не удалось определить координаты адреса") from exc
+    if len(matches) != 1:
+        raise StoreError("для этого адреса не найден продуктовый магазин")
+    lat, lon = matches.pop()
+    return lat, lon, query
 
 
 class Client:
@@ -80,7 +116,8 @@ class Client:
                     time.sleep(0.6)
 
     def resolve(self, address):
-        data = self.call("storefront_resolve_store", address=address)
+        latitude, longitude, resolved = geocode_moscow(address)
+        data = self.call("storefront_resolve_store", latitude=latitude, longitude=longitude)
         for kind in ("super", "hyper", "econom"):
             for hub in data["hubs"]:
                 if isinstance(hub, dict) and hub.get("format") == kind:
@@ -89,7 +126,7 @@ class Client:
                     valid_integer = isinstance(alias_id, int) and not isinstance(alias_id, bool)
                     if not (valid_string or valid_integer):
                         raise StoreError("не удалось подтвердить точку магазина")
-                    return alias_id, data["addressUsed"]
+                    return alias_id, resolved
         raise StoreError("для этого адреса не найден продуктовый магазин")
 
     def search(self, query, store_id=None, *, include_images=False):

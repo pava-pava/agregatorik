@@ -244,6 +244,7 @@ class LiveSearchAdapterTests(TestCase):
             return FakeClient(store)
 
         with patch('agregatorik.service.Client', side_effect=fake_client), \
+             patch('agregatorik.stores.geocode_moscow', return_value=(55.76, 37.61, 'Москва, Тверская 13')), \
              patch('agregatorik.stores.request.urlopen', side_effect=AssertionError('network must be disabled')) as urlopen:
             result = compare_list(LIST, 'Тверская 13')
         urlopen.assert_not_called()

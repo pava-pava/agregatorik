@@ -19,7 +19,7 @@ from agregatorik.model import (
 )
 from agregatorik.service import Market
 from agregatorik.storage import DraftChanged
-from agregatorik.stores import LENTA, VV, Client, StoreError
+from agregatorik.stores import LENTA, VV, Client, StoreError, geocode_moscow
 from agregatorik.widget import STALE, template, widget_data
 from research.tasks import BASKETS, QUERIES
 
@@ -241,19 +241,39 @@ class ModelTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
-    def test_resolve_accepts_existing_integer_ids_and_rejects_invalid_alias_ids(self):
+    @patch("agregatorik.stores.request.urlopen")
+    def test_geocode_requires_exact_moscow_house(self, urlopen):
+        def feature(street, number, coordinates):
+            return {"properties": {"city": "Москва", "street": street, "housenumber": number},
+                    "geometry": {"coordinates": coordinates}}
+
+        response = urlopen.return_value.__enter__.return_value
+        exact = feature("Тверская улица", "13", [37.61, 55.76])
+        other = feature("3-я Тверская-Ямская улица", "13", [37.59, 55.77])
+        response.read.return_value = json.dumps({"features": [other, exact, exact]}).encode()
+        self.assertEqual(geocode_moscow("Тверская, 13"), (55.76, 37.61, "Москва, Тверская, 13"))
+        response.read.return_value = json.dumps({"features": [other]}).encode()
+        with self.assertRaises(StoreError):
+            geocode_moscow("Тверская, 13")
+        response.read.return_value = json.dumps({"features": [exact, feature("Тверская улица", "13", [37.62, 55.76])]}).encode()
+        with self.assertRaises(StoreError):
+            geocode_moscow("Тверская, 13")
+
+    @patch("agregatorik.stores.geocode_moscow", return_value=(55.76, 37.61, "Москва, Тверская"))
+    def test_resolve_accepts_existing_integer_ids_and_rejects_invalid_alias_ids(self, geocode):
         client = Client(LENTA)
         for alias_id in (1453, 7, "opaque-test-alias"):
-            data = {"hubs": [{"format": "super", "aliasId": alias_id}], "addressUsed": "Москва, Тверская"}
-            with self.subTest(alias_id=alias_id), patch.object(client, "call", return_value=data):
+            data = {"hubs": [{"format": "super", "aliasId": alias_id}]}
+            with self.subTest(alias_id=alias_id), patch.object(client, "call", return_value=data) as call:
                 self.assertEqual(client.resolve("Тверская"), (alias_id, "Москва, Тверская"))
+                call.assert_called_once_with("storefront_resolve_store", latitude=55.76, longitude=37.61)
 
         missing = object()
         for alias_id in (missing, None, "", "  ", True, 7.0, {}, [], object()):
             hub = {"format": "super"}
             if alias_id is not missing:
                 hub["aliasId"] = alias_id
-            data = {"hubs": [hub], "addressUsed": "Москва, Тверская"}
+            data = {"hubs": [hub]}
             with self.subTest(alias_id=alias_id), patch.object(client, "call", return_value=data):
                 with self.assertRaisesRegex(StoreError, "не удалось подтвердить точку"):
                     client.resolve("Тверская")
