@@ -261,6 +261,23 @@ class GuestPurchaseTests(TestCase):
         self.assertEqual(lines[0].offer_choices.get().revision, purchase.revision)
         self.assertEqual(lines[1].pk, juice.pk)
 
+    def test_editing_first_of_duplicate_lines_keeps_last_duplicate_quantity(self):
+        client = Client()
+        post_home(client, 'Тверская, 13', 'Молоко 500 мл\nСок 500 мл\nМолоко 500 мл')
+        purchase = Purchase.objects.get()
+        first, _, last = list(purchase.lines.all())
+        last.quantities = {'common-base': [1000, 'мл'], 'vv': [2, 'уп']}
+        last.save(update_fields=['quantities'])
+        purchase.text = 'Молоко 1 л\nСок 500 мл\nМолоко 500 мл'
+        purchase.revision += 1
+        purchase.save(update_fields=['text', 'revision'])
+
+        lines = sync_lines(purchase)
+
+        self.assertNotEqual(lines[0].pk, last.pk)
+        self.assertEqual(lines[2].pk, last.pk)
+        self.assertEqual(lines[2].quantities, {'common-base': [1000, 'мл'], 'vv': [2, 'уп']})
+
     def test_general_conflict_resolution_restores_catalog_choice(self):
         client = Client()
         post_home(client, 'Тверская, 13', 'Сок 500 мл\nМолоко 930 мл')
@@ -283,7 +300,7 @@ class GuestPurchaseTests(TestCase):
         })
         self.assertIn('conflict=', response['Location'])
         conflict = PurchaseConflict.objects.get(purchase=purchase)
-        self.assertEqual(client.session[f'site_conflict_catalog_choices_{conflict.pk}'], [choice])
+        self.assertEqual(conflict.catalog_choices, [choice])
 
         client.post('/', {
             'purchase_id': purchase.pk, 'revision': purchase.revision,
@@ -314,7 +331,7 @@ class GuestPurchaseTests(TestCase):
         conflict = PurchaseConflict.objects.get(purchase=purchase)
         self.assertContains(conflict_page, 'Черновик этой вкладки сохранён отдельно')
         self.assertEqual(conflict.text, 'Молоко 930 мл')
-        self.assertEqual(client.session[f'site_conflict_catalog_choices_{conflict.pk}'], [choice])
+        self.assertEqual(conflict.catalog_choices, [choice])
 
         resolved = client.post('/', {
             'purchase_id': purchase.pk, 'revision': purchase.revision + 1,

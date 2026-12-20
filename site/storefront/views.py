@@ -240,7 +240,8 @@ def sync_lines(purchase, *, retain_all_choices=False):
     for index, text in enumerate(new):
         candidates = exact.get(text)
         if candidates:
-            item = candidates.pop(0)
+            item = min(candidates, key=lambda line: abs(line.position - index))
+            candidates.remove(item)
             by_new[index] = item
             unchanged.add(item.pk)
 
@@ -414,9 +415,8 @@ def home(request):
             if purchase.revision != draft.get("revision"):
                 conflict = PurchaseConflict.objects.create(
                     purchase=purchase, address=draft.get("address", ""), text=draft.get("text", ""),
-                    base_revision=draft.get("revision"),
+                    base_revision=draft.get("revision"), catalog_choices=draft.get("catalog_choices", []),
                 )
-                request.session[f"site_conflict_catalog_choices_{conflict.pk}"] = draft.get("catalog_choices", [])
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={conflict.pk}#conflicts")
             form_text, form_address = draft.get("text", ""), draft.get("address", "")
             address_book_error = draft.get("error", "")
@@ -542,7 +542,7 @@ def home(request):
                         purchase.address, purchase.text = draft.address, draft.text
                         purchase.revision = expected_revision + 1
                         save_catalog_choices(
-                            request.session.pop(f"site_conflict_catalog_choices_{draft.pk}", []),
+                            draft.catalog_choices or request.session.pop(f"site_conflict_catalog_choices_{draft.pk}", []),
                             purchase, sync_lines(purchase),
                         )
                         draft.delete()
@@ -634,9 +634,8 @@ def home(request):
                 # same Django session cookie can overwrite session snapshots.
                 conflict_draft = PurchaseConflict.objects.create(
                     purchase=purchase, address=form_address, text=form_text,
-                    base_revision=expected_revision,
+                    base_revision=expected_revision, catalog_choices=request.POST.getlist("catalog_choice")[:30],
                 )
-                request.session[f"site_conflict_catalog_choices_{conflict_draft.pk}"] = request.POST.getlist("catalog_choice")[:30]
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={conflict_draft.pk}#conflicts")
     demo_error = request.session.pop("demo_error", "")
     line_feedback = request.session.pop("line_feedback", {})

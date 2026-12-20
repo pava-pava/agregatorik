@@ -30,6 +30,7 @@ class PurchaseConflict(models.Model):
     address = models.CharField(max_length=200, blank=True)
     text = models.TextField(blank=True)
     base_revision = models.PositiveBigIntegerField(null=True, blank=True)
+    catalog_choices = models.JSONField(default=list, blank=True)
     created = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -28,13 +28,14 @@
       Boolean(cell.querySelector("form.quantity-restore"))]);
   }
 
-  function applyStore(form, fresh, onlyLine = "", replaceBasket = true) {
+  function applyStore(form, fresh, onlyLine = "", changedStore = "") {
     const store = form.dataset.liveRefresh;
     const freshForm = fresh.getElementById(form.id);
     const side = store === "lenta" ? "left" : "right";
     const basketId = `basket-action-${side}`;
     const currentBasket = document.getElementById(basketId)?.parentElement;
     const freshBasket = fresh.getElementById(basketId)?.parentElement;
+    const replaceBasket = !changedStore || changedStore === "all" || store === changedStore;
     const activeBasketControl = replaceBasket && currentBasket?.contains(document.activeElement) ? document.activeElement : null;
     const activeBasketControlId = activeBasketControl?.id;
     const feeDrafts = replaceBasket
@@ -54,7 +55,7 @@
     const updatedCells = [];
     for (const cell of currentCells) {
       const replacement = freshCells.get(cell.getAttribute("headers"));
-      if (onlyLine && !cell.getAttribute("headers").startsWith(`${onlyLine} `)
+      if (onlyLine && (store !== changedStore || !cell.getAttribute("headers").startsWith(`${onlyLine} `))
           && cellComposition(cell) === cellComposition(replacement)) {
         const requestId = replacement.querySelector('input[name="request_id"]')?.value;
         const oldRequestId = cell.querySelector('input[name="request_id"]')?.value;
@@ -183,9 +184,9 @@
         if (heading.querySelector(".quantity-editor .form-error")) return;
       }
       if (forms.length) {
-        for (const [index, refreshForm] of forms.entries()) {
+        for (const refreshForm of forms) {
           if (store === "all") refreshForm.elements.revision.value = fresh.getElementById(refreshForm.id).elements.revision.value;
-          applyStore(refreshForm, fresh, heading.id, index === 0);
+          applyStore(refreshForm, fresh, heading.id, store);
         }
       } else {
         const freshCell = freshHeading.closest(".product-group");

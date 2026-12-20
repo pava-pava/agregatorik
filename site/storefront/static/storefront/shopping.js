@@ -21,7 +21,7 @@ const catalogChoices = [...document.querySelectorAll("[data-saved-catalog-choice
 let catalogCategory = "all";
 let catalogRequest = 0;
 const searchText = (value) => value.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim();
-const listLines = () => list.value.split(/[\n;]+|(?<!\d),|,(?!\d)/).map((line) => line.trim()).filter(Boolean);
+const listLines = () => list.value.split(/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029;]+|(?<!\d),|,(?!\d)/).map((line) => line.trim()).filter(Boolean);
 const address = document.getElementById("address");
 const savedEditorValues = {
   text: purchaseEditor?.dataset.savedText?.replace(/\r\n?/g, "\n") ?? list?.value,

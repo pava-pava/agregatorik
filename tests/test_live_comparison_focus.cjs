@@ -19,7 +19,8 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false }) {
   let opener = new Control();
   const submitter = new Control();
   const elsewhere = new Control();
-  const basketSummary = Object.assign(new Control(), {id: 'basket-action-right'});
+  const basketSummaryLeft = Object.assign(new Control(), {id: 'basket-action-left'});
+  const basketSummaryRight = Object.assign(new Control(), {id: 'basket-action-right'});
   activeElement = submitter;
   const headers = 'product-line1 store-vv';
   const lentaHeaders = 'product-line1 store-lenta';
@@ -31,7 +32,7 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false }) {
       if (selector === '[data-substitute-open]') return opener;
       return null;
     },
-    replaceChildren() { opener = new Control(); if (activeElement !== elsewhere) activeElement = body; },
+    replaceChildren() { this.replaced = true; opener = new Control(); if (activeElement !== elsewhere) activeElement = body; },
     append(error) { this.error = error; }
   };
   const freshCell = {
@@ -42,8 +43,9 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false }) {
   };
   const lentaCell = {
     getAttribute: name => name === 'headers' ? lentaHeaders : null,
-    querySelectorAll: () => [], querySelector: () => null,
-    replaceChildren() { this.replaced = true; }
+    querySelectorAll: selector => selector === 'input[name="quantity"]' ? [lentaQuantity] : [],
+    querySelector: () => null,
+    replaceChildren() { this.replaced = true; lentaQuantity.value = '2'; }
   };
   const freshLentaCell = {
     childNodes: ['new Lenta card'],
@@ -57,11 +59,17 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false }) {
   };
   const heading = {id: 'product-line1', querySelectorAll: () => []};
   const currentHeader = {replaceChildren() {}};
-  const currentBasket = {
+  const leftBasket = {
     open: false,
-    contains: element => element === basketSummary,
+    contains: element => element === basketSummaryLeft,
     querySelectorAll: selector => selector === '.delivery-fees-form input[name=fee]' ? feeDrafts : [],
-    replaceWith() { if (activeElement === basketSummary) activeElement = body; }
+    replaceWith() { if (activeElement === basketSummaryLeft) activeElement = body; }
+  };
+  const rightBasket = {
+    open: false,
+    contains: element => element === basketSummaryRight,
+    querySelectorAll: selector => selector === '.delivery-fees-form input[name=fee]' ? feeDrafts : [],
+    replaceWith() { this.replaced = true; if (activeElement === basketSummaryRight) activeElement = body; }
   };
   const summary = {replaceChildren() {}};
   const status = {textContent: ''};
@@ -91,24 +99,30 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false }) {
     setAttribute() {}, removeAttribute() {},
     querySelector: () => null
   };
-  const currentAction = {parentElement: currentBasket};
   const freshForm = {dataset: {liveState: 'ready'}, elements: {revision: {value: '1'}}, querySelector: () => ({textContent: ''})};
   const freshHeader = {id: 'store-vv', childNodes: []};
   const freshHeading = {id: heading.id, childNodes: []};
-  const freshBasket = {
+  const freshLeftBasket = {
     open: false, parentElement: {},
-    querySelector: selector => selector === '#basket-action-right' ? freshBasketSummary : null,
+    querySelector: selector => selector === '#basket-action-left' ? freshLeftBasketSummary : null,
     querySelectorAll: selector => selector === '.delivery-fees-form input[name=fee]' ? freshFees : []
   };
-  const freshBasketSummary = Object.assign(new Control(), {id: 'basket-action-right'});
+  const freshRightBasket = {
+    open: false, parentElement: {},
+    querySelector: selector => selector === '#basket-action-right' ? freshRightBasketSummary : null,
+    querySelectorAll: selector => selector === '.delivery-fees-form input[name=fee]' ? freshFees : []
+  };
+  const freshLeftBasketSummary = Object.assign(new Control(), {id: 'basket-action-left'});
+  const freshRightBasketSummary = Object.assign(new Control(), {id: 'basket-action-right'});
+  const lentaQuantity = {value: '7', defaultValue: '2'};
   const fresh = {
     getElementById(id) {
       return ({[refreshForm.id]: freshForm,
         [refreshLentaForm.id]: {dataset: {liveState: 'ready'}, elements: {revision: {value: '1'}}, querySelector: () => ({textContent: ''})},
         [heading.id]: freshHeading, 'store-vv': freshHeader,
         'store-lenta': {id: 'store-lenta', childNodes: []},
-        'basket-action-right': {parentElement: freshBasket},
-        'basket-action-left': {parentElement: freshBasket}})[id] || null;
+        'basket-action-right': {parentElement: freshRightBasket},
+        'basket-action-left': {parentElement: freshLeftBasket}})[id] || null;
     },
     querySelectorAll: selector => selector === 'td[headers$=" store-vv"]' ? [freshCell]
       : selector === 'td[headers$=" store-lenta"]' ? [freshLentaCell] : [],
@@ -132,8 +146,8 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false }) {
       if (id === refreshLentaForm.id) return refreshLentaForm;
       if (id === 'store-vv') return currentHeader;
       if (id === 'store-lenta') return {replaceChildren() {}};
-      if (id === 'basket-action-right') return currentAction;
-      if (id === 'basket-action-left') return currentAction;
+      if (id === 'basket-action-right') return {parentElement: rightBasket};
+      if (id === 'basket-action-left') return {parentElement: leftBasket};
       return null;
     }
   };
@@ -153,7 +167,8 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false }) {
       };
     }
   });
-  return {listeners, chooseForm, submitter, currentCell, lentaCell, elsewhere, basketSummary, freshBasketSummary, feeDrafts, freshFees,
+  return {listeners, chooseForm, submitter, currentCell, lentaCell, elsewhere, basketSummaryLeft, basketSummaryRight,
+    leftBasket, rightBasket, freshLeftBasketSummary, freshRightBasketSummary, feeDrafts, freshFees, lentaQuantity,
     get activeElement() { return activeElement; }, get opener() { return opener; }};
 }
 
@@ -167,10 +182,14 @@ test('substitution keeps focus on another control reached while the request is p
   assert.equal(h.opener.focused, false);
 });
 
-test('one store quantity change syncs both columns and keeps unsaved fee fields', async () => {
+test('one store quantity change updates that basket and preserves the other store draft', async () => {
   const h = harness({dialogOpen: false, feeValues: ['250', '99', '500'], quantityAction: true});
   await h.listeners.submit({target: h.chooseForm, submitter: h.submitter, preventDefault() {}});
-  assert.equal(h.lentaCell.replaced, true);
+  assert.equal(h.currentCell.replaced, true);
+  assert.equal(h.lentaCell.replaced, undefined);
+  assert.equal(h.lentaQuantity.value, '7');
+  assert.equal(h.leftBasket.replaced, undefined);
+  assert.equal(h.rightBasket.replaced, true);
   assert.deepEqual(h.freshFees.map(input => input.value), ['250', '99', '500']);
 });
 

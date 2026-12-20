@@ -51,7 +51,6 @@ class IssuedAccountTests(TestCase):
         self.previous.refresh_from_db()
         self.assertEqual(self.previous.text, "Бананы 1 кг")
         self.assertContains(self.client.get("/"), "Арбат, 15")
-
         other = Client()
         self.assertEqual(self.signin(other).json()["next"], "/")
         self.assertContains(other.get(url), "89 ₽")
@@ -60,6 +59,38 @@ class IssuedAccountTests(TestCase):
         self.assertContains(other.get(url), "89 ₽")
         self.assertEqual(self.signin(self.client).status_code, 200)
         self.assertContains(self.client.get(url), "89 ₽")
+
+    def test_conflict_restores_catalog_choice_in_another_account_session(self):
+        purchase = Purchase.objects.create(owner=self.account.owner_id, address="Арбат, 15",
+                                           text="Молоко 930 мл", revision=1)
+        first = Client()
+        second = Client()
+        first.force_login(self.user)
+        second.force_login(self.user)
+        first.get(f"/?purchase_id={purchase.pk}")
+        second.get(f"/?purchase_id={purchase.pk}")
+
+        second.post("/", {
+            "purchase_id": purchase.pk, "revision": purchase.revision,
+            "address": purchase.address, "text": "Молоко 930 мл\nХлеб 400 г", "intent": "save",
+        })
+        purchase.refresh_from_db()
+        stale = first.post("/", {
+            "purchase_id": purchase.pk, "revision": 1,
+            "address": purchase.address, "text": "Молоко 930 мл", "intent": "compare",
+            "catalog_choice": ["0:lenta:catalog-milk-930"],
+        })
+        conflict = Purchase.objects.get(pk=purchase.pk).conflicts.get()
+
+        second.post("/", {
+            "purchase_id": purchase.pk, "revision": purchase.revision,
+            "conflict_id": conflict.pk, "intent": "resolve_conflict",
+        })
+
+        purchase.refresh_from_db()
+        choice = PurchaseOfferChoice.objects.get(line__purchase=purchase, store="lenta")
+        self.assertIn(f"conflict={conflict.pk}", stale["Location"])
+        self.assertEqual(choice.offer_key, "catalog-milk-930")
 
     def test_skip_and_stale_preview_keep_the_guest_purchase_separate(self):
         purchase, _ = self.guest_purchase()
