@@ -25,7 +25,8 @@
       ...[...card.querySelectorAll(".offer-card-pack")].map(item => item.textContent),
     ]);
     return JSON.stringify([cards, cell.querySelector(":scope > .missing")?.textContent,
-      Boolean(cell.querySelector("form.quantity-restore"))]);
+      Boolean(cell.querySelector("form.quantity-restore")),
+      [...cell.querySelectorAll('[role="alert"]')].map(message => message.textContent)]);
   }
 
   function applyStore(form, fresh, onlyLine = "", changedStore = "") {
@@ -35,12 +36,10 @@
     const basketId = `basket-action-${side}`;
     const currentBasket = document.getElementById(basketId)?.parentElement;
     const freshBasket = fresh.getElementById(basketId)?.parentElement;
-    const replaceBasket = !changedStore || changedStore === "all" || store === changedStore;
-    const activeBasketControl = replaceBasket && currentBasket?.contains(document.activeElement) ? document.activeElement : null;
+    const activeBasketControl = currentBasket?.contains(document.activeElement) ? document.activeElement : null;
     const activeBasketControlId = activeBasketControl?.id;
-    const feeDrafts = replaceBasket
-      ? [...(currentBasket?.querySelectorAll(".delivery-fees-form input[name=fee]") || [])]
-        .map(input => ({value: input.value, dirty: input.value !== input.defaultValue})) : [];
+    const feeDrafts = [...(currentBasket?.querySelectorAll(".delivery-fees-form input[name=fee]") || [])]
+      .map(input => ({value: input.value, dirty: input.value !== input.defaultValue}));
     const currentCells = columns(document, store);
     const freshCells = new Map(columns(fresh, store).map(cell => [cell.getAttribute("headers"), cell]));
     const header = fresh.getElementById(`store-${store}`);
@@ -76,17 +75,23 @@
         if (photo && nextPhoto && photo.querySelector("img")?.getAttribute("src")
             === nextPhoto.querySelector("img")?.getAttribute("src")) nextPhoto.replaceWith(photo);
       }
+      const quantityDrafts = changedStore && changedStore !== "all" && store !== changedStore
+        ? [...cell.querySelectorAll('input[name="quantity"]')]
+          .map(input => ({value: input.value, dirty: input.value !== input.defaultValue})) : [];
       cell.replaceChildren(...replacement.childNodes);
+      if (quantityDrafts.some(draft => draft.dirty)) {
+        [...cell.querySelectorAll('input[name="quantity"]')].forEach((input, index) => {
+          if (quantityDrafts[index]?.dirty) input.value = quantityDrafts[index].value;
+        });
+      }
       updatedCells.push(cell);
     }
-    if (replaceBasket) {
-      freshBasket.open = currentBasket.open;
-      currentBasket.replaceWith(freshBasket);
-      [...freshBasket.querySelectorAll(".delivery-fees-form input[name=fee]")].forEach((input, index) => {
-        if (feeDrafts[index]?.dirty) input.value = feeDrafts[index].value;
-      });
-      if (activeBasketControlId) freshBasket.querySelector(`#${activeBasketControlId}`)?.focus({preventScroll: true});
-    }
+    freshBasket.open = currentBasket.open;
+    currentBasket.replaceWith(freshBasket);
+    [...freshBasket.querySelectorAll(".delivery-fees-form input[name=fee]")].forEach((input, index) => {
+      if (feeDrafts[index]?.dirty) input.value = feeDrafts[index].value;
+    });
+    if (activeBasketControlId) freshBasket.querySelector(`#${activeBasketControlId}`)?.focus({preventScroll: true});
     document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [...updatedCells, freshBasket]}));
   }
 

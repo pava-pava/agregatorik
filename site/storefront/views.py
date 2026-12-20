@@ -229,15 +229,24 @@ def current_purchase(request, current_owner):
 
 
 def sync_lines(purchase, *, retain_all_choices=False):
-    """Keep line identities when rows move and pair edited rows in place."""
+    """Keep identities for the ordered unchanged rows before pairing moved or edited rows."""
     old = list(purchase.lines.all())
     new = split_list(purchase.text)
     by_new = {}
     unchanged = set()
+    matcher = SequenceMatcher(a=[item.text for item in old], b=new, autojunk=False)
+    for tag, a, b, c, d in matcher.get_opcodes():
+        if tag == "equal":
+            for old_index, new_index in zip(range(a, b), range(c, d)):
+                by_new[new_index] = old[old_index]
+                unchanged.add(old[old_index].pk)
+
+    remaining_old = [item for item in old if item.pk not in unchanged]
+    remaining_new = [(index, text) for index, text in enumerate(new) if index not in by_new]
     exact = {}
-    for item in old:
+    for item in remaining_old:
         exact.setdefault(item.text, []).append(item)
-    for index, text in enumerate(new):
+    for index, text in remaining_new:
         candidates = exact.get(text)
         if candidates:
             item = min(candidates, key=lambda line: abs(line.position - index))
@@ -245,8 +254,8 @@ def sync_lines(purchase, *, retain_all_choices=False):
             by_new[index] = item
             unchanged.add(item.pk)
 
-    remaining_old = [item for item in old if item.pk not in unchanged]
-    remaining_new = [(index, text) for index, text in enumerate(new) if index not in by_new]
+    remaining_old = [item for item in remaining_old if item.pk not in unchanged]
+    remaining_new = [(index, text) for index, text in remaining_new if index not in by_new]
     matcher = SequenceMatcher(a=[item.text for item in remaining_old],
                               b=[text for _, text in remaining_new], autojunk=False)
     for tag, a, b, c, d in matcher.get_opcodes():

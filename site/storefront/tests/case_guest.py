@@ -278,6 +278,26 @@ class GuestPurchaseTests(TestCase):
         self.assertEqual(lines[2].pk, last.pk)
         self.assertEqual(lines[2].quantities, {'common-base': [1000, 'мл'], 'vv': [2, 'уп']})
 
+    def test_inserting_rows_before_duplicate_lines_keeps_their_original_order(self):
+        client = Client()
+        post_home(client, 'Тверская, 13', 'Молоко 500 мл\nСок 500 мл\nМолоко 500 мл')
+        purchase = Purchase.objects.get()
+        first, _, last = list(purchase.lines.all())
+        first.quantities = {'common-base': [500, 'мл'], 'vv': [1, 'уп']}
+        last.quantities = {'common-base': [1000, 'мл'], 'vv': [2, 'уп']}
+        first.save(update_fields=['quantities'])
+        last.save(update_fields=['quantities'])
+        purchase.text = 'Хлеб 400 г\nЯйца 10 шт\nМолоко 500 мл\nСок 500 мл\nМолоко 500 мл'
+        purchase.revision += 1
+        purchase.save(update_fields=['text', 'revision'])
+
+        lines = sync_lines(purchase)
+
+        self.assertEqual(lines[2].pk, first.pk)
+        self.assertEqual(lines[4].pk, last.pk)
+        self.assertEqual(lines[2].quantities, {'common-base': [500, 'мл'], 'vv': [1, 'уп']})
+        self.assertEqual(lines[4].quantities, {'common-base': [1000, 'мл'], 'vv': [2, 'уп']})
+
     def test_general_conflict_resolution_restores_catalog_choice(self):
         client = Client()
         post_home(client, 'Тверская, 13', 'Сок 500 мл\nМолоко 930 мл')
