@@ -46,9 +46,14 @@ dialog#address-book .address-rename label { margin-block: var(--space-xs); }
 .address-book-actions { grid-column: 1 / -1; }
 .address-search { display: grid; gap: var(--space-xs); min-width: 0; }
 .address-search-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
-.address-search [data-address-results]:not([hidden]) { display: grid; gap: var(--space-xs); }
-.address-search [data-address-results] button { width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.address-search-field { position: relative; min-width: 0; }
+.address-search-field input { width: 100%; }
+.address-search [data-address-results] { position: absolute; z-index: 4; inset-inline: 0; top: 100%; max-height: 16rem; overflow: auto; margin-top: 3px; border: 1px solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); box-shadow: 0 8px 20px #13251f26; }
+.address-search [data-address-results] button { display: block; width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; border: 0; border-radius: 0; background: transparent; }
+.address-search [data-address-results] button + button { border-top: 1px solid var(--color-rule); }
+.address-search [data-address-results] button:hover, .address-search [data-address-results] button[aria-selected="true"] { background: #e4ecd9; }
 .address-search [data-address-status], .address-search-hint { margin: 0; font-size: .9rem; }
+dialog#address-book .address-search > label { margin-bottom: 0; }
 dialog#address-book label { display: block; margin-block: var(--space-sm); }
 dialog#address-book input { display: block; width: 100%; }
 main {
