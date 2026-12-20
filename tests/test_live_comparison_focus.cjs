@@ -5,7 +5,8 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('site/storefront/static/storefront/live-comparison.js', 'utf8');
 
-function harness({ dialogOpen, feeValues = [], quantityAction = false, staleInlineError = false }) {
+function harness({ dialogOpen, feeValues = [], quantityAction = false, actionStore = 'vv',
+  staleInlineError = false, freshLentaChanged = true, freshLentaProductId = 'lenta-milk' }) {
   const listeners = {};
   const location = new URL('http://localhost/purchases/5/comparison/?live=1');
   const body = {};
@@ -25,6 +26,8 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, staleInli
   const headers = 'product-line1 store-vv';
   const lentaHeaders = 'product-line1 store-lenta';
   let hasInlineError = staleInlineError;
+  let hasLentaInlineError = staleInlineError;
+  let currentLentaQuantity;
   const currentCell = {
     getAttribute: name => name === 'headers' ? headers : null,
     querySelectorAll: selector => selector === '[role="alert"]' && hasInlineError ? [{textContent: 'Старая ошибка'}] : [],
@@ -44,21 +47,26 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, staleInli
   };
   const lentaCell = {
     getAttribute: name => name === 'headers' ? lentaHeaders : null,
-    querySelectorAll: selector => selector === 'input[name="quantity"]' ? [lentaQuantity] : [],
+    querySelectorAll: selector => selector === 'input[name="quantity"]' ? [currentLentaQuantity]
+      : selector === '[role="alert"]' && hasLentaInlineError ? [{textContent: 'Старая ошибка'}] : [],
     querySelector: () => null,
-    replaceChildren() { this.replaced = true; lentaQuantity.value = '2'; }
+    replaceChildren() { this.replaced = true; hasLentaInlineError = false; currentLentaQuantity = freshLentaQuantity; }
   };
   const freshLentaCell = {
     childNodes: ['new Lenta card'],
     getAttribute: name => name === 'headers' ? lentaHeaders : null,
-    querySelectorAll: selector => selector === '[role="alert"]' ? [{textContent: 'Изменилось'}] : [], querySelector: () => null
+    querySelectorAll: selector => selector === 'input[name="quantity"]' ? [freshLentaQuantity]
+      : selector === '[role="alert"]' && freshLentaChanged ? [{textContent: 'Изменилось'}] : [], querySelector: () => null
   };
   const group = {
     querySelector: selector => selector === '.product-heading th' ? heading : null,
     querySelectorAll: selector => selector === 'td[headers$=" store-vv"]' ? [currentCell]
       : selector === 'td[headers$=" store-lenta"]' ? [lentaCell] : []
   };
-  const heading = {id: 'product-line1', querySelectorAll: () => []};
+  const heading = {
+    id: 'product-line1', querySelectorAll: () => [], replaceChildren() {},
+    querySelector: selector => selector === 'input[name="revision"]' ? {value: '1'} : null
+  };
   const currentHeader = {replaceChildren() {}};
   const leftBasket = {
     open: false,
@@ -86,7 +94,7 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, staleInli
   };
   const dialog = {close() { activeElement = body; }};
   const chooseForm = {
-    elements: {line_id: {value: 'line1'}, store: {value: 'vv'}},
+    elements: {line_id: {value: 'line1'}, store: {value: actionStore}},
     matches(selector) { return quantityAction
       ? selector === '.quantity-form, .quantity-restore'
       : selector === 'form[action$="/live/choose/"]'; },
@@ -102,7 +110,7 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, staleInli
   };
   const freshForm = {dataset: {liveState: 'ready'}, elements: {revision: {value: '1'}}, querySelector: () => ({textContent: ''})};
   const freshHeader = {id: 'store-vv', childNodes: []};
-  const freshHeading = {id: heading.id, childNodes: []};
+  const freshHeading = {id: heading.id, childNodes: [], querySelector: () => null};
   const freshLeftBasket = {
     open: false, parentElement: {},
     querySelector: selector => selector === '#basket-action-left' ? freshLeftBasketSummary : null,
@@ -115,7 +123,16 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, staleInli
   };
   const freshLeftBasketSummary = Object.assign(new Control(), {id: 'basket-action-left'});
   const freshRightBasketSummary = Object.assign(new Control(), {id: 'basket-action-right'});
-  const lentaQuantity = {value: '7', defaultValue: '2'};
+  const lentaQuantityForm = {elements: {product_id: {value: 'lenta-milk'}}};
+  const freshLentaQuantityForm = {elements: {product_id: {value: freshLentaProductId}}};
+  const quantityInput = (form, value) => ({
+    value, defaultValue: '2',
+    closest: selector => selector === 'form' ? form
+      : selector === '.quantity-stepper-value' ? {querySelector: () => ({textContent: 'шт'})} : null
+  });
+  const lentaQuantity = quantityInput(lentaQuantityForm, '7');
+  const freshLentaQuantity = quantityInput(freshLentaQuantityForm, '2');
+  currentLentaQuantity = lentaQuantity;
   const fresh = {
     getElementById(id) {
       return ({[refreshForm.id]: freshForm,
@@ -169,7 +186,8 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, staleInli
     }
   });
   return {listeners, chooseForm, submitter, currentCell, lentaCell, elsewhere, basketSummaryLeft, basketSummaryRight,
-    leftBasket, rightBasket, freshLeftBasketSummary, freshRightBasketSummary, feeDrafts, freshFees, lentaQuantity,
+    leftBasket, rightBasket, freshLeftBasketSummary, freshRightBasketSummary, feeDrafts, freshFees,
+    lentaQuantity, freshLentaQuantity,
     get activeElement() { return activeElement; }, get opener() { return opener; }};
 }
 
@@ -188,17 +206,25 @@ test('one store quantity change updates that basket and preserves the other stor
   await h.listeners.submit({target: h.chooseForm, submitter: h.submitter, preventDefault() {}});
   assert.equal(h.currentCell.replaced, true);
   assert.equal(h.lentaCell.replaced, true);
-  assert.equal(h.lentaQuantity.value, '7');
+  assert.equal(h.freshLentaQuantity.value, '7');
   assert.equal(h.leftBasket.replaced, true);
   assert.equal(h.rightBasket.replaced, true);
   assert.deepEqual(h.freshFees.map(input => input.value), ['250', '99', '500']);
 });
 
-test('successful recalculation removes an old inline error', async () => {
-  const h = harness({dialogOpen: false, quantityAction: true, staleInlineError: true});
+test('common quantity update clears an inline error with unchanged store content', async () => {
+  const h = harness({dialogOpen: false, quantityAction: true, actionStore: 'all',
+    staleInlineError: true, freshLentaChanged: false});
   await h.listeners.submit({target: h.chooseForm, submitter: h.submitter, preventDefault() {}});
-  assert.equal(h.currentCell.replaced, true);
-  assert.deepEqual(h.currentCell.querySelectorAll('[role="alert"]'), []);
+  assert.equal(h.lentaCell.replaced, true);
+  assert.deepEqual(h.lentaCell.querySelectorAll('[role="alert"]'), []);
+});
+
+test('quantity draft is not copied to a different product in the other store', async () => {
+  const h = harness({dialogOpen: false, quantityAction: true, freshLentaProductId: 'lenta-juice'});
+  await h.listeners.submit({target: h.chooseForm, submitter: h.submitter, preventDefault() {}});
+  assert.equal(h.lentaCell.replaced, true);
+  assert.equal(h.freshLentaQuantity.value, '2');
 });
 
 for (const action of ['select', 'undo']) {

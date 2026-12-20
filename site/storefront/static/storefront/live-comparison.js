@@ -29,6 +29,33 @@
       [...cell.querySelectorAll('[role="alert"]')].map(message => message.textContent)]);
   }
 
+  function quantityIdentity(input, occurrences) {
+    const form = input.closest("form");
+    const productId = form?.elements.product_id?.value || form?.elements.expected_product_id?.value;
+    if (!productId) return "";
+    const unit = input.closest(".quantity-stepper-value")?.querySelector("small")?.textContent.trim() || "";
+    const base = JSON.stringify([productId, unit]);
+    const occurrence = occurrences.get(base) || 0;
+    occurrences.set(base, occurrence + 1);
+    return `${base}:${occurrence}`;
+  }
+
+  function dirtyQuantityDrafts(cell) {
+    const occurrences = new Map();
+    return new Map([...cell.querySelectorAll('input[name="quantity"]')]
+      .map(input => [quantityIdentity(input, occurrences), input])
+      .filter(([identity, input]) => identity && input.value !== input.defaultValue)
+      .map(([identity, input]) => [identity, input.value]));
+  }
+
+  function restoreQuantityDrafts(cell, drafts) {
+    const occurrences = new Map();
+    for (const input of cell.querySelectorAll('input[name="quantity"]')) {
+      const identity = quantityIdentity(input, occurrences);
+      if (drafts.has(identity)) input.value = drafts.get(identity);
+    }
+  }
+
   function applyStore(form, fresh, onlyLine = "", changedStore = "") {
     const store = form.dataset.liveRefresh;
     const freshForm = fresh.getElementById(form.id);
@@ -76,14 +103,9 @@
             === nextPhoto.querySelector("img")?.getAttribute("src")) nextPhoto.replaceWith(photo);
       }
       const quantityDrafts = changedStore && changedStore !== "all" && store !== changedStore
-        ? [...cell.querySelectorAll('input[name="quantity"]')]
-          .map(input => ({value: input.value, dirty: input.value !== input.defaultValue})) : [];
+        ? dirtyQuantityDrafts(cell) : null;
       cell.replaceChildren(...replacement.childNodes);
-      if (quantityDrafts.some(draft => draft.dirty)) {
-        [...cell.querySelectorAll('input[name="quantity"]')].forEach((input, index) => {
-          if (quantityDrafts[index]?.dirty) input.value = quantityDrafts[index].value;
-        });
-      }
+      if (quantityDrafts?.size) restoreQuantityDrafts(cell, quantityDrafts);
       updatedCells.push(cell);
     }
     freshBasket.open = currentBasket.open;

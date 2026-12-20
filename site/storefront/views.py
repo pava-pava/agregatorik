@@ -7,6 +7,7 @@ from dataclasses import asdict, replace
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
+from itertools import combinations
 from django.core.cache import cache
 from django.core import signing
 from django.db import transaction
@@ -229,33 +230,36 @@ def current_purchase(request, current_owner):
 
 
 def sync_lines(purchase, *, retain_all_choices=False):
-    """Keep identities for the ordered unchanged rows before pairing moved or edited rows."""
+    """Match exact rows in order, then pair remaining edited rows in place."""
     old = list(purchase.lines.all())
     new = split_list(purchase.text)
     by_new = {}
     unchanged = set()
-    matcher = SequenceMatcher(a=[item.text for item in old], b=new, autojunk=False)
-    for tag, a, b, c, d in matcher.get_opcodes():
-        if tag == "equal":
-            for old_index, new_index in zip(range(a, b), range(c, d)):
-                by_new[new_index] = old[old_index]
-                unchanged.add(old[old_index].pk)
-
-    remaining_old = [item for item in old if item.pk not in unchanged]
-    remaining_new = [(index, text) for index, text in enumerate(new) if index not in by_new]
-    exact = {}
-    for item in remaining_old:
-        exact.setdefault(item.text, []).append(item)
-    for index, text in remaining_new:
-        candidates = exact.get(text)
-        if candidates:
-            item = min(candidates, key=lambda line: abs(line.position - index))
-            candidates.remove(item)
+    old_by_text, new_by_text = {}, {}
+    for item in old:
+        old_by_text.setdefault(item.text, []).append(item)
+    for index, text in enumerate(new):
+        new_by_text.setdefault(text, []).append(index)
+    for text, old_matches in old_by_text.items():
+        new_matches = new_by_text.get(text, [])
+        count = min(len(old_matches), len(new_matches))
+        if not count:
+            continue
+        old_options = [old_matches] if len(old_matches) <= len(new_matches) else combinations(old_matches, count)
+        new_options = [new_matches] if len(new_matches) <= len(old_matches) else combinations(new_matches, count)
+        best_cost, best_pairs = None, None
+        for selected_old in old_options:
+            for selected_new in new_options:
+                pairs = list(zip(selected_old, selected_new))
+                cost = sum(abs(item.position - index) for item, index in pairs)
+                if best_cost is None or cost < best_cost:
+                    best_cost, best_pairs = cost, pairs
+        for item, index in best_pairs:
             by_new[index] = item
             unchanged.add(item.pk)
 
-    remaining_old = [item for item in remaining_old if item.pk not in unchanged]
-    remaining_new = [(index, text) for index, text in remaining_new if index not in by_new]
+    remaining_old = [item for item in old if item.pk not in unchanged]
+    remaining_new = [(index, text) for index, text in enumerate(new) if index not in by_new]
     matcher = SequenceMatcher(a=[item.text for item in remaining_old],
                               b=[text for _, text in remaining_new], autojunk=False)
     for tag, a, b, c, d in matcher.get_opcodes():

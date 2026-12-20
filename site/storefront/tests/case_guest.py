@@ -298,6 +298,22 @@ class GuestPurchaseTests(TestCase):
         self.assertEqual(lines[2].quantities, {'common-base': [500, 'мл'], 'vv': [1, 'уп']})
         self.assertEqual(lines[4].quantities, {'common-base': [1000, 'мл'], 'vv': [2, 'уп']})
 
+    def test_editing_first_adjacent_duplicate_keeps_second_duplicate_quantity(self):
+        client = Client()
+        post_home(client, 'Тверская, 13', 'Молоко 500 мл\nМолоко 500 мл')
+        purchase = Purchase.objects.get()
+        first, second = list(purchase.lines.all())
+        second.quantities = {'common-base': [1000, 'мл'], 'vv': [2, 'уп']}
+        second.save(update_fields=['quantities'])
+        purchase.text = 'Сок 500 мл\nМолоко 500 мл'
+        purchase.revision += 1
+        purchase.save(update_fields=['text', 'revision'])
+
+        lines = sync_lines(purchase)
+
+        self.assertEqual(lines[1].pk, second.pk)
+        self.assertEqual(lines[1].quantities, {'common-base': [1000, 'мл'], 'vv': [2, 'уп']})
+
     def test_general_conflict_resolution_restores_catalog_choice(self):
         client = Client()
         post_home(client, 'Тверская, 13', 'Сок 500 мл\nМолоко 930 мл')
