@@ -44,6 +44,11 @@ dialog#delete-address-confirm { box-sizing: border-box; width: min(26rem, calc(1
 dialog#address-book .address-rename label { margin-block: var(--space-xs); }
 .address-book-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--space-sm); margin-top: var(--space-md); min-width: 0; }
 .address-book-actions { grid-column: 1 / -1; }
+.address-search { display: grid; gap: var(--space-xs); min-width: 0; }
+.address-search-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.address-search [data-address-results]:not([hidden]) { display: grid; gap: var(--space-xs); }
+.address-search [data-address-results] button { width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.address-search [data-address-status], .address-search-hint { margin: 0; font-size: .9rem; }
 dialog#address-book label { display: block; margin-block: var(--space-sm); }
 dialog#address-book input { display: block; width: 100%; }
 main {

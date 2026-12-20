@@ -19,7 +19,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub, size
-from agregatorik.stores import LENTA, VV, StoreError
+from agregatorik.stores import AddressError, LENTA, VV, StoreError, search_moscow_addresses
 from .catalog import CATEGORIES, catalog_offer, demo_catalog_photo, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
@@ -362,6 +362,17 @@ def save_address_book(request, account, addresses, primary):
                                        primary_address=account.primary_address).update(
         addresses=addresses, primary_address=primary,
     ) == 1
+
+
+@require_POST
+def address_search(request):
+    try:
+        addresses = search_moscow_addresses(request.POST.get("address", ""))
+    except AddressError as exc:
+        return JsonResponse({"error": str(exc)}, status=422)
+    except StoreError:
+        return JsonResponse({"error": "Не удалось найти адрес. Повторите поиск."}, status=502)
+    return JsonResponse({"addresses": addresses})
 
 
 @require_POST

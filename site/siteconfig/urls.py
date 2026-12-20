@@ -7,6 +7,7 @@ urlpatterns = [
     path("account/register/", account_views.account_register, name="account_register"),
     path("account/import/", account_views.import_guest_purchase, name="import_guest_purchase"),
     path("account/logout/", account_views.account_logout, name="account_logout"),
+    path("addresses/search/", views.address_search, name="address_search"),
     path("catalog/lenta/", views.public_catalog_search, {"store": "lenta"}, name="lenta_catalog_search"),
     path("catalog/vkusvill/", views.public_catalog_search, {"store": "vv"}, name="vkusvill_catalog_search"),
     path("compare-test/", views.compare_test, name="compare_test"),

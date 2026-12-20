@@ -11,7 +11,7 @@ import re
 
 from agregatorik.model import AMOUNT, PACK, Basket, Need, catalog_photo_url, offer, options, parse
 from agregatorik.service import Market
-from agregatorik.stores import Client, LENTA, StoreError, VV
+from agregatorik.stores import AddressError, Client, LENTA, StoreError, VV
 from .quantities import offer_matches_need
 
 
@@ -109,6 +109,8 @@ def search_public_lenta(query, address):
         address = f"Москва, {address}"
     try:
         store_id, resolved = client.resolve(address)
+    except AddressError as exc:
+        raise LentaAddressError from exc
     except StoreError as exc:
         if str(exc) in ("для этого адреса не найден продуктовый магазин",
                         "не удалось подтвердить точку магазина"):

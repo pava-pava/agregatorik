@@ -19,7 +19,7 @@ from agregatorik.model import (
 )
 from agregatorik.service import Market
 from agregatorik.storage import DraftChanged
-from agregatorik.stores import LENTA, VV, Client, StoreError, geocode_moscow
+from agregatorik.stores import AddressError, LENTA, VV, Client, StoreError, geocode_moscow, search_moscow_addresses
 from agregatorik.widget import STALE, template, widget_data
 from research.tasks import BASKETS, QUERIES
 
@@ -241,6 +241,27 @@ class ModelTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
+    @patch("agregatorik.stores.request.urlopen")
+    def test_geocoder_never_receives_apartment_or_access_details(self, urlopen):
+        for value in ("Москва, Тверская 13, кв. 8", "Тверская 13 55", "Тверская 13 код 1234", "Тверская 13, домофон 1234", "Тверская, 13, 55", "Тверская 13, телефон 1234567890", "Тверская 13; комментарий"):
+            with self.subTest(value=value):
+                with self.assertRaises(AddressError):
+                    geocode_moscow(value)
+                with self.assertRaises(AddressError):
+                    search_moscow_addresses(value)
+        urlopen.assert_not_called()
+
+    @patch("agregatorik.stores.request.urlopen")
+    def test_address_search_returns_corpuses_and_selected_address_resolves(self, urlopen):
+        features = [{"properties": {"city": "Москва", "street": "Байкальская улица", "housenumber": f"41 к{n}"},
+                     "geometry": {"coordinates": [round(37.81 + n / 1000, 3), 55.81]}} for n in (1, 2)]
+        urlopen.return_value.__enter__.return_value.read.return_value = json.dumps({"features": features}).encode()
+        addresses = search_moscow_addresses("Байкальская 41")
+        self.assertEqual(addresses, ["Москва, Байкальская улица, 41, корпус 1", "Москва, Байкальская улица, 41, корпус 2"])
+        with self.assertRaises(StoreError):
+            geocode_moscow("Байкальская 41")
+        self.assertEqual(geocode_moscow(addresses[1]), (55.81, 37.812, addresses[1]))
+
     @patch("agregatorik.stores.request.urlopen")
     def test_geocode_requires_exact_moscow_house(self, urlopen):
         def feature(street, number, coordinates):

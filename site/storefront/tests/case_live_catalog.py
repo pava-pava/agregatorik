@@ -10,6 +10,20 @@ from storefront.services.store_searches import read_store_search
 class PublicCatalogTests(TestCase):
     endpoint = "/catalog/vkusvill/"
 
+    @patch("agregatorik.stores.request.urlopen")
+    def test_address_search_rejects_private_details_before_network(self, urlopen):
+        response = self.client.post("/addresses/search/", {"address": "Тверская 13, домофон 1234"})
+        self.assertEqual(response.status_code, 422)
+        urlopen.assert_not_called()
+
+    @patch("storefront.views.search_moscow_addresses", return_value=["Москва, Байкальская улица, 41, корпус 2"])
+    def test_address_search_returns_choices_without_saving_purchase(self, search):
+        response = self.client.post("/addresses/search/", {"address": "Байкальская 41"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"addresses": ["Москва, Байкальская улица, 41, корпус 2"]})
+        search.assert_called_once_with("Байкальская 41")
+        self.assertFalse(Purchase.objects.exists())
+
     @patch("storefront.services.live_search.Client")
     def test_public_cards_use_store_fields_and_send_only_the_query(self, make_client):
         source = make_client.return_value
