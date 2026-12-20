@@ -19,7 +19,7 @@ from agregatorik.model import (
 )
 from agregatorik.service import Market
 from agregatorik.storage import DraftChanged
-from agregatorik.stores import AddressError, LENTA, VV, Client, StoreError, geocode_moscow, search_moscow_addresses, search_moscow_streets
+from agregatorik.stores import AddressError, LENTA, VV, Client, StoreError, geocode_moscow, search_moscow_addresses, search_moscow_houses, search_moscow_streets
 from agregatorik.widget import STALE, template, widget_data
 from research.tasks import BASKETS, QUERIES
 
@@ -241,6 +241,9 @@ class ModelTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("agregatorik.stores._street_cache_path", return_value=None))
+
     @patch("agregatorik.stores.request.urlopen")
     def test_geocoder_never_receives_apartment_or_access_details(self, urlopen):
         for value in ("Москва, Тверская 13, кв. 8", "Тверская 13 55", "Тверская 13 код 1234", "Тверская 13, домофон 1234", "Тверская, 13, 55", "Тверская 13, телефон 1234567890", "Тверская 13; комментарий"):
@@ -251,6 +254,8 @@ class StoreTests(unittest.TestCase):
                     search_moscow_addresses(value)
                 with self.assertRaises(AddressError):
                     search_moscow_streets(value)
+                with self.assertRaises(AddressError):
+                    search_moscow_houses(value)
         urlopen.assert_not_called()
 
     @patch("agregatorik.stores.request.urlopen")
@@ -260,11 +265,48 @@ class StoreTests(unittest.TestCase):
         response.read.return_value = b'{"features": []}'
         for street, house in (("Охотный Ряд", "2"), ("Театральный проезд", "5"),
                               ("улица 8 Марта", "1"), ("проспект 60-летия Октября", "9"),
-                              ("улица 26 Бакинских Комиссаров", "5"), ("улица 800-летия Москвы", "4")):
+                              ("улица 26 Бакинских Комиссаров", "5"), ("улица 800-летия Москвы", "4"),
+                              ("улица 1905 года", "7"), ("улица 1812 года", "2")):
             with self.subTest(street=street):
                 self.assertEqual(search_moscow_addresses(f"{street} {house}"), [])
                 query = parse_qs(urlsplit(urlopen.call_args.args[0].full_url).query)["q"]
                 self.assertEqual(query, [f"Москва, {street}, {house}"])
+
+    @patch("agregatorik.stores.request.urlopen")
+    def test_compact_address_keeps_street_and_corpus(self, urlopen):
+        from urllib.parse import parse_qs, urlsplit
+        urlopen.return_value.__enter__.return_value.read.return_value = b'{"features": []}'
+        for value, expected in (("Тверская13", "Москва, Тверская, 13"),
+                                ("Покрышкина4", "Москва, Покрышкина, 4"),
+                                ("Байкальская41к2", "Москва, Байкальская, 41, корпус 2"),
+                                ("Охотный Ряд2", "Москва, Охотный Ряд, 2")):
+            self.assertEqual(search_moscow_addresses(value), [])
+            self.assertEqual(parse_qs(urlsplit(urlopen.call_args.args[0].full_url).query)["q"], [expected])
+
+    @patch("agregatorik.stores._street_bounds", return_value=(55.80, 37.77, 55.84, 37.85))
+    @patch("agregatorik.stores.request.urlopen")
+    def test_house_list_contains_corpuses_and_reuses_confirmed_coordinates(self, urlopen, bounds):
+        from collections import OrderedDict
+        from urllib.parse import parse_qs
+        street = "Байкальская улица"
+        def element(number, lat=55.818, lon=37.817):
+            return {"tags": {"addr:street": street, "addr:housenumber": number}, "center": {"lat": lat, "lon": lon}}
+        elements = [element("41 к2"), element("4"), element("41 к1"), element("41 к2", 55.8181),
+                    element("42", 55.818), element("42", 55.834)]
+        urlopen.return_value.__enter__.return_value.read.return_value = json.dumps({"elements": elements}).encode()
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "street-houses.sqlite"
+        with patch("agregatorik.stores._street_cache", OrderedDict()), patch("agregatorik.stores._street_cache_path", return_value=path):
+            result = search_moscow_houses("Москва, Байкальская улица")
+            self.assertEqual(result, ["Москва, Байкальская улица, 4", "Москва, Байкальская улица, 41, корпус 1", "Москва, Байкальская улица, 41, корпус 2"])
+            query = parse_qs(urlopen.call_args.args[0].data.decode())["data"][0]
+            self.assertIn('["addr:street"="Байкальская улица"]', query)
+            lat, lon, label = geocode_moscow(result[2])
+            self.assertAlmostEqual(lat, 55.81805)
+            self.assertAlmostEqual(lon, 37.817)
+            self.assertEqual(label, result[2])
+            with patch("agregatorik.stores._street_cache", OrderedDict()):
+                self.assertEqual(search_moscow_houses("Москва, Байкальская улица"), result)
+            urlopen.assert_called_once()
 
     @patch("agregatorik.stores.request.urlopen")
     def test_street_suggestions_are_moscow_street_names_without_house_numbers(self, urlopen):

@@ -16,7 +16,7 @@ function harness() {
   const input = {...control(), value: '', focus() {}, dispatchEvent(event) { this.listeners[event.type](); }};
   const status = {};
   const results = {
-    id: 'address-options', hidden: true, children: [],
+    ...control(), id: 'address-options', hidden: true, children: [],
     replaceChildren() { this.children = []; }, append(child) { this.children.push(child); },
     querySelectorAll() { return this.children; }, contains(child) { return this.children.includes(child); },
   };
@@ -55,18 +55,25 @@ test('street search starts before house number, then house search debounces chan
   assert.equal(page.status.textContent, 'Выберите улицу');
   page.results.children[0].click();
   assert.equal(page.input.value, 'Москва, Байкальская улица, ');
-  assert.equal(page.status.textContent, 'Укажите номер дома');
+  assert.equal(page.status.textContent, 'Загружаем дома и корпуса…');
+  assert.equal(page.results.hidden, false);
+  assert.equal(page.results.attributes['aria-busy'], 'true');
   assert.equal(page.timers.size, 0);
+  assert.equal(page.requests[1].options.body.get('street'), 'Москва, Байкальская улица');
+  page.reply(1, ['Москва, Байкальская улица, 4', 'Москва, Байкальская улица, 41, корпус 1', 'Москва, Байкальская улица, 41, корпус 2']);
+  await new Promise(setImmediate);
+  assert.equal(page.results.children.length, 3);
   page.type('Москва, Байкальская улица, 4');
   page.type('Москва, Байкальская улица, 41');
-  assert.equal(page.timers.size, 1);
-  const pending = page.runTimer();
-  assert.equal(page.requests[1].options.body.get('address'), 'Москва, Байкальская улица, 41');
-  page.reply(1, ['Москва, Байкальская улица, 41, корпус 1']);
-  await pending;
+  assert.equal(page.timers.size, 0);
+  assert.equal(page.requests.length, 2);
+  assert.equal(page.results.children.length, 2);
+  page.type('Москва, Байкальская улица, 41к2');
+  assert.equal(page.results.children.length, 1);
+  assert.equal(page.results.children[0].textContent, 'Москва, Байкальская улица, 41, корпус 2');
   assert.equal(page.input.attributes['aria-expanded'], 'true');
   page.results.children[0].click();
-  assert.equal(page.input.value, 'Москва, Байкальская улица, 41, корпус 1');
+  assert.equal(page.input.value, 'Москва, Байкальская улица, 41, корпус 2');
   assert.equal(page.results.hidden, true);
   assert.equal(page.timers.size, 0);
   assert.equal(page.status.textContent, 'Адрес выбран');

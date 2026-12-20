@@ -9,6 +9,8 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
   let selectedValue = null;
   let cached = null;
   let edited = false;
+  let selectedStreet = null;
+  let streetHouses = null;
 
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-autocomplete", "list");
@@ -22,6 +24,7 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     active = -1;
     results.replaceChildren();
     results.hidden = true;
+    results.removeAttribute("aria-busy");
     status.hidden = true;
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
@@ -29,15 +32,39 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
 
   function choose(address, street) {
     reset();
+    if (street || !selectedStreet || !address.startsWith(`${selectedStreet},`)) {
+      selectedStreet = street ? address : null;
+      streetHouses = null;
+    }
     selectedValue = street ? `${address}, ` : address;
     input.value = selectedValue;
     input.dispatchEvent(new Event("input", {bubbles: true}));
     status.hidden = false;
     status.textContent = street ? "Укажите номер дома" : "Адрес выбран";
     input.focus();
+    if (street) {
+      selectedValue = null;
+      pending = true;
+      search(input.value.trim(), generation, address);
+    }
+  }
+
+  function houseSuffix(value) {
+    return value.toLocaleLowerCase("ru-RU").replace(/^\s*(?:дом\s+|д\.\s*)/, "")
+      .replace(/корпус|корп\.?/g, "к").replace(/строение|стр\.?/g, "с")
+      .replace(/[\s,.]+/g, "");
+  }
+
+  function filteredHouses(query) {
+    if (!selectedStreet || streetHouses === null || !query.startsWith(`${selectedStreet},`)) return null;
+    const suffix = houseSuffix(query.slice(selectedStreet.length + 1));
+    return streetHouses.filter(address => address.startsWith(`${selectedStreet},`)
+      && houseSuffix(address.slice(selectedStreet.length + 1)).startsWith(suffix));
   }
 
   function show(data) {
+    results.replaceChildren();
+    results.removeAttribute("aria-busy");
     const street = Array.isArray(data.streets);
     const choices = street ? data.streets : data.addresses;
     status.hidden = false;
@@ -58,28 +85,48 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     input.setAttribute("aria-expanded", String(!results.hidden));
   }
 
-  async function search(query, request) {
+  async function search(query, request, street = null) {
     if (request !== generation || input.value.trim() !== query) return;
     status.hidden = false;
-    status.textContent = "Ищем адрес…";
+    status.textContent = street ? "Загружаем дома и корпуса…" : "Ищем адрес…";
+    if (street) {
+      const loading = document.createElement("p");
+      loading.textContent = status.textContent;
+      results.append(loading);
+      results.hidden = false;
+      results.setAttribute("aria-busy", "true");
+      input.setAttribute("aria-expanded", "true");
+    }
     try {
       const response = await fetch(group.dataset.addressSearch, {
         method: "POST",
-        body: new URLSearchParams({address: query}),
+        body: new URLSearchParams(street ? {address: query, street} : {address: query}),
         headers: {"X-CSRFToken": document.querySelector('#purchase-editor [name="csrfmiddlewaretoken"]').value},
       });
       const data = await response.json();
+      if (street && response.ok && selectedStreet === street) streetHouses = data.addresses;
       if (request !== generation || input.value.trim() !== query) return;
       if (!response.ok) {
+        results.replaceChildren();
+        results.hidden = true;
+        input.setAttribute("aria-expanded", "false");
         status.textContent = data.error || "Не удалось найти адрес.";
         return;
       }
       cached = {query, data};
       show(data);
     } catch {
-      if (request === generation) status.textContent = "Не удалось найти адрес. Измените запрос и попробуйте снова.";
+      if (request === generation) {
+        results.replaceChildren();
+        results.hidden = true;
+        input.setAttribute("aria-expanded", "false");
+        status.textContent = "Не удалось найти адрес. Укажите номер дома вручную.";
+      }
     } finally {
-      if (request === generation) pending = false;
+      if (request === generation) {
+        pending = false;
+        results.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -88,18 +135,27 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     reset();
     const query = input.value.trim();
     if (!/(?:[а-яё].*){3}/iu.test(query)) return;
+    const houses = filteredHouses(query);
+    if (houses?.length || (houses !== null && query === `${selectedStreet},`)) {
+      show({addresses: houses});
+      return;
+    }
     if (cached?.query === query) {
       show(cached.data);
       return;
     }
     pending = true;
     const request = generation;
-    timer = setTimeout(() => search(query, request), 550);
+    timer = setTimeout(() => search(query, request, query === `${selectedStreet},` ? selectedStreet : null), 550);
   }
 
   input.addEventListener("input", () => {
     if (input.value === selectedValue) return;
     selectedValue = null;
+    if (selectedStreet && !input.value.startsWith(`${selectedStreet},`)) {
+      selectedStreet = null;
+      streetHouses = null;
+    }
     edited = true;
     reset();
     startSearch();
@@ -119,6 +175,7 @@ document.querySelectorAll("[data-address-search]").forEach((group) => {
     }
     if (results.hidden) return;
     const options = [...results.querySelectorAll('[role="option"]')];
+    if (!options.length) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (active < 0) active = event.key === "ArrowDown" ? 0 : options.length - 1;

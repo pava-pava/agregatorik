@@ -31,6 +31,25 @@ class PublicCatalogTests(TestCase):
         self.assertEqual(response.json(), {"addresses": [], "streets": ["Москва, Байкальская улица"]})
         search.assert_called_once_with("Байкал")
 
+    @patch("storefront.views.search_moscow_houses", return_value=["Москва, Байкальская улица, 41, корпус 2"])
+    def test_address_search_returns_houses_on_selected_street(self, search):
+        response = self.client.post("/addresses/search/", {"street": "Москва, Байкальская улица", "address": "Москва, Байкальская улица,"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"addresses": ["Москва, Байкальская улица, 41, корпус 2"]})
+        search.assert_called_once_with("Москва, Байкальская улица")
+
+    def test_incomplete_address_does_not_replace_saved_purchase_or_revision(self):
+        self.client.post("/", {"text": "Молоко 1 л", "address": "Тверская, 13"})
+        purchase = Purchase.objects.get()
+        revision = purchase.revision
+        response = self.client.post("/", {"purchase_id": purchase.pk, "revision": revision, "intent": "compare", "text": "Молоко 2 л", "address": "Москва, Байкальская улица,"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Укажите улицу и номер дома в Москве.")
+        self.assertEqual(response.context["form_text"], "Молоко 2 л")
+        self.assertEqual(response.context["form_address"], "Москва, Байкальская улица,")
+        purchase.refresh_from_db()
+        self.assertEqual((purchase.address, purchase.text, purchase.revision), ("Тверская, 13", "Молоко 1 л", revision))
+
     @patch("agregatorik.stores.request.urlopen")
     def test_partial_street_cannot_be_saved_as_complete_address(self, urlopen):
         response = self.client.post("/", {"intent": "save_address", "new_address": "Москва, Байкальская улица,", "text": "молоко 1 л", "label": "Дом"}, follow=True)

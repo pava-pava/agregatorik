@@ -19,7 +19,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub, size
-from agregatorik.stores import AddressError, LENTA, VV, StoreError, search_moscow_addresses, search_moscow_streets, validate_moscow_address
+from agregatorik.stores import AddressError, LENTA, VV, StoreError, search_moscow_addresses, search_moscow_houses, search_moscow_streets, validate_moscow_address
 from .catalog import CATEGORIES, catalog_offer, demo_catalog_photo, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
@@ -377,6 +377,8 @@ def save_address_book(request, account, addresses, primary):
 @require_POST
 def address_search(request):
     try:
+        if request.POST.get("street"):
+            return JsonResponse({"addresses": search_moscow_houses(request.POST["street"])})
         value = request.POST.get("address", "")
         try:
             addresses = search_moscow_addresses(value)
@@ -385,7 +387,9 @@ def address_search(request):
     except AddressError as exc:
         return JsonResponse({"error": str(exc)}, status=422)
     except StoreError:
-        return JsonResponse({"error": "Не удалось найти адрес. Повторите поиск."}, status=502)
+        message = ("Не удалось загрузить дома. Укажите номер дома вручную или повторите поиск."
+                   if request.POST.get("street") else "Не удалось найти адрес. Повторите поиск.")
+        return JsonResponse({"error": message}, status=502)
     return JsonResponse({"addresses": addresses})
 
 
@@ -438,6 +442,8 @@ def home(request):
     if request.method == "GET" and purchase and request.GET.get("saved_invalid") == "1":
         needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
         error = list_error or ("Проверьте название и количество в отмеченных строках." if line_errors else "")
+    if request.method == "GET" and purchase and request.GET.get("invalid_conflict_address") == "1":
+        error = "Укажите полный адрес в редакторе. Черновик с неполным адресом не может заменить сохранённую покупку."
     form_text = purchase.text if purchase else ""
     form_address = purchase.address if purchase else ""
     address_book = [entry.copy() for entry in account.addresses] if account else request.session.get("site_addresses", [])
@@ -568,6 +574,9 @@ def home(request):
                 request.session.pop(f"site_conflict_catalog_choices_{draft.pk}", None)
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#conflicts")
 
+            if draft.address.strip() and _address_problem(draft.address) and not _address_problem(purchase.address):
+                return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={draft.pk}&invalid_conflict_address=1#conflicts")
+
             try:
                 expected_revision = int(request.POST.get("revision", ""))
             except (TypeError, ValueError):
@@ -648,7 +657,14 @@ def home(request):
             if not posted_id:
                 expected_revision = None
             changed = 0
-            if expected_revision is not None:
+            invalid_address = (expected_revision == purchase.revision
+                               and (form_address.strip() or action == "compare") and _address_problem(form_address)
+                               and not _address_problem(purchase.address))
+            if invalid_address:
+                needs, line_errors, list_error, address_error = validate_purchase_input(form_address, form_text)
+                error = address_error
+                form_catalog_choices = request.POST.getlist("catalog_choice")[:30]
+            elif expected_revision is not None:
                 with transaction.atomic():
                     changed = Purchase.objects.filter(
                         pk=purchase.pk, owner=current_owner, revision=expected_revision
@@ -669,7 +685,7 @@ def home(request):
                     error = address_error or list_error or "Исправьте отмеченные строки списка."
                 if action == "compare" and not error:
                     return redirect_to_purchase_comparison(purchase)
-            else:
+            elif not invalid_address:
                 purchase.refresh_from_db()
                 # Persist each conflict independently: concurrent requests with the
                 # same Django session cookie can overwrite session snapshots.

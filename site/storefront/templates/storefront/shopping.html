@@ -7,10 +7,10 @@
   <title>Список покупок в Москве | Agregatorik</title>
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
-  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=48">
+  <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=49">
   <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=2"></script>
   <script defer src="{% static 'storefront/shopping.js' %}?v=20"></script>
-  <script defer src="{% static 'storefront/address-search.js' %}?v=3"></script>
+  <script defer src="{% static 'storefront/address-search.js' %}?v=4"></script>
   <script defer src="{% static 'storefront/live-catalog.js' %}?v=7"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
   <script defer src="{% static 'storefront/signin.js' %}?v=3"></script>
@@ -41,7 +41,7 @@
         {% if list_line_errors %}<ul id="list-line-errors" class="form-errors" aria-label="Ошибки списка" role="alert">{% for item in list_line_errors %}<li>Строка {{ item.line }}: {{ item.message }}</li>{% endfor %}</ul>{% else %}<span id="list-line-errors" hidden></span>{% endif %}
         <div class="field-title">
           <label for="address">Адрес доставки</label>
-          <p id="address-hint">Москва, улица и дом. Для поиска отправим их в Photon (OpenStreetMap), координаты — Ленте. Без квартиры и домофона.</p>
+          <p id="address-hint">Москва, улица и дом. Поиск через Photon и Overpass VK Maps (OpenStreetMap), координаты — Ленте. Без квартиры и домофона.</p>
         </div>
         <div class="address-search" data-address-search="{% url 'address_search' %}">
           <div class="address-search-field">
@@ -172,7 +172,7 @@
           <input id="new-address" form="purchase-editor" name="new_address" maxlength="160" autocomplete="off" placeholder="Тверская, 13" value="{{ address_form_new }}" aria-describedby="new-address-hint">
           <div id="new-address-options" data-address-results role="listbox" aria-label="Найденные адреса" hidden></div>
         </div>
-        <p id="new-address-hint" class="address-search-hint">Поиск через Photon (OpenStreetMap). Без квартиры и домофона.</p>
+        <p id="new-address-hint" class="address-search-hint">Поиск через Photon и Overpass VK Maps (OpenStreetMap). Без квартиры и домофона.</p>
         <p data-address-status role="status" hidden></p>
       </div>
       <label>Название<input form="purchase-editor" name="label" maxlength="40" value="{{ address_form_label }}"></label>
