@@ -137,7 +137,11 @@ def search_public_lenta(query, address):
         if type(stock) not in (int, float) or not (stock == 0 or _positive_number(stock)):
             stock = None
         condition = ""
-        if row.get("priceType") == "promo":
+        price = _catalog_price(row.get("price"))
+        if row.get("priceType") == "card":
+            price = _catalog_price(row.get("priceRegular"))
+            condition = "Цена без карты" if price else "Обычная цена не указана"
+        elif row.get("priceType") == "promo":
             regular = _catalog_price(row.get("priceRegular"))
             condition = f"Акция. Обычная цена {regular}" if regular else "Акционная цена"
         pack = _catalog_text(row.get("package"), 80)
@@ -145,7 +149,7 @@ def search_public_lenta(query, address):
         items.append(_include_barcode({
             "id": product_id, "name": name, "pack": pack,
             "line": _catalog_line(name, pack, (weight if _positive_number(weight) else 1000) if row.get("isWeight") else None),
-            "price": _catalog_price(row.get("price")), "condition": condition, "stock": stock,
+            "price": price, "condition": condition, "stock": stock,
         }, row))
         if image := catalog_photo_url(row, vv=False):
             items[-1]["image"] = image

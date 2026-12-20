@@ -3,6 +3,7 @@ from django.test import TestCase, Client
 from agregatorik.model import parse
 from storefront.catalog import CATALOG
 from storefront.models import Purchase, PurchaseConflict, PurchaseOfferChoice
+from storefront.views import sync_lines
 
 
 def post_home(client, address, text, intent=None, follow=False):
@@ -187,8 +188,8 @@ class GuestPurchaseTests(TestCase):
         session = client.session
         session['site_addresses'] = [{'address': 'Тверская, 13', 'label': 'Адрес'}]
         session.save()
-        original_choice = '0:vv:catalog-milk-930'
-        PurchaseOfferChoice.objects.create(line=original.lines.get(), store='vv', offer_key='catalog-milk-930', revision=original.revision)
+        original_choice = '0:lenta:catalog-milk-930'
+        PurchaseOfferChoice.objects.create(line=original.lines.get(), store='lenta', offer_key='catalog-milk-930', revision=original.revision)
         client.post('/purchases/new/')
         post_home(client, 'Арбат, 1', 'Сыр 200 г')
         other = Purchase.objects.exclude(pk=original.pk).get()
@@ -203,7 +204,7 @@ class GuestPurchaseTests(TestCase):
         page = client.get(response['Location'])
         self.assertEqual(page.context['purchase'].pk, original.pk)
         self.assertContains(page, 'Молоко 930 мл')
-        self.assertContains(page, 'data-saved-catalog-choice="0:vv:catalog-milk-930"')
+        self.assertContains(page, 'data-saved-catalog-choice="0:lenta:catalog-milk-930"')
         self.assertContains(page, 'data-saved-catalog-line="Молоко 930 мл"')
 
         client.post('/', {
@@ -239,6 +240,60 @@ class GuestPurchaseTests(TestCase):
         page = client.get(f'/purchases/{purchase.pk}/comparison/')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'вариант')
+
+    def test_reordering_lines_keeps_catalog_article_and_saved_quantity(self):
+        client = Client()
+        post_home(client, 'Тверская, 13', 'Сок 500 мл\nМолоко 930 мл')
+        purchase = Purchase.objects.get()
+        juice, milk = list(purchase.lines.all())
+        milk.quantities = {'common-base': [930, 'мл'], 'vv': [2, 'уп']}
+        milk.save(update_fields=['quantities'])
+        PurchaseOfferChoice.objects.create(line=milk, store='vv', offer_key='catalog-milk-930', revision=purchase.revision)
+        purchase.text = 'Молоко 930 мл\nСок 500 мл'
+        purchase.revision += 1
+        purchase.save(update_fields=['text', 'revision'])
+
+        lines = sync_lines(purchase)
+
+        self.assertEqual(lines[0].pk, milk.pk)
+        self.assertEqual(lines[0].quantities, {'common-base': [930, 'мл'], 'vv': [2, 'уп']})
+        self.assertEqual(lines[0].offer_choices.get().offer_key, 'catalog-milk-930')
+        self.assertEqual(lines[0].offer_choices.get().revision, purchase.revision)
+        self.assertEqual(lines[1].pk, juice.pk)
+
+    def test_general_conflict_resolution_restores_catalog_choice(self):
+        client = Client()
+        post_home(client, 'Тверская, 13', 'Сок 500 мл\nМолоко 930 мл')
+        purchase = Purchase.objects.get()
+        choice = '1:lenta:catalog-milk-930'
+        client.post('/', {
+            'purchase_id': purchase.pk, 'revision': purchase.revision,
+            'address': purchase.address, 'text': purchase.text,
+            'catalog_choice': [choice], 'intent': 'compare',
+        })
+        purchase.refresh_from_db()
+        self.assertEqual(PurchaseOfferChoice.objects.get(line__purchase=purchase, store='lenta').offer_key, 'catalog-milk-930')
+        stale_revision = purchase.revision
+        post_home(client, purchase.address, 'Сок 500 мл\nМолоко 930 мл\nХлеб 400 г')
+        purchase.refresh_from_db()
+        response = client.post('/', {
+            'purchase_id': purchase.pk, 'revision': stale_revision,
+            'address': purchase.address, 'text': 'Сок 500 мл\nМолоко 930 мл',
+            'catalog_choice': [choice], 'intent': 'compare',
+        })
+        self.assertIn('conflict=', response['Location'])
+        conflict = PurchaseConflict.objects.get(purchase=purchase)
+        self.assertEqual(client.session[f'site_conflict_catalog_choices_{conflict.pk}'], [choice])
+
+        client.post('/', {
+            'purchase_id': purchase.pk, 'revision': purchase.revision,
+            'conflict_id': conflict.pk, 'intent': 'resolve_conflict',
+        })
+
+        purchase.refresh_from_db()
+        milk_choice = PurchaseOfferChoice.objects.get(line__purchase=purchase, line__text='Молоко 930 мл', store='lenta')
+        self.assertEqual(milk_choice.offer_key, 'catalog-milk-930')
+        self.assertEqual(milk_choice.revision, purchase.revision)
 
     def test_stale_address_form_becomes_conflict_instead_of_overwriting_purchase(self):
         client = Client()

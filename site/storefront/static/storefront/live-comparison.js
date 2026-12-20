@@ -28,15 +28,18 @@
       Boolean(cell.querySelector("form.quantity-restore"))]);
   }
 
-  function applyStore(form, fresh, onlyLine = "") {
+  function applyStore(form, fresh, onlyLine = "", replaceBasket = true) {
     const store = form.dataset.liveRefresh;
     const freshForm = fresh.getElementById(form.id);
     const side = store === "lenta" ? "left" : "right";
     const basketId = `basket-action-${side}`;
     const currentBasket = document.getElementById(basketId)?.parentElement;
     const freshBasket = fresh.getElementById(basketId)?.parentElement;
-    const activeBasketControl = currentBasket?.contains(document.activeElement) ? document.activeElement : null;
+    const activeBasketControl = replaceBasket && currentBasket?.contains(document.activeElement) ? document.activeElement : null;
     const activeBasketControlId = activeBasketControl?.id;
+    const feeDrafts = replaceBasket
+      ? [...(currentBasket?.querySelectorAll(".delivery-fees-form input[name=fee]") || [])]
+        .map(input => ({value: input.value, dirty: input.value !== input.defaultValue})) : [];
     const currentCells = columns(document, store);
     const freshCells = new Map(columns(fresh, store).map(cell => [cell.getAttribute("headers"), cell]));
     const header = fresh.getElementById(`store-${store}`);
@@ -75,9 +78,14 @@
       cell.replaceChildren(...replacement.childNodes);
       updatedCells.push(cell);
     }
-    freshBasket.open = currentBasket.open;
-    currentBasket.replaceWith(freshBasket);
-    if (activeBasketControlId) freshBasket.querySelector(`#${activeBasketControlId}`)?.focus({preventScroll: true});
+    if (replaceBasket) {
+      freshBasket.open = currentBasket.open;
+      currentBasket.replaceWith(freshBasket);
+      [...freshBasket.querySelectorAll(".delivery-fees-form input[name=fee]")].forEach((input, index) => {
+        if (feeDrafts[index]?.dirty) input.value = feeDrafts[index].value;
+      });
+      if (activeBasketControlId) freshBasket.querySelector(`#${activeBasketControlId}`)?.focus({preventScroll: true});
+    }
     document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [...updatedCells, freshBasket]}));
   }
 
@@ -175,10 +183,9 @@
         if (heading.querySelector(".quantity-editor .form-error")) return;
       }
       if (forms.length) {
-        const affected = forms.filter(item => store === "all" || item.dataset.liveRefresh === store);
-        for (const refreshForm of affected) {
+        for (const [index, refreshForm] of forms.entries()) {
           if (store === "all") refreshForm.elements.revision.value = fresh.getElementById(refreshForm.id).elements.revision.value;
-          applyStore(refreshForm, fresh, heading.id);
+          applyStore(refreshForm, fresh, heading.id, index === 0);
         }
       } else {
         const freshCell = freshHeading.closest(".product-group");

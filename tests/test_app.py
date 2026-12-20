@@ -96,6 +96,11 @@ class ModelTests(unittest.TestCase):
         self.assertEqual((p.amount, p.count, p.cost), (2700, 3, 29997))
         self.assertEqual(offer(VV, MILK, VROW).amount, 2000)
 
+    def test_split_list_handles_unicode_line_separator(self):
+        self.assertEqual(parse("Молоко 1 л\u2028Сок 500 мл"), [
+            Need("молоко", 1000, "мл"), Need("сок", 500, "мл"),
+        ])
+
     def test_mismatch_and_stock(self):
         self.assertIsNone(offer(LENTA, MILK, dict(LROW, package="900г")))
         self.assertIsNone(offer(LENTA, MILK, dict(LROW, stock=1)))

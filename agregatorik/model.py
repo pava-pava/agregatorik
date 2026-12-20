@@ -126,7 +126,8 @@ GENITIVE = {
 
 
 def split_list(text):
-    return [s.strip() for s in re.split(r"[\n;]+|(?<!\d),|,(?!\d)", text) if s.strip()]
+    return [part.strip() for line in text.splitlines()
+            for part in re.split(r";+|(?<!\d),|,(?!\d)", line) if part.strip()]
 
 
 def parse(text):

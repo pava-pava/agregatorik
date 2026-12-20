@@ -229,36 +229,44 @@ def current_purchase(request, current_owner):
 
 
 def sync_lines(purchase, *, retain_all_choices=False):
-    """Keep identities for unchanged rows and pair edited rows in place."""
+    """Keep line identities when rows move and pair edited rows in place."""
     old = list(purchase.lines.all())
     new = split_list(purchase.text)
-    matcher = SequenceMatcher(a=[item.text for item in old], b=new, autojunk=False)
-    retained = set()
-    unchanged = []
-    result = []
+    by_new = {}
+    unchanged = set()
+    exact = {}
+    for item in old:
+        exact.setdefault(item.text, []).append(item)
+    for index, text in enumerate(new):
+        candidates = exact.get(text)
+        if candidates:
+            item = candidates.pop(0)
+            by_new[index] = item
+            unchanged.add(item.pk)
+
+    remaining_old = [item for item in old if item.pk not in unchanged]
+    remaining_new = [(index, text) for index, text in enumerate(new) if index not in by_new]
+    matcher = SequenceMatcher(a=[item.text for item in remaining_old],
+                              b=[text for _, text in remaining_new], autojunk=False)
     for tag, a, b, c, d in matcher.get_opcodes():
-        if tag == "equal":
-            pairs = zip(old[a:b], new[c:d])
-        elif tag == "replace":
-            pairs = zip(old[a:b], new[c:d])
-        else:
-            pairs = []
-        paired = list(pairs)
-        for item, text in paired:
-            retained.add(item.pk)
-            if tag == "equal":
-                unchanged.append(item.pk)
-            elif item.text != text:
-                item.quantities = {}
-            item.text = text
-            result.append(item)
-        if tag in ("replace", "insert"):
-            for text in new[c + len(paired):d]:
-                result.append(PurchaseLine(purchase=purchase, text=text))
-    purchase.lines.exclude(pk__in=retained).delete()
-    for position, item in enumerate(result):
+        if tag != "replace":
+            continue
+        for offset in range(min(b - a, d - c)):
+            item = remaining_old[a + offset]
+            new_index, text = remaining_new[c + offset]
+            item.quantities = {} if item.text != text else item.quantities
+            by_new[new_index] = item
+
+    retained = {item.pk for item in by_new.values()}
+    result = []
+    for position, text in enumerate(new):
+        item = by_new.get(position) or PurchaseLine(purchase=purchase, text=text)
+        item.text = text
         item.position = position
         item.save()
+        retained.add(item.pk)
+        result.append(item)
+    purchase.lines.exclude(pk__in=retained).delete()
     choices = PurchaseOfferChoice.objects.filter(line_id__in=unchanged, revision=purchase.revision - 1)
     if not retain_all_choices:
         choices = choices.filter(Q(offer_key__startswith="catalog-") | Q(store__in=PurchaseOfferChoice.LIVE_STORES.values()))
@@ -628,6 +636,7 @@ def home(request):
                     purchase=purchase, address=form_address, text=form_text,
                     base_revision=expected_revision,
                 )
+                request.session[f"site_conflict_catalog_choices_{conflict_draft.pk}"] = request.POST.getlist("catalog_choice")[:30]
                 return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={conflict_draft.pk}#conflicts")
     demo_error = request.session.pop("demo_error", "")
     line_feedback = request.session.pop("line_feedback", {})

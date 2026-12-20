@@ -64,6 +64,9 @@ class PublicCatalogTests(TestCase):
         source.search.return_value = [{
             "id": 891993, "name": "Молоко NEO 950г", "package": "950г", "price": 179.99,
             "priceRegular": 244.99, "priceType": "promo", "stock": 15,
+        }, {
+            "id": 891994, "name": "Молоко обычная цена", "package": "1л", "price": 150,
+            "priceRegular": 250, "priceType": "card", "stock": 4,
         }, {"id": 2, "name": "Сахар", "stock": 0}, {"id": 3, "name": "Яйца"}]
         response = self.client.post("/catalog/lenta/", {"q": "молоко", "address": "Тверская, 13"})
         self.assertEqual(response.status_code, 200)
@@ -77,7 +80,9 @@ class PublicCatalogTests(TestCase):
             "id": 891993, "name": "Молоко NEO 950г", "pack": "950г", "price": "179,99 ₽",
             "condition": "Акция. Обычная цена 244,99 ₽", "stock": 15, "line": "Молоко NEO 950г",
         })
-        self.assertEqual([item["stock"] for item in result["items"]], [15, 0, None])
+        self.assertEqual(result["items"][1]["price"], "250 ₽")
+        self.assertEqual(result["items"][1]["condition"], "Цена без карты")
+        self.assertEqual([item["stock"] for item in result["items"]], [15, 4, 0, None])
 
     @patch("storefront.services.live_search.Client")
     @patch("agregatorik.service.Client")
