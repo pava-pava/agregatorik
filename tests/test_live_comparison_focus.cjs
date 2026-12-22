@@ -205,14 +205,14 @@ test('substitution keeps focus on another control reached while the request is p
 });
 
 test('one store quantity change updates that basket and preserves the other store draft', async () => {
-  const h = harness({dialogOpen: false, feeValues: ['250', '99', '500', 'Card', '5', '100'], quantityAction: true});
+  const h = harness({dialogOpen: false, feeValues: ['250', '99', '500', 'Card', '5'], quantityAction: true});
   await h.listeners.submit({target: h.chooseForm, submitter: h.submitter, preventDefault() {}});
   assert.equal(h.currentCell.replaced, true);
   assert.equal(h.lentaCell.replaced, true);
   assert.equal(h.freshLentaQuantity.value, '7');
   assert.equal(h.leftBasket.replaced, true);
   assert.equal(h.rightBasket.replaced, true);
-  assert.deepEqual(h.freshFees.map(input => input.value), ['250', '99', '500', 'Card', '5', '100']);
+  assert.deepEqual(h.freshFees.map(input => input.value), ['250', '99', '500', 'Card', '5']);
 });
 
 test('common quantity update clears an inline error with unchanged store content', async () => {

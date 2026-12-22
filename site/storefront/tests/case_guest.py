@@ -771,22 +771,27 @@ class DemoTests(TestCase):
         self.assertEqual(client.session['delivery_fees:demo:lenta']['fees'], [0, 0, 0])
         self.assertNotIn('delivery_fees:demo:vv', client.session)
 
-    def test_cashback_rate_and_limit_apply_to_full_payment(self):
+    def test_cashback_rate_applies_to_full_payment_without_limit(self):
         client = Client()
         signature = client.get('/demo/').context['basket_reviews'][0]['fees']['signature']
         data = {'store': 'lenta', 'signature': signature, 'fee': ['99', '30', '0'],
-                'cashback_card': 'Моя карта', 'cashback_rate': '10', 'cashback_limit': '100'}
+                'cashback_card': 'Моя карта', 'cashback_rate': '10'}
         page = client.post('/demo/fees/', data, follow=True)
         fees = page.context['basket_reviews'][0]['fees']
         self.assertEqual(fees['total'], '1369 ₽')
-        self.assertEqual(fees['cashback']['return'], '100 ₽')
-        self.assertEqual(fees['cashback']['net'], '1269 ₽')
+        self.assertEqual(fees['cashback']['return'], '136,90 ₽')
+        self.assertEqual(fees['cashback']['net'], '1232,10 ₽')
         self.assertIsNone(page.context['basket_reviews'][1]['fees']['cashback']['return'])
         self.assertContains(page, 'Моя карта')
-        data['cashback_limit'] = ''
-        fees = client.post('/demo/fees/', data, follow=True).context['basket_reviews'][0]['fees']
+        self.assertNotContains(page, 'name="cashback_limit"')
+        session = client.session
+        record = session['delivery_fees:demo:lenta']
+        record['cashback']['limit'] = 100
+        session['delivery_fees:demo:lenta'] = record
+        session.save()
+        fees = client.get('/demo/').context['basket_reviews'][0]['fees']
         self.assertEqual(fees['cashback']['return'], '136,90 ₽')
-        self.assertTrue(fees['cashback']['estimated_limit'])
+        self.assertTrue(fees['cashback']['estimated'])
         data['cashback_rate'] = '101'
         fees = client.post('/demo/fees/', data, follow=True).context['basket_reviews'][0]['fees']
         self.assertTrue(fees['error'])

@@ -1,7 +1,7 @@
 <section class="comparison-costs" id="comparison-costs" aria-labelledby="comparison-costs-title">
   <h2 id="comparison-costs-title">Итоговая стоимость</h2>
   <p>Укажите доставку, сборы и минимум заказа. Пустое поле означает неизвестную сумму, 0 — отсутствие платы.</p>
-  <p>Кешбэк рассчитывается по введённым условиям карты на весь платёж, включая доставку и сборы. Пустой лимит означает, что фактический возврат может быть меньше прогноза.</p>
+  <p>Кешбэк рассчитывается по введённым условиям карты на весь платёж, включая доставку и сборы. Фактический возврат зависит от условий банка.</p>
   <datalist id="cashback-cards">{% for card in request.session.cashback_cards %}<option value="{{ card }}">{% endfor %}</datalist>
   <div class="comparison-costs-grid">
     {% for review in basket_reviews %}<form id="costs-{{ review.side }}" class="delivery-fees-form" method="post" action="{% if purchase %}{% url 'purchase_delivery_fees' purchase.pk %}{% else %}{% url 'demo_delivery_fees' %}{% endif %}">
@@ -13,13 +13,12 @@
               <label for="fee-minimum-{{ review.side }}">Минимум заказа, ₽<input id="fee-minimum-{{ review.side }}" name="fee" inputmode="decimal" maxlength="16" value="{{ review.fees.values.2 }}"></label>
               <label for="cashback-card-{{ review.side }}">Карта банка<input id="cashback-card-{{ review.side }}" name="cashback_card" list="cashback-cards" maxlength="60" value="{{ review.fees.cashback.card }}"></label>
               <label for="cashback-rate-{{ review.side }}">Кешбэк, %<input id="cashback-rate-{{ review.side }}" name="cashback_rate" inputmode="decimal" maxlength="16" value="{{ review.fees.cashback.rate }}"></label>
-              <label for="cashback-limit-{{ review.side }}">Остаток лимита, ₽<input id="cashback-limit-{{ review.side }}" name="cashback_limit" inputmode="decimal" maxlength="16" value="{{ review.fees.cashback.limit }}"></label>
             </div>
             <button id="fee-submit-{{ review.side }}" type="submit"{% if live_stores and review.side == "left" and not live_stores.lenta.snapshot or live_stores and review.side == "right" and not live_stores.vv.snapshot %} disabled{% endif %}>Рассчитать</button>
             <dl class="costs-metrics">
               <div><dt>К оплате сейчас</dt><dd>{% if review.fees.total is not None and not review.fees.error %}{{ review.fees.total }}{% else %}—{% endif %}</dd></div>
-              <div><dt>Кешбэк банка</dt><dd>{% if review.fees.cashback.return and not review.fees.error %}{% if review.fees.cashback.estimated_limit %}До {% endif %}{{ review.fees.cashback.return }}{% else %}—{% endif %}</dd></div>
-              <div><dt>С учётом кешбэка</dt><dd>{% if review.fees.cashback.net and not review.fees.error %}{% if review.fees.cashback.estimated_limit %}От {% endif %}{{ review.fees.cashback.net }}{% else %}—{% endif %}</dd></div>
+              <div><dt>Кешбэк банка</dt><dd>{% if review.fees.cashback.return and not review.fees.error %}{% if review.fees.cashback.estimated %}До {% endif %}{{ review.fees.cashback.return }}{% else %}—{% endif %}</dd></div>
+              <div><dt>С учётом кешбэка</dt><dd>{% if review.fees.cashback.net and not review.fees.error %}{% if review.fees.cashback.estimated %}От {% endif %}{{ review.fees.cashback.net }}{% else %}—{% endif %}</dd></div>
             </dl>
             <p id="fees-result-{{ review.side }}" tabindex="-1" role="{% if review.fees.error %}alert{% else %}status{% endif %}" aria-live="polite">{% if review.fees.error %}{{ review.fees.error }}{% elif review.fees.stale %}Адрес или состав изменился. Сверьте условия заново.{% elif review.fees.total is not None %}Расчётный итог с доставкой и сборами.{% elif review.fees.shortage %}До минимальной суммы товаров не хватает {{ review.fees.shortage }}. {{ review.fees.product_sum }}{% elif review.fees.issue %}Условия сохранены; итог недоступен: {{ review.fees.issue }}. {{ review.fees.product_sum }}{% elif review.fees.saved %}Условия сохранены, но не все три суммы известны. {{ review.fees.product_sum }}{% else %}Доставка, сборы и минимум неизвестны. {% if review.known_sum %}Товары: {{ review.known_sum }}{% else %}Сумма товаров неизвестна.{% endif %}{% endif %}</p>
           </form>{% endfor %}
