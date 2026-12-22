@@ -31,6 +31,7 @@
           document.querySelector('.compare-table')?.setAttribute('hidden', '');
           document.querySelector('.comparison-filter')?.setAttribute('hidden', '');
           document.querySelector('.basket-composition')?.setAttribute('hidden', '');
+          document.querySelector('.comparison-costs')?.setAttribute('hidden', '');
           refreshForm.hidden = true;
           refreshStatus.textContent = 'Список или адрес изменился. Предыдущие результаты скрыты; откройте список и сравните его снова.';
           return;

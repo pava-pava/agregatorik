@@ -56,6 +56,22 @@
     }
   }
 
+  function updateCosts(fresh, side) {
+    const costsId = `costs-${side}`;
+    const currentCosts = document.getElementById(costsId);
+    const freshCosts = fresh.getElementById(costsId);
+    const costSelector = "input[name=fee], input[name^=cashback_]";
+    const activeCostId = currentCosts?.contains(document.activeElement) ? document.activeElement.id : "";
+    const feeDrafts = new Map([...(currentCosts?.querySelectorAll(costSelector) || [])]
+      .filter(input => input.value !== input.defaultValue).map(input => [input.id, input.value]));
+    if (!currentCosts || !freshCosts) throw new Error("Missing cost comparison");
+    currentCosts.replaceWith(freshCosts);
+    for (const input of freshCosts.querySelectorAll(costSelector)) {
+      if (feeDrafts.has(input.id)) input.value = feeDrafts.get(input.id);
+    }
+    if (activeCostId) freshCosts.querySelector(`#${activeCostId}`)?.focus({preventScroll: true});
+  }
+
   function applyStore(form, fresh, onlyLine = "", changedStore = "") {
     const store = form.dataset.liveRefresh;
     const freshForm = fresh.getElementById(form.id);
@@ -65,8 +81,6 @@
     const freshBasket = fresh.getElementById(basketId)?.parentElement;
     const activeBasketControl = currentBasket?.contains(document.activeElement) ? document.activeElement : null;
     const activeBasketControlId = activeBasketControl?.id;
-    const feeDrafts = [...(currentBasket?.querySelectorAll(".delivery-fees-form input[name=fee]") || [])]
-      .map(input => ({value: input.value, dirty: input.value !== input.defaultValue}));
     const currentCells = columns(document, store);
     const freshCells = new Map(columns(fresh, store).map(cell => [cell.getAttribute("headers"), cell]));
     const header = fresh.getElementById(`store-${store}`);
@@ -110,9 +124,7 @@
     }
     freshBasket.open = currentBasket.open;
     currentBasket.replaceWith(freshBasket);
-    [...freshBasket.querySelectorAll(".delivery-fees-form input[name=fee]")].forEach((input, index) => {
-      if (feeDrafts[index]?.dirty) input.value = feeDrafts[index].value;
-    });
+    updateCosts(fresh, side);
     if (activeBasketControlId) freshBasket.querySelector(`#${activeBasketControlId}`)?.focus({preventScroll: true});
     document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [...updatedCells, freshBasket]}));
   }
@@ -224,6 +236,7 @@
           const header = document.querySelector(`#store-${name}`);
           header.replaceChildren(...fresh.querySelector(`#store-${name}`).childNodes);
         }
+        for (const side of ["left", "right"]) updateCosts(fresh, side);
         document.querySelector(".basket-composition").replaceChildren(...fresh.querySelector(".basket-composition").childNodes);
         document.dispatchEvent(new CustomEvent("live-comparison-updated", {detail: [group, document.querySelector(".basket-composition")]}));
       }

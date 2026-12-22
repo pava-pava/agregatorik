@@ -503,3 +503,18 @@ main > .saved-purchases { grid-column: 1 / -1; }
   body > header.container .header-lists { margin-left: 0; }
   body > header.container .account-signin-trigger { justify-self: end; }
 }
+
+.comparison-costs { margin-block: var(--space-lg); }
+.comparison-costs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm); }
+.comparison-costs-grid .delivery-fees-form { min-width: 0; margin-top: 0; }
+.comparison-costs-grid .delivery-fees-fields { grid-template-columns: minmax(0, 1fr); }
+.comparison-costs-grid input { min-width: 0; }
+.comparison-costs-grid button { width: 100%; }
+.costs-metrics { margin: 0; }
+.costs-metrics div { padding-block: var(--space-xs); border-top: 1px solid var(--color-rule); }
+.costs-metrics dt { font-size: var(--text-sm); color: var(--color-muted); }
+.costs-metrics dd { color: var(--color-ink); margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+@media (max-width: 36rem) {
+  .comparison-costs-grid { gap: var(--space-2xs); }
+  .comparison-costs-grid .delivery-fees-form { padding: var(--space-xs); }
+}

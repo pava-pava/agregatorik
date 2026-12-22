@@ -78,6 +78,30 @@ def _fee_amount(value):
     return int(amount * 100)
 
 
+def _cashback_conditions(values):
+    card, percent, limit = values
+    card = card.strip()
+    rate = _fee_amount(percent)
+    if len(card) > 60 or (rate is not None and rate > 10000):
+        raise ValueError
+    return {"card": card, "rate": rate, "limit": _fee_amount(limit)}
+
+
+def _cashback_review(conditions, total):
+    rate, limit = conditions.get("rate"), conditions.get("limit")
+    result = {"card": conditions.get("card", ""),
+              "rate": rub(rate).removesuffix(" ₽") if rate is not None else "",
+              "limit": rub(limit).removesuffix(" ₽") if limit is not None else "",
+              "return": None, "net": None, "estimated_limit": False}
+    if total is None or rate is None:
+        return result
+    amount = int((Decimal(total) * rate / 10000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    if limit is not None:
+        amount = min(amount, limit)
+    result.update({"return": rub(amount), "net": rub(total - amount), "estimated_limit": limit is None and amount > 0})
+    return result
+
+
 @require_POST
 def delivery_fees(request, purchase_id=None):
     live = purchase_id is not None and request.POST.get("live") == "1"
@@ -110,21 +134,33 @@ def delivery_fees(request, purchase_id=None):
     values = request.POST.getlist("fee")
     if len(values) != 3:
         return HttpResponse(status=400)
+    cashback_fields = ("cashback_card", "cashback_rate", "cashback_limit")
+    cashback_values = [request.POST.get(field, "") for field in cashback_fields] if any(field in request.POST for field in cashback_fields) else None
+    cashback = None
     try:
         fees = [_fee_amount(value) for value in values]
         error = ""
     except (ValueError, ArithmeticError):
         fees, error = None, "Введите неотрицательные суммы не более чем с двумя знаками после запятой. Пустое поле означает неизвестную сумму."
+    if not error and cashback_values is not None:
+        try:
+            cashback = _cashback_conditions(cashback_values)
+        except (ValueError, ArithmeticError):
+            error = "Укажите ставку кешбэка от 0 до 100%, неотрицательный лимит и название карты до 60 символов."
     key = _fee_key(None if purchase_id is None else purchase, store, live)
     if error:
-        request.session[key + ":feedback"] = {"values": values, "error": error}
+        request.session[key + ":feedback"] = {"values": values, "error": error, "cashback_values": cashback_values}
     else:
         prior = request.session.get(key, {})
         version = prior.get("version") if prior.get("fees") == fees and prior.get("signature") == signature else None
+        cashback = prior.get("cashback", {}) if cashback is None else cashback
         request.session[key] = {"fees": fees, "signature": signature, "needs_review": False,
-                                "version": version or uuid.uuid4().hex}
+                                "version": version or uuid.uuid4().hex, "cashback": cashback}
+        if cashback.get("card"):
+            names = request.session.get("cashback_cards", [])
+            request.session["cashback_cards"] = [cashback["card"], *[name for name in names if name != cashback["card"]]][:10]
         request.session.pop(key + ":feedback", None)
-    return redirect(f"{destination}?{'live=1&' if live else ''}fees_{'error' if error else 'saved'}={side}#basket-action-{side}")
+    return redirect(f"{destination}?{'live=1&' if live else ''}fees_{'error' if error else 'saved'}={side}#fees-result-{side}")
 
 
 def owner(request):
@@ -1558,11 +1594,17 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         products_clear = products_complete and not products_issue
         short = max(0, fees[2] - basket.subtotal) if fees[2] is not None and products_clear else 0
         active = bool(record and record.get("signature") == signature and not record.get("needs_review"))
+        total = priced.total if active else None
+        cashback_review = _cashback_review(record.get("cashback", {}) if record else {}, total)
+        if feedback.get("cashback_values") is not None:
+            cashback_review.update(dict(zip(("card", "rate", "limit"), feedback["cashback_values"])))
+            cashback_review.update({"return": None, "net": None})
         fee_reviews[side] = {
             "signature": signature,
             "values": feedback.get("values", [rub(v).removesuffix(" ₽") if v is not None else "" for v in fees]),
             "error": feedback.get("error", ""), "saved": active, "stale": bool(record and not active),
-            "total": rub(priced.total) if active and priced.total is not None else None,
+            "total": rub(total) if total is not None else None,
+            "cashback": cashback_review,
             "issue": priced.issue if active and priced.issue else "",
             "shortage": rub(short) if active and short else None,
             "product_sum": f"За товары {summary(basket)['sum']}" if summary(basket)["sum"] else "Сумма товаров неизвестна",

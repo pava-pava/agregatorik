@@ -11,8 +11,8 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, actionSto
   const location = new URL('http://localhost/purchases/5/comparison/?live=1');
   const body = {};
   let activeElement;
-  const feeDrafts = feeValues.map(value => ({value, defaultValue: ''}));
-  const freshFees = feeValues.map(() => ({value: '', defaultValue: ''}));
+  const feeDrafts = feeValues.map((value, index) => ({id: String(index), value, defaultValue: ''}));
+  const freshFees = feeValues.map((_, index) => ({id: String(index), value: '', defaultValue: ''}));
   class Control {
     constructor() { this.disabled = false; this.isConnected = true; this.focused = false; }
     focus() { this.focused = true; activeElement = this; }
@@ -133,9 +133,11 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, actionSto
   const lentaQuantity = quantityInput(lentaQuantityForm, '7');
   const freshLentaQuantity = quantityInput(freshLentaQuantityForm, '2');
   currentLentaQuantity = lentaQuantity;
+  const costs = {contains: () => false, querySelectorAll: () => feeDrafts, replaceWith() {}};
+  const freshCosts = {querySelectorAll: () => freshFees};
   const fresh = {
     getElementById(id) {
-      return ({[refreshForm.id]: freshForm,
+      return ({'costs-left': freshCosts, 'costs-right': freshCosts, [refreshForm.id]: freshForm,
         [refreshLentaForm.id]: {dataset: {liveState: 'ready'}, elements: {revision: {value: '1'}}, querySelector: () => ({textContent: ''})},
         [heading.id]: freshHeading, 'store-vv': freshHeader,
         'store-lenta': {id: 'store-lenta', childNodes: []},
@@ -160,6 +162,7 @@ function harness({ dialogOpen, feeValues = [], quantityAction = false, actionSto
     },
     querySelector: selector => selector === '.common-summary' ? summary : null,
     getElementById(id) {
+      if (id === 'costs-left' || id === 'costs-right') return costs;
       if (id === refreshForm.id) return refreshForm;
       if (id === refreshLentaForm.id) return refreshLentaForm;
       if (id === 'store-vv') return currentHeader;
@@ -202,14 +205,14 @@ test('substitution keeps focus on another control reached while the request is p
 });
 
 test('one store quantity change updates that basket and preserves the other store draft', async () => {
-  const h = harness({dialogOpen: false, feeValues: ['250', '99', '500'], quantityAction: true});
+  const h = harness({dialogOpen: false, feeValues: ['250', '99', '500', 'Card', '5', '100'], quantityAction: true});
   await h.listeners.submit({target: h.chooseForm, submitter: h.submitter, preventDefault() {}});
   assert.equal(h.currentCell.replaced, true);
   assert.equal(h.lentaCell.replaced, true);
   assert.equal(h.freshLentaQuantity.value, '7');
   assert.equal(h.leftBasket.replaced, true);
   assert.equal(h.rightBasket.replaced, true);
-  assert.deepEqual(h.freshFees.map(input => input.value), ['250', '99', '500']);
+  assert.deepEqual(h.freshFees.map(input => input.value), ['250', '99', '500', 'Card', '5', '100']);
 });
 
 test('common quantity update clears an inline error with unchanged store content', async () => {

@@ -763,13 +763,34 @@ class DemoTests(TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertEqual(page.context['basket_reviews'][0]['fees']['signature'], left['signature'])
         self.assertTrue(page.context['basket_reviews'][0]['fees']['saved'])
-        self.assertContains(page, 'Расчётный итог:')
+        self.assertContains(page, 'К оплате сейчас')
         self.assertEqual(page.context['basket_reviews'][0]['fees']['values'], ['0', '0', '0'])
         self.assertContains(page, 'id="fee-delivery-left" name="fee"', html=False)
         self.assertContains(page, 'id="fee-charges-left" name="fee"', html=False)
         self.assertContains(page, 'id="fee-minimum-left" name="fee"', html=False)
         self.assertEqual(client.session['delivery_fees:demo:lenta']['fees'], [0, 0, 0])
         self.assertNotIn('delivery_fees:demo:vv', client.session)
+
+    def test_cashback_rate_and_limit_apply_to_full_payment(self):
+        client = Client()
+        signature = client.get('/demo/').context['basket_reviews'][0]['fees']['signature']
+        data = {'store': 'lenta', 'signature': signature, 'fee': ['99', '30', '0'],
+                'cashback_card': 'Моя карта', 'cashback_rate': '10', 'cashback_limit': '100'}
+        page = client.post('/demo/fees/', data, follow=True)
+        fees = page.context['basket_reviews'][0]['fees']
+        self.assertEqual(fees['total'], '1369 ₽')
+        self.assertEqual(fees['cashback']['return'], '100 ₽')
+        self.assertEqual(fees['cashback']['net'], '1269 ₽')
+        self.assertIsNone(page.context['basket_reviews'][1]['fees']['cashback']['return'])
+        self.assertContains(page, 'Моя карта')
+        data['cashback_limit'] = ''
+        fees = client.post('/demo/fees/', data, follow=True).context['basket_reviews'][0]['fees']
+        self.assertEqual(fees['cashback']['return'], '136,90 ₽')
+        self.assertTrue(fees['cashback']['estimated_limit'])
+        data['cashback_rate'] = '101'
+        fees = client.post('/demo/fees/', data, follow=True).context['basket_reviews'][0]['fees']
+        self.assertTrue(fees['error'])
+        self.assertIsNone(fees['cashback']['return'])
 
     def test_purchase_delivery_fees_stay_per_store_and_report_minimum_shortage(self):
         client = Client()
