@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agregatorik — макет сравнения четырёх сетей</title>
+<link rel="stylesheet" href="../../../site/storefront/static/storefront/tokens.css">
+<link rel="stylesheet" href="../../../site/storefront/static/storefront/base.css">
+<style>
+@font-face { font-family: Onest; src: url('../../../site/storefront/static/storefront/fonts/Onest.ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
+:root { --grid-gap: 1px; }
+body { font-size: 15px; line-height: 1.45; }
+header { display: flex; align-items: center; gap: 12px; padding-block: 20px; }
+.brand { display: flex; align-items: center; gap: 10px; font: bold 23px/1.2 Georgia, serif; text-decoration: none; }
+.brand img { width: 48px; height: 48px; border-radius: 12px; }
+.city { margin-inline-start: auto; font-weight: 600; }
+.account { margin-left: 12px; }
+main { padding-bottom: 48px; }
+.back { display: inline-block; font-size: 14px; margin-bottom: 16px; }
+h1 { font-size: 34px; max-width: none; margin-bottom: 8px; }
+.intro { color: var(--color-muted); font-size: 14px; }
+.intro strong { color: var(--color-ink); }
+.context { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 20px 0 16px; padding: 12px 16px; background: var(--color-paper-3); border-radius: 8px; }
+.context p { font-size: 14px; }
+button { cursor: pointer; color: inherit; }
+.action { min-height: 40px; padding: 8px 14px; background: var(--color-accent); color: var(--color-accent-ink); border: 1px solid var(--color-accent); border-radius: 8px; font-weight: 600; }
+.action.secondary { color: var(--color-accent); background: transparent; border-color: var(--color-edge); }
+.action:focus-visible, .store-select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--color-seam); border: 1px solid var(--color-seam); border-radius: 12px; overflow: hidden; }
+.summary-card { background: var(--color-accent); color: var(--color-accent-ink); min-width: 0; display: flex; flex-direction: column; }
+.store-select { border: 0; padding: 15px 16px 7px; color: inherit; background: transparent; text-align: left; min-width: 0; flex: 1; cursor: default; }
+.store-label { display: block; font-size: 18px; font-weight: 700; }
+.store-sum { display: block; font-size: 23px; font-weight: 700; line-height: 1.3; margin-top: 7px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.store-progress { display: block; font-size: 13px; font-weight: 500; margin: 4px 0 2px; color: var(--color-inverse); }
+.mobile-count { display: none; }
+.store-status { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--color-inverse); margin: 0; }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--color-lime); flex: 0 0 7px; }
+.summary-card.partial .dot { background: #e7c984; }
+.summary-card.failed .dot { background: #ffb59e; }
+.summary-card.failed .store-sum { color: #ffdfd3; }
+.refresh { width: max-content; min-height: 36px; border: 0; padding: 0 16px 7px; background: transparent; color: var(--color-inverse); text-decoration: underline; text-underline-offset: 3px; font-size: 13px; text-align: left; }
+.common { border-bottom: 1px solid var(--color-rule); padding: 12px 0; margin-bottom: 14px; }
+.common summary { cursor: pointer; color: var(--color-ink); font-weight: 650; }
+.common-values { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin-top: 8px; color: var(--color-muted); font-size: 13px; }
+.common-values strong { color: var(--color-ink); font-weight: 650; display: block; font-size: 15px; }
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 8px; }
+.toolbar h2 { font-family: var(--font-body); font-size: 17px; font-weight: 700; max-width: none; letter-spacing: 0; }
+.mobile-label { display: none; }
+.filter { font-size: 13px; white-space: nowrap; }
+.filter[aria-pressed=true] { background: var(--color-accent); color: var(--color-accent-ink); }
+.product { border: 1px solid var(--color-rule); margin-top: 0; border-top: 0; }
+.product:first-child { border-top: 1px solid var(--color-rule); border-radius: 10px 10px 0 0; overflow: clip; }
+.product:last-child { border-radius: 0 0 10px 10px; overflow: clip; }
+.product-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: var(--color-paper-3); border-bottom: 1px solid var(--color-rule); }
+.product-title { font-size: 17px; font-weight: 700; margin: 0; }
+.product-request { color: var(--color-muted); font-size: 13px; font-weight: 500; margin-left: 6px; }
+.issue-label { display: inline-block; color: var(--color-error); font-size: 12px; font-weight: 600; margin-left: 8px; }
+.common-quantity { display: flex; gap: 10px; align-items: center; flex-shrink: 0; }
+.common-quantity > .common-quantity-label { font-size: 12px; color: var(--color-muted); }
+.stepper { display: inline-grid; grid-template-columns: 35px minmax(46px, auto) 35px; min-height: 40px; width: max-content; background: var(--color-accent); color: var(--color-accent-ink); border-radius: 8px; align-items: stretch; }
+.stepper button { border: 0; background: transparent; color: inherit; padding: 0; min-height: 40px; font-size: 18px; border-radius: 8px; }
+.stepper button:hover { background: var(--color-hover); }
+.stepper-value { display: grid; place-content: center; font-size: 13px; font-weight: 650; text-align: center; padding: 0 5px; white-space: nowrap; }
+.offers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--color-rule); gap: 1px; }
+.offer { background: var(--color-paper-2); padding: 14px 14px 12px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.offer-info { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 9px; align-items: start; }
+.photo { display: block; width: 68px; aspect-ratio: 1; border-radius: 8px; background: var(--color-paper-3) url('../../../site/storefront/static/storefront/catalog/products.jpg') no-repeat; background-size: 300% 200%; }
+.photo.milk-carton { background-position: 0% 0%; }
+.photo.milk-bottle { background-position: 50% 0%; }
+.photo.bananas { background-position: 0% 100%; }
+.photo.none { background-image: none; display: grid; place-items: center; color: var(--color-muted); font-size: 11px; }
+.offer-catalog { display: block; align-self: start; font-size: 14px; line-height: 1.34; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.pack { display: block; color: var(--color-muted); font-size: 12px; font-weight: 400; margin-top: 4px; }
+.price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; color: var(--color-ink); line-height: 1.2; }
+.price strong { font-size: 23px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.price small { font-size: 12px; color: var(--color-muted); }
+.condition { color: var(--color-muted); font-size: 12px; min-height: 34px; }
+.condition .promo { color: var(--color-success); font-weight: 650; }
+.available { display: block; color: var(--color-muted); font-size: 12px; min-height: 16px; }
+.details { font-size: 12px; color: var(--color-muted); }
+.details summary { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; width: max-content; }
+.details p { margin-top: 4px; }
+.offer-bottom { margin-top: auto; }
+.offer-edit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.replace, .remove { border: 0; background: transparent; text-decoration: underline; text-underline-offset: 3px; padding: 5px 0; line-height: 1.25; min-height: 36px; font-size: 13px; font-weight: 600; }
+.remove { color: var(--color-muted); font-size: 12px; font-weight: 400; }
+.line-total { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; border-top: 1px solid var(--color-rule); margin-top: 8px; padding-top: 8px; color: var(--color-muted); font-size: 12px; }
+.line-total strong { color: var(--color-ink); font-size: 17px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.missing-card { color: var(--color-error); font-weight: 650; font-size: 15px; }
+.missing-card p + p { color: var(--color-muted); font-size: 13px; font-weight: 400; margin-top: 4px; }
+.missing-card .action { margin-top: 12px; font-size: 13px; }
+.review { margin-top: 24px; }
+.review h2 { font-family: var(--font-body); font-size: 18px; letter-spacing: 0; }
+.review > p { font-size: 13px; color: var(--color-muted); margin: 6px 0 12px; }
+.review-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
+.review-card { padding: 12px; border: 1px solid var(--color-rule); background: var(--color-paper-2); border-radius: 8px; font-size: 13px; }
+.review-card strong { display: block; font-size: 14px; }
+.review-card .review-status { color: var(--color-muted); font-size: 12px; display: block; }
+.review-card button { padding: 10px 0 0; background: transparent; border: 0; font-size: 13px; color: inherit; text-decoration: underline; }
+@media (min-width: 641px) and (max-width: 1000px) {
+  .summary-grid, .offers, .review-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 640px) {
+  header { gap: 8px; padding-block: 14px; }
+  .brand { gap: 6px; font-size: 18px; }
+  .brand img { width: 28px; height: 28px; border-radius: 6px; }
+  .city, .account { font-size: 12px; }
+  .account { margin-left: 4px; }
+  .back { margin: 8px 0 12px; font-size: 13px; }
+  h1 { font-size: 28px; line-height: 1.06; }
+  .intro { font-size: 13px; }
+  .context { flex-direction: column; align-items: stretch; padding: 8px 10px; gap: 6px; margin: 12px 0 10px; }
+  .context p { font-size: 12px; }
+  .context .action { min-height: 40px; font-size: 13px; padding: 8px; }
+  .summary-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px; background: none; border: 0; border-radius: 0; overflow: visible; }
+  .summary-card { border: 2px solid var(--color-accent); border-radius: 10px; }
+  .summary-card.active { background: var(--color-paper-3); color: var(--color-ink); border-color: var(--color-accent); }
+  .summary-card.active .store-status, .summary-card.active .store-progress, .summary-card.active .refresh { color: var(--color-muted); }
+  .summary-card.active .dot { background: var(--color-success); }
+  .summary-card.active.failed .dot { background: var(--color-error); }
+  .summary-card.active.failed .store-sum { color: var(--color-error); }
+  .store-select { cursor: pointer; padding: 9px 10px 2px; }
+  .store-label { font-size: 14px; }
+  .store-sum { font-size: 19px; margin-top: 3px; }
+  .store-progress { display: none; }
+  .mobile-count { display: inline; margin-right: -4px; }
+  .store-status { font-size: 11px; gap: 4px; margin-top: 4px; }
+  .refresh { font-size: 12px; min-height: 32px; padding: 0 10px 2px; }
+  .common { margin-bottom: 8px; padding: 10px 0; font-size: 13px; }
+  .common-values { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .toolbar { align-items: start; flex-direction: column; gap: 8px; margin: 10px 0; }
+  .toolbar h2 { font-size: 16px; }
+  .desktop-label { display: none; }
+  .mobile-label { display: inline; }
+  .filter { min-height: 40px; width: 100%; text-align: left; font-size: 13px; }
+  .product-heading { padding: 9px 10px; align-items: flex-start; }
+  .product-title { font-size: 16px; line-height: 1.25; }
+  .product-request, .issue-label { display: block; margin: 3px 0 0; font-size: 12px; }
+  .common-quantity { flex-direction: column; gap: 3px; align-items: end; }
+  .common-quantity > .common-quantity-label { font-size: 11px; }
+  .stepper { grid-template-columns: 36px minmax(44px, auto) 36px; min-height: 44px; }
+  .stepper button { min-height: 44px; }
+  .offers { display: block; background: none; }
+  .offer { display: none; padding: 12px; gap: 9px; }
+  .offer.active { display: flex; }
+  .offer-info { grid-template-columns: 82px minmax(0,1fr); gap: 12px; }
+  .photo { width: 82px; }
+  .offer-catalog { font-size: 15px; }
+  .price strong { font-size: 24px; }
+  .condition { min-height: auto; }
+  .offer-edit .replace { min-height: 44px; font-size: 14px; }
+  .review-grid { grid-template-columns: minmax(0,1fr); gap: 6px; }
+  .review-card { display: none; }
+  .review-card.active { display: block; }
+}
+</style>
+</head>
+<body>
+<header class="container"><a href="#" class="brand"><img alt="" src="../../../site/storefront/static/storefront/logo.jpg">Agregatorik</a><span class="city">Москва</span><a class="account" href="#">Войти</a></header>
+<main class="container">
+  <a class="back" href="#">К моему списку</a>
+  <h1>Сравнение корзин</h1>
+  <p class="intro"><strong>Демонстрационные данные</strong> · 3 позиции<br>Москва, Тверская улица, 13</p>
+  <div class="context"><p>Суммы включают только товары. Доставка, сборы и минимум неизвестны.</p><button class="action" type="button" id="refresh-all">Обновить сравнение</button></div>
+  <section class="summary-grid" id="store-summary" aria-label="Итоги по магазинам"></section>
+  <details class="common" id="common"><summary>Общие позиции · <span id="common-count">2 из 3</span></summary><div class="common-values" id="common-values"></div></details>
+  <div class="toolbar"><h2><span class="desktop-label">Сопоставление товаров</span><span class="mobile-label">Предложения · <span id="active-name">Пятёрочка</span></span></h2><button class="action secondary filter" type="button" id="issues-filter" aria-pressed="false">Требуют выбора: <span id="issue-count">1</span></button></div>
+  <section id="products" aria-label="Предложения по строкам списка"></section>
+  <section class="review"><h2>Состав корзин</h2><p>Проверить найденные товары, количества и сумму перед переходом к продавцу.</p><div class="review-grid" id="review"></div></section>
+</main>
+<script>
+const stores = [
+ {id:'lenta',name:'Лента'}, {id:'vv',name:'ВкусВилл'}, {id:'5ka',name:'Пятёрочка'}, {id:'perek',name:'Перекрёсток'}
+];
+const products = [
+ {name:'Молоко', request:'3 уп.', common:'3 шт.', items:[
+  {name:'Молоко пастеризованное 3,2%, Лента',pack:'1 л',photo:'milk-carton',price:10999,unit:'шт.',qty:'3 шт.',total:32997,availability:'Наличие по адресу не проверено'},
+  {name:'Молоко 3,2%, ВкусВилл',pack:'1 л',photo:'milk-bottle',price:11200,unit:'шт.',qty:'3 шт.',total:33600,availability:'Наличие уточняется'},
+  {name:'Молоко Лебедяньмолоко 2,5%, 975 мл',pack:'975 мл',photo:'milk-bottle',price:7999,unit:'шт.',qty:'3 шт.',total:23997,promo:'От 3 шт. · обычная цена 99,99 ₽',availability:'Лимит каталога: 29 шт.',more:'PLU 4412934 · Условие акции от 3 шт.'},
+  {name:'Молоко отборное 3,4–4,5%, Простоквашино',pack:'930 мл',photo:'milk-bottle',price:11999,unit:'шт.',qty:'3 шт.',total:35997,availability:'Наличие по адресу не проверено'}]},
+ {name:'Бананы',request:'1 кг',common:'1 кг',items:[
+  {name:'Бананы свежие',pack:'Весовой товар',photo:'bananas',price:15999,unit:'кг',qty:'1 кг',total:15999,availability:'Наличие по адресу не проверено'},
+  {name:'Бананы',pack:'Весовой товар',photo:'bananas',price:13800,unit:'кг',qty:'1 кг',total:13800,availability:'Наличие уточняется'},
+  {name:'Бананы Global Village',pack:'Весовой товар · шаг 0,7 кг',photo:'bananas',price:17499,unit:'кг',qty:'1,4 кг',total:24499,availability:'Лимит каталога: 81,72 кг',more:'PLU 809 · Фактический вес уточняется при сборке'},
+  {name:'Бананы спелые',pack:'Весовой товар',photo:'bananas',price:15999,unit:'кг',qty:'1 кг',total:15999,availability:'Наличие по адресу не проверено'}]},
+ {name:'Сахар',request:'1 кг',common:'1 кг',items:[
+  {name:'Сахар белый песок',pack:'1 кг',photo:'none',price:8999,unit:'шт.',qty:'1 шт.',total:8999,availability:'Наличие по адресу не проверено'},
+  null,
+  {name:'Сахар белый песок',pack:'1 кг',photo:'none',price:8499,unit:'шт.',qty:'1 шт.',total:8499,availability:'Лимит: 170 шт. · до 5 в заказе',more:'PLU 3230933'},
+  {name:'Сахар-песок белый',pack:'1 кг',photo:'none',price:9499,unit:'шт.',qty:'1 шт.',total:9499,availability:'Наличие по адресу не проверено'}]}
+];
+let active='5ka'; let issuesOnly=false; const failed=new Set(new URLSearchParams(location.search).get('failure') === 'perek' ? ['perek'] : []);
+const money=n=>new Intl.NumberFormat('ru-RU',{minimumFractionDigits:n%100?2:0,maximumFractionDigits:2}).format(n/100)+' ₽';
+const stepper=(qty,label)=>`<span class="stepper" role="group" aria-label="${label}"><button type="button" aria-label="Уменьшить количество">−</button><span class="stepper-value">${qty}</span><button type="button" aria-label="Увеличить количество">+</button></span>`;
+const issue=product=>stores.some((s,i)=>failed.has(s.id)||!product.items[i]);
+function totalFor(i){return products.reduce((sum,p)=>sum+(p.items[i]?.total||0),0)}
+function render(){
+  document.getElementById('store-summary').innerHTML=stores.map((s,i)=>{
+    const count=products.filter(p=>p.items[i]).length, broken=failed.has(s.id);
+    return `<article class="summary-card ${s.id===active?'active':''} ${broken?'failed':count<products.length?'partial':''}" data-store="${s.id}"><button class="store-select" type="button" aria-pressed="${s.id===active}" data-select="${s.id}"><span class="store-label">${s.name}</span><span class="store-sum">${broken?'—':money(totalFor(i))}</span><span class="store-progress">${broken?'Нет результата':`Найдено ${count} из ${products.length}`}</span><span class="store-status"><span class="dot"></span><span class="mobile-count">${broken?'':`${count}/${products.length} · `}</span>${broken?'Сбой запроса':count<products.length?'Неполная':'Готово'}</span></button><button type="button" class="refresh" data-retry="${s.id}">${broken?'Повторить':'Обновить'}</button></article>`;
+  }).join('');
+  const commonProducts=products.filter(p=>!issue(p)); document.getElementById('common-count').textContent=`${commonProducts.length} из ${products.length}`;
+  document.getElementById('common-values').innerHTML=commonProducts.length?stores.map((s,i)=>`<div>${s.name}<strong>${money(commonProducts.reduce((n,p)=>n+p.items[i].total,0))}</strong></div>`).join(''):'<p>Общих позиций с подтверждёнными ценами пока нет.</p>';
+  document.getElementById('active-name').textContent=stores.find(s=>s.id===active).name;
+  document.getElementById('issue-count').textContent=products.filter(issue).length;
+  document.getElementById('products').innerHTML=products.filter(p=>!issuesOnly||issue(p)).map(p=>`<article class="product"><div class="product-heading"><div class="product-title">${p.name}<span class="product-request">${p.request}</span>${issue(p)?'<span class="issue-label">Требует внимания</span>':''}</div><div class="common-quantity"><span class="common-quantity-label">Количество для всех</span>${stepper(p.common,'Количество для всех сетей')}</div></div><div class="offers">${stores.map((s,i)=>{
+    const item=p.items[i], broken=failed.has(s.id), cl=`offer ${s.id===active?'active':''}`;
+    if(broken||!item) return `<div class="${cl}" data-store="${s.id}"><div class="missing-card"><p>${broken?'Не удалось проверить':'Товар не найден'}</p><p>${broken?'Запрос к сети завершился ошибкой.':'Подберите аналог для этой позиции.'}</p><button class="action secondary" type="button" ${broken?`data-retry="${s.id}"`:''}>${broken?'Повторить':'Выбрать замену'}</button></div></div>`;
+    return `<div class="${cl}" data-store="${s.id}"><div class="offer-info"><span class="photo ${item.photo}" aria-hidden="true">${item.photo==='none'?'Нет фото':''}</span><div class="offer-catalog">${item.name}<span class="pack">${item.pack}</span></div></div><div><div class="price"><strong>${money(item.price)}</strong><small>/ ${item.unit}</small></div><div class="condition">${item.promo?`<span class="promo">${item.promo}</span>`:''}<span class="available">${item.availability}</span></div></div>${item.more?`<details class="details"><summary>Подробнее</summary><p>${item.more}</p></details>`:''}<div class="offer-bottom"><div class="offer-edit">${stepper(item.qty,'Количество в '+s.name)}<button class="replace" type="button">Выбрать замену</button></div><button class="remove" type="button">Убрать товар</button><div class="line-total"><span>Сумма позиции</span><strong>${money(item.total)}</strong></div></div></div>`;
+  }).join('')}</div></article>`).join('');
+  document.getElementById('review').innerHTML=stores.map((s,i)=>`<div class="review-card ${s.id===active?'active':''}"><strong>${s.name}</strong><span>${failed.has(s.id)?'Не проверено':money(totalFor(i))}</span><span class="review-status">Доставка и сборы неизвестны</span>${failed.has(s.id)?`<button type="button" data-retry="${s.id}">Повторить</button>`:'<button type="button">Посмотреть состав</button>'}</div>`).join('');
+}
+function changeActive(id){
+  active=id;
+  document.querySelectorAll('[data-store]').forEach(node=>node.classList.toggle('active',node.dataset.store===id));
+  document.querySelectorAll('[data-select]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.select===id)));
+  document.querySelectorAll('.review-card').forEach((card,i)=>card.classList.toggle('active',stores[i].id===id));
+  document.getElementById('active-name').textContent=stores.find(s=>s.id===id).name;
+  document.querySelector(`[data-select="${id}"]`).focus({preventScroll:true});
+}
+document.addEventListener('click',event=>{
+  const id=event.target.closest('[data-select]')?.dataset.select;
+  if(id){changeActive(id);return;}
+  if(event.target.id==='issues-filter'){issuesOnly=!issuesOnly;event.target.setAttribute('aria-pressed',String(issuesOnly));render();}
+  const retry=event.target.closest('[data-retry]');
+  if(retry){retry.textContent='Проверка…';retry.disabled=true;setTimeout(()=>{render();},500);}
+  if(event.target.id==='refresh-all'){event.target.textContent='Проверка…';event.target.disabled=true;setTimeout(()=>{event.target.textContent='Обновить сравнение';event.target.disabled=false;render();},500);}
+});
+const wide=matchMedia('(min-width:641px)');document.getElementById('common').open=wide.matches;wide.addEventListener('change',()=>document.getElementById('common').open=wide.matches);render();
+</script>
+</body>
+</html>
