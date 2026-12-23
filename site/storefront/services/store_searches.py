@@ -131,6 +131,8 @@ _OFFER_FIELDS = {
     "weighted", "ean", "promotion", "promo_unit_cost",
 }
 _OFFER_REQUIRED_FIELDS = _OFFER_FIELDS - {"promo_unit_cost"}
+_OFFER_FIELDS |= {"available", "stock_limit", "max_qty_per_order", "sale_step", "min_sale_qty",
+                  "initial_sale_qty", "regular_unit_cost", "promo_min_qty"}
 
 
 def _encode_basket(basket: Basket, base_needs=None) -> dict:

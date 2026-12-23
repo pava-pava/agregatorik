@@ -13,6 +13,7 @@ from .stores import LENTA, VV, StoreError, store_spec
 
 NUM = r"\d+(?:[.,]\d+)?"
 _VV_STORES = (VV, "vv")
+_PYATEROCHKA_STORES = (store_spec("5ka").label, "5ka")
 UNITS = r"килограмм(?:а|ов)?|кг|грамм(?:а|ов)?|гр?|миллилитр(?:а|ов)?|мл|литр(?:а|ов)?|л|штук[аи]?|шт|пач(?:ка|ки|ек)|упаков(?:ка|ки|ок)|уп|бутыл(?:ка|ки|ок)"
 AMOUNT = re.compile(rf"(?<![\w.,])({NUM})\s*({UNITS})\b\.?", re.IGNORECASE)
 PACK = re.compile(rf"(?:(\d+)\s*[*хx×]\s*)?({NUM})\s*(кг|мл|шт|гр?|л)\b", re.IGNORECASE)
@@ -253,6 +254,15 @@ class Offer:
     promotion: str = ""
     image: str = ""
     promo_unit_cost: int | None = None
+    # Catalog limits and quantities are expressed in the seller's sale units.
+    available: bool | None = None
+    stock_limit: float | None = None
+    max_qty_per_order: float | None = None
+    sale_step: float | None = None
+    min_sale_qty: float | None = None
+    initial_sale_qty: float | None = None
+    regular_unit_cost: int | None = None
+    promo_min_qty: float | None = None
 
     def describe(self):
         scale = 1000 if self.unit in ("г", "мл") else 1
@@ -444,6 +454,8 @@ class Basket:
     def _priced_rows(self):
         rows = [([chosen] if (chosen := self._raw_at(i)) else []) + self.extras.get(i, [])
                 for i in range(len(self.needs))]
+        if self.store in _PYATEROCHKA_STORES:
+            return self._priced_quantity_promotions(rows)
         if self.store not in _VV_STORES:
             return rows
         groups = {}
@@ -463,6 +475,22 @@ class Basket:
                     rows[index][offset] = replace(
                         item, cost=kopecks(Decimal(str(price)) * Decimal(str(item.count)))
                     )
+        return rows
+
+    def _priced_quantity_promotions(self, rows):
+        groups = {}
+        for index, row in enumerate(rows):
+            for offset, item in enumerate(row):
+                if item.available is True and item.promo_unit_cost is not None and item.promo_min_qty is not None:
+                    key = (item.pid, item.regular_unit_cost, item.promo_unit_cost, item.promo_min_qty, item.weighted)
+                    groups.setdefault(key, []).append((index, offset, item))
+        for group in groups.values():
+            sample = group[0][2]
+            total_count = sum(Decimal(str(item.count)) for _, _, item in group)
+            unit_cost = sample.promo_unit_cost if total_count >= Decimal(str(sample.promo_min_qty)) else sample.regular_unit_cost
+            for index, offset, item in group:
+                cost = None if unit_cost is None else kopecks(Decimal(unit_cost) * Decimal(str(item.count)) / 100)
+                rows[index][offset] = replace(item, cost=cost)
         return rows
 
     def at(self, i):
@@ -499,10 +527,14 @@ class Basket:
         counts = self.quantities
         if any(
             (p.stock is not None and counts[p.pid] > p.stock)
+            or any(limit is not None and Decimal(str(counts[p.pid])) > Decimal(str(limit))
+                   for limit in (p.stock_limit, p.max_qty_per_order))
             or (self.store in _VV_STORES and counts[p.pid] > 40)
             for p in self.selected
         ):
             return "превышено доступное количество"
+        if self.store in _PYATEROCHKA_STORES and any(p.available is not True for p in self.selected):
+            return "наличие не подтверждено"
         if any(p.cost is None for p in self.selected):
             return "часть цен не подтверждена"
         minimum = self.fees[2] if self.fees else None

@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 from .model import Basket, catalog_photo_url, offer, options
+from .pyaterochka import PyaterochkaCatalogAdapter
 from .stores import LENTA, VV, Client, StoreError, store_spec
 
 
@@ -62,7 +63,8 @@ class VkusVillCatalogAdapter(McpCatalogAdapter):
 
 
 class Market:
-    adapter_types = {"lenta": LentaCatalogAdapter, "vv": VkusVillCatalogAdapter}
+    adapter_types = {"lenta": LentaCatalogAdapter, "vv": VkusVillCatalogAdapter,
+                     "5ka": PyaterochkaCatalogAdapter}
 
     def __init__(self):
         self.clients = {name: Client(name) for name in (LENTA, VV)}

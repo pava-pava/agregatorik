@@ -120,6 +120,33 @@ class StoreSearchRequestTests(TestCase):
         purchase.refresh_from_db()
         self.assertEqual(purchase.revision, retry.revision)
 
+    def test_pyaterochka_metadata_round_trips_and_legacy_snapshot_still_loads(self):
+        client, purchase = self.create_purchase()
+        needs = parse(purchase.text)
+        ticket = self.ticket(client, purchase, "5ka")
+        item = Offer(2111189, "Молоко Красная Цена, 970 мл", 2, 13398, 1940, "мл", None,
+                     promotion="От 3 шт.", promo_unit_cost=5999, available=True, stock_limit=51,
+                     max_qty_per_order=10, sale_step=1, regular_unit_cost=6699, promo_min_qty=3)
+        basket = Basket("5ka", needs, [[item]], extras={0: [item]})
+        self.assertTrue(finish_store_search(owner_id=purchase.owner, ticket=ticket, basket=basket))
+        restored = self.read(client, purchase, "5ka").basket
+        self.assertEqual(restored.choices, [[item]])
+        self.assertEqual(restored.extras, {0: [item]})
+        self.assertEqual(restored.subtotal, 23996)
+        self.assertEqual(restored.at(0).stock_limit, 51)
+        self.assertIsNone(restored.at(0).stock)
+
+        legacy_ticket = self.ticket(client, purchase, "lenta")
+        self.assertTrue(self.finish(client, legacy_ticket))
+        row = PurchaseStoreSearch.objects.get(purchase=purchase, store="lenta")
+        payload = row.last_success_payload
+        for field in ("available", "stock_limit", "max_qty_per_order", "sale_step", "min_sale_qty",
+                      "initial_sale_qty", "regular_unit_cost", "promo_min_qty"):
+            payload["choices"][0][0].pop(field, None)
+        row.last_success_payload = payload
+        row.save(update_fields=["last_success_payload"])
+        self.assertEqual(self.read(client, purchase, "lenta").basket.at(0).pid, 101)
+
     def test_disabled_x5_search_routes_do_not_create_live_requests(self):
         client, purchase = self.create_purchase()
         for store in ("5ka", "perek"):

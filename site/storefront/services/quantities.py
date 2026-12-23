@@ -126,6 +126,8 @@ def common_quantity_count(need, basis):
 
 
 def quantity_increment(offer, store):
+    if offer.sale_step is not None:
+        return round(offer.sale_step * 1000) if offer.weighted else round(offer.sale_step)
     if not offer.weighted:
         return 1
     return 100 if store == "vv" else max(1, round(offer.amount / offer.count))
