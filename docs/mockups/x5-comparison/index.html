@@ -63,8 +63,8 @@ button { cursor: pointer; color: inherit; }
 .stepper-value { display: grid; place-content: center; font-size: 13px; font-weight: 650; text-align: center; padding: 0 5px; white-space: nowrap; }
 .offers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--color-rule); gap: 1px; }
 .offer { background: var(--color-paper-2); padding: 14px 14px 12px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.offer-info { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 9px; align-items: start; }
-.photo { display: block; width: 68px; aspect-ratio: 1; border-radius: 8px; background: var(--color-paper-3) url('../../../site/storefront/static/storefront/catalog/products.jpg') no-repeat; background-size: 300% 200%; }
+.offer-info { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+.photo { display: block; width: 84px; aspect-ratio: 1; border-radius: 8px; background: var(--color-paper-3) url('../../../site/storefront/static/storefront/catalog/products.jpg') no-repeat; background-size: 300% 200%; }
 .photo.milk-carton { background-position: 0% 0%; }
 .photo.milk-bottle { background-position: 50% 0%; }
 .photo.bananas { background-position: 0% 100%; }
@@ -97,8 +97,11 @@ button { cursor: pointer; color: inherit; }
 .review-card strong { display: block; font-size: 14px; }
 .review-card .review-status { color: var(--color-muted); font-size: 12px; display: block; }
 .review-card button { padding: 10px 0 0; background: transparent; border: 0; font-size: 13px; color: inherit; text-decoration: underline; }
-@media (min-width: 641px) and (max-width: 1000px) {
-  .summary-grid, .offers, .review-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.scroll-hint { display: none; }
+@media (min-width: 641px) {
+  .comparison-scroll { overflow-x: auto; scrollbar-color: var(--color-edge) var(--color-paper-3); padding-bottom: 12px; }
+  .comparison-inner { min-width: 840px; }
+  .scroll-hint.visible { display: block; margin: 0 0 8px; color: var(--color-muted); font-size: 13px; }
 }
 @media (max-width: 640px) {
   header { gap: 8px; padding-block: 14px; }
@@ -143,7 +146,7 @@ button { cursor: pointer; color: inherit; }
   .offers { display: block; background: none; }
   .offer { display: none; padding: 12px; gap: 9px; }
   .offer.active { display: flex; }
-  .offer-info { grid-template-columns: 82px minmax(0,1fr); gap: 12px; }
+  .offer-info { grid-template-columns: minmax(0,1fr); gap: 8px; }
   .photo { width: 82px; }
   .offer-catalog { font-size: 15px; }
   .price strong { font-size: 24px; }
@@ -162,11 +165,14 @@ button { cursor: pointer; color: inherit; }
   <h1>Сравнение корзин</h1>
   <p class="intro"><strong>Демонстрационные данные</strong> · 3 позиции<br>Москва, Тверская улица, 13</p>
   <div class="context"><p>Суммы включают только товары. Доставка, сборы и минимум неизвестны.</p><button class="action" type="button" id="refresh-all">Обновить сравнение</button></div>
+  <p class="scroll-hint">Прокрутите сравнение вправо, чтобы увидеть все сети →</p>
+  <div class="comparison-scroll" tabindex="0" aria-label="Сравнение четырёх сетей с горизонтальной прокруткой"><div class="comparison-inner">
   <section class="summary-grid" id="store-summary" aria-label="Итоги по магазинам"></section>
   <details class="common" id="common"><summary>Общие позиции · <span id="common-count">2 из 3</span></summary><div class="common-values" id="common-values"></div></details>
   <div class="toolbar"><h2><span class="desktop-label">Сопоставление товаров</span><span class="mobile-label">Предложения · <span id="active-name">Пятёрочка</span></span></h2><button class="action secondary filter" type="button" id="issues-filter" aria-pressed="false">Требуют выбора: <span id="issue-count">1</span></button></div>
   <section id="products" aria-label="Предложения по строкам списка"></section>
   <section class="review"><h2>Состав корзин</h2><p>Проверить найденные товары, количества и сумму перед переходом к продавцу.</p><div class="review-grid" id="review"></div></section>
+  </div></div>
 </main>
 <script>
 const stores = [
@@ -227,6 +233,8 @@ document.addEventListener('click',event=>{
   if(event.target.id==='refresh-all'){event.target.textContent='Проверка…';event.target.disabled=true;setTimeout(()=>{event.target.textContent='Обновить сравнение';event.target.disabled=false;render();},500);}
 });
 const wide=matchMedia('(min-width:641px)');document.getElementById('common').open=wide.matches;wide.addEventListener('change',()=>document.getElementById('common').open=wide.matches);render();
+const scrollArea=document.querySelector('.comparison-scroll');
+new ResizeObserver(()=>document.querySelector('.scroll-hint').classList.toggle('visible',wide.matches && scrollArea.scrollWidth>scrollArea.clientWidth)).observe(scrollArea);
 </script>
 </body>
 </html>
