@@ -64,7 +64,7 @@ button { cursor: pointer; color: inherit; }
 .offers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--color-rule); gap: 1px; }
 .offer { background: var(--color-paper-2); padding: 14px 14px 12px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .offer-info { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
-.photo { display: block; width: 84px; aspect-ratio: 1; border-radius: 8px; background: var(--color-paper-3) url('../../../site/storefront/static/storefront/catalog/products.jpg') no-repeat; background-size: 300% 200%; }
+.photo { display: block; width: 128px; max-width: 100%; aspect-ratio: 1; border-radius: 8px; background: var(--color-paper-3) url('../../../site/storefront/static/storefront/catalog/products.jpg') no-repeat; background-size: 300% 200%; }
 .photo.milk-carton { background-position: 0% 0%; }
 .photo.milk-bottle { background-position: 50% 0%; }
 .photo.bananas { background-position: 0% 100%; }
@@ -72,7 +72,7 @@ button { cursor: pointer; color: inherit; }
 .offer-catalog { display: block; align-self: start; font-size: 14px; line-height: 1.34; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
 .pack { display: block; color: var(--color-muted); font-size: 12px; font-weight: 400; margin-top: 4px; }
 .price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; color: var(--color-ink); line-height: 1.2; }
-.price strong { font-size: 23px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.price strong { font-size: 26px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .price small { font-size: 12px; color: var(--color-muted); }
 .condition { color: var(--color-muted); font-size: 12px; min-height: 34px; }
 .condition .promo { color: var(--color-success); font-weight: 650; }
@@ -147,9 +147,9 @@ button { cursor: pointer; color: inherit; }
   .offer { display: none; padding: 12px; gap: 9px; }
   .offer.active { display: flex; }
   .offer-info { grid-template-columns: minmax(0,1fr); gap: 8px; }
-  .photo { width: 82px; }
+  .photo { width: 128px; }
   .offer-catalog { font-size: 15px; }
-  .price strong { font-size: 24px; }
+  .price strong { font-size: 26px; }
   .condition { min-height: auto; }
   .offer-edit .replace { min-height: 44px; font-size: 14px; }
   .review-grid { grid-template-columns: minmax(0,1fr); gap: 6px; }
