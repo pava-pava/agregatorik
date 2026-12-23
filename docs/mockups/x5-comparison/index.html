@@ -99,11 +99,9 @@ button { cursor: pointer; color: inherit; }
 .review-card .review-status { color: var(--color-muted); font-size: 12px; display: block; }
 .review-card button { padding: 10px 0 0; background: transparent; border: 0; font-size: 13px; color: inherit; text-decoration: underline; }
 .scroll-hint { display: none; }
-@media (min-width: 641px) {
-  .comparison-scroll { overflow-x: auto; scrollbar-color: var(--color-edge) var(--color-paper-3); padding-bottom: 12px; }
-  .comparison-inner { min-width: 581px; }
-  .scroll-hint.visible { display: block; margin: 0 0 8px; color: var(--color-muted); font-size: 13px; }
-}
+.comparison-scroll { overflow-x: auto; scrollbar-color: var(--color-edge) var(--color-paper-3); padding-bottom: 12px; }
+.comparison-inner { min-width: 581px; }
+.scroll-hint.visible { display: block; margin: 0 0 8px; color: var(--color-muted); font-size: 13px; }
 @media (max-width: 640px) {
   header { gap: 8px; padding-block: 14px; }
   .brand { gap: 6px; font-size: 18px; }
@@ -116,26 +114,18 @@ button { cursor: pointer; color: inherit; }
   .context { flex-direction: column; align-items: stretch; padding: 8px 10px; gap: 6px; margin: 12px 0 10px; }
   .context p { font-size: 12px; }
   .context .action { min-height: 40px; font-size: 13px; padding: 8px; }
-  .summary-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px; background: none; border: 0; border-radius: 0; overflow: visible; }
-  .summary-card { border: 2px solid var(--color-accent); border-radius: 10px; }
-  .summary-card.active { background: var(--color-paper-3); color: var(--color-ink); border-color: var(--color-accent); }
-  .summary-card.active .store-status, .summary-card.active .store-progress, .summary-card.active .refresh { color: var(--color-muted); }
-  .summary-card.active .dot { background: var(--color-success); }
-  .summary-card.active.failed .dot { background: var(--color-error); }
-  .summary-card.active.failed .store-sum { color: var(--color-error); }
-  .store-select { cursor: pointer; padding: 9px 10px 2px; }
+  .store-select { padding: 9px 8px 2px; }
   .store-label { font-size: 14px; }
   .store-sum { font-size: 19px; margin-top: 3px; }
-  .store-progress { display: none; }
-  .mobile-count { display: inline; margin-right: -4px; }
+  .store-progress { font-size: 12px; }
   .store-status { font-size: 11px; gap: 4px; margin-top: 4px; }
-  .refresh { font-size: 12px; min-height: 32px; padding: 0 10px 2px; }
+  .refresh { font-size: 12px; min-height: 44px; padding: 0 8px 2px; }
   .common { margin-bottom: 8px; padding: 10px 0; font-size: 13px; }
-  .common-values { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .toolbar { align-items: start; flex-direction: column; gap: 8px; margin: 10px 0; }
   .toolbar h2 { font-size: 16px; }
-  .desktop-label { display: none; }
-  .mobile-label { display: inline; }
+  .toolbar, .product-heading, .review > h2, .review > p, .common > summary { position: sticky; left: 0; width: min(100%, var(--comparison-viewport, 100%)); }
+  .product-heading { width: min(100%, calc(var(--comparison-viewport, 100%) - 2px)); }
+  .product { background: var(--color-paper-3); }
   .filter { min-height: 40px; width: 100%; text-align: left; font-size: 13px; }
   .product-heading { padding: 9px 10px; align-items: flex-start; }
   .product-title { font-size: 16px; line-height: 1.25; }
@@ -144,19 +134,10 @@ button { cursor: pointer; color: inherit; }
   .common-quantity > .common-quantity-label { font-size: 11px; }
   .stepper { grid-template-columns: 36px minmax(44px, auto) 36px; min-height: 44px; }
   .stepper button { min-height: 44px; }
-  .offers { display: block; background: none; }
-  .offer { display: none; width: 144px; padding: 8px; gap: 8px; }
-  .offers { background: var(--color-paper); padding: 8px 0; }
-  .offer.active { display: flex; margin-inline: auto; border-radius: 8px; box-shadow: 0 0 0 1px var(--color-rule); }
-  .offer-info { grid-template-columns: minmax(0,1fr); gap: 8px; }
-  .photo { width: 128px; }
-  .offer-catalog { font-size: 15px; }
-  .price strong { font-size: 24px; }
-  .condition { min-height: auto; }
+  .offer { padding: 8px; gap: 8px; }
+  .offer-catalog { font-size: 14px; }
   .offer-edit .replace { min-height: 44px; font-size: 13px; }
-  .review-grid { grid-template-columns: minmax(0,1fr); gap: 6px; }
-  .review-card { display: none; }
-  .review-card.active { display: block; }
+
 }
 </style>
 </head>
@@ -171,7 +152,7 @@ button { cursor: pointer; color: inherit; }
   <div class="comparison-scroll" tabindex="0" aria-label="Сравнение четырёх сетей с горизонтальной прокруткой"><div class="comparison-inner">
   <section class="summary-grid" id="store-summary" aria-label="Итоги по магазинам"></section>
   <details class="common" id="common"><summary>Общие позиции · <span id="common-count">2 из 3</span></summary><div class="common-values" id="common-values"></div></details>
-  <div class="toolbar"><h2><span class="desktop-label">Сопоставление товаров</span><span class="mobile-label">Предложения · <span id="active-name">Пятёрочка</span></span></h2><button class="action secondary filter" type="button" id="issues-filter" aria-pressed="false">Требуют выбора: <span id="issue-count">1</span></button></div>
+  <div class="toolbar"><h2>Сопоставление товаров</h2><button class="action secondary filter" type="button" id="issues-filter" aria-pressed="false">Требуют выбора: <span id="issue-count">1</span></button></div>
   <section id="products" aria-label="Предложения по строкам списка"></section>
   <section class="review"><h2>Состав корзин</h2><p>Проверить найденные товары, количества и сумму перед переходом к продавцу.</p><div class="review-grid" id="review"></div></section>
   </div></div>
@@ -197,7 +178,7 @@ const products = [
   {name:'Сахар белый песок',pack:'1 кг',photo:'none',price:8499,unit:'шт.',qty:'1 шт.',total:8499,availability:'Лимит: 170 шт. · до 5 в заказе',more:'PLU 3230933'},
   {name:'Сахар-песок белый',pack:'1 кг',photo:'none',price:9499,unit:'шт.',qty:'1 шт.',total:9499,availability:'Наличие по адресу не проверено'}]}
 ];
-let active='5ka'; let issuesOnly=false; const failed=new Set(new URLSearchParams(location.search).get('failure') === 'perek' ? ['perek'] : []);
+let issuesOnly=false; const failed=new Set(new URLSearchParams(location.search).get('failure') === 'perek' ? ['perek'] : []);
 const money=n=>new Intl.NumberFormat('ru-RU',{minimumFractionDigits:n%100?2:0,maximumFractionDigits:2}).format(n/100)+' ₽';
 const stepper=(qty,label)=>`<span class="stepper" role="group" aria-label="${label}"><button type="button" aria-label="Уменьшить количество">−</button><span class="stepper-value">${qty}</span><button type="button" aria-label="Увеличить количество">+</button></span>`;
 const issue=product=>stores.some((s,i)=>failed.has(s.id)||!product.items[i]);
@@ -205,30 +186,19 @@ function totalFor(i){return products.reduce((sum,p)=>sum+(p.items[i]?.total||0),
 function render(){
   document.getElementById('store-summary').innerHTML=stores.map((s,i)=>{
     const count=products.filter(p=>p.items[i]).length, broken=failed.has(s.id);
-    return `<article class="summary-card ${s.id===active?'active':''} ${broken?'failed':count<products.length?'partial':''}" data-store="${s.id}"><button class="store-select" type="button" aria-pressed="${s.id===active}" data-select="${s.id}"><span class="store-label">${s.name}</span><span class="store-sum">${broken?'—':money(totalFor(i))}</span><span class="store-progress">${broken?'Нет результата':`Найдено ${count} из ${products.length}`}</span><span class="store-status"><span class="dot"></span><span class="mobile-count">${broken?'':`${count}/${products.length} · `}</span>${broken?'Сбой запроса':count<products.length?'Неполная':'Готово'}</span></button><button type="button" class="refresh" data-retry="${s.id}">${broken?'Повторить':'Обновить'}</button></article>`;
+    return `<article class="summary-card ${broken?'failed':count<products.length?'partial':''}" data-store="${s.id}"><div class="store-select"><span class="store-label">${s.name}</span><span class="store-sum">${broken?'—':money(totalFor(i))}</span><span class="store-progress">${broken?'Нет результата':`Найдено ${count} из ${products.length}`}</span><span class="store-status"><span class="dot"></span><span class="mobile-count">${broken?'':`${count}/${products.length} · `}</span>${broken?'Сбой запроса':count<products.length?'Неполная':'Готово'}</span></div><button type="button" class="refresh" data-retry="${s.id}">${broken?'Повторить':'Обновить'}</button></article>`;
   }).join('');
   const commonProducts=products.filter(p=>!issue(p)); document.getElementById('common-count').textContent=`${commonProducts.length} из ${products.length}`;
   document.getElementById('common-values').innerHTML=commonProducts.length?stores.map((s,i)=>`<div>${s.name}<strong>${money(commonProducts.reduce((n,p)=>n+p.items[i].total,0))}</strong></div>`).join(''):'<p>Общих позиций с подтверждёнными ценами пока нет.</p>';
-  document.getElementById('active-name').textContent=stores.find(s=>s.id===active).name;
   document.getElementById('issue-count').textContent=products.filter(issue).length;
   document.getElementById('products').innerHTML=products.filter(p=>!issuesOnly||issue(p)).map(p=>`<article class="product"><div class="product-heading"><div class="product-title">${p.name}<span class="product-request">${p.request}</span>${issue(p)?'<span class="issue-label">Требует внимания</span>':''}</div><div class="common-quantity"><span class="common-quantity-label">Количество для всех</span>${stepper(p.common,'Количество для всех сетей')}</div></div><div class="offers">${stores.map((s,i)=>{
-    const item=p.items[i], broken=failed.has(s.id), cl=`offer ${s.id===active?'active':''}`;
+    const item=p.items[i], broken=failed.has(s.id), cl="offer";
     if(broken||!item) return `<div class="${cl}" data-store="${s.id}"><div class="missing-card"><p>${broken?'Не удалось проверить':'Товар не найден'}</p><p>${broken?'Запрос к сети завершился ошибкой.':'Подберите аналог для этой позиции.'}</p><button class="action secondary" type="button" ${broken?`data-retry="${s.id}"`:''}>${broken?'Повторить':'Выбрать замену'}</button></div></div>`;
     return `<div class="${cl}" data-store="${s.id}"><div class="offer-info"><span class="photo ${item.photo}" aria-hidden="true">${item.photo==='none'?'Нет фото':''}</span><div class="offer-catalog">${item.name}<span class="pack">${item.pack}</span></div></div><div><div class="price"><strong>${money(item.price)}</strong><small>/ ${item.unit}</small></div><div class="condition">${item.promo?`<span class="promo">${item.promo}</span>`:''}<span class="available">${item.availability}</span></div></div>${item.more?`<details class="details"><summary>Подробнее</summary><p>${item.more}</p></details>`:''}<div class="offer-bottom"><div class="offer-edit">${stepper(item.qty,'Количество в '+s.name)}<button class="replace" type="button">Выбрать замену</button></div><button class="remove" type="button">Убрать товар</button><div class="line-total"><span>Сумма позиции</span><strong>${money(item.total)}</strong></div></div></div>`;
   }).join('')}</div></article>`).join('');
-  document.getElementById('review').innerHTML=stores.map((s,i)=>`<div class="review-card ${s.id===active?'active':''}"><strong>${s.name}</strong><span>${failed.has(s.id)?'Не проверено':money(totalFor(i))}</span><span class="review-status">Доставка и сборы неизвестны</span>${failed.has(s.id)?`<button type="button" data-retry="${s.id}">Повторить</button>`:'<button type="button">Посмотреть состав</button>'}</div>`).join('');
-}
-function changeActive(id){
-  active=id;
-  document.querySelectorAll('[data-store]').forEach(node=>node.classList.toggle('active',node.dataset.store===id));
-  document.querySelectorAll('[data-select]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.select===id)));
-  document.querySelectorAll('.review-card').forEach((card,i)=>card.classList.toggle('active',stores[i].id===id));
-  document.getElementById('active-name').textContent=stores.find(s=>s.id===id).name;
-  document.querySelector(`[data-select="${id}"]`).focus({preventScroll:true});
+  document.getElementById('review').innerHTML=stores.map((s,i)=>`<div class="review-card"><strong>${s.name}</strong><span>${failed.has(s.id)?'Не проверено':money(totalFor(i))}</span><span class="review-status">Доставка и сборы неизвестны</span>${failed.has(s.id)?`<button type="button" data-retry="${s.id}">Повторить</button>`:'<button type="button">Посмотреть состав</button>'}</div>`).join('');
 }
 document.addEventListener('click',event=>{
-  const id=event.target.closest('[data-select]')?.dataset.select;
-  if(id){changeActive(id);return;}
   if(event.target.id==='issues-filter'){issuesOnly=!issuesOnly;event.target.setAttribute('aria-pressed',String(issuesOnly));render();}
   const retry=event.target.closest('[data-retry]');
   if(retry){retry.textContent='Проверка…';retry.disabled=true;setTimeout(()=>{render();},500);}
@@ -236,7 +206,22 @@ document.addEventListener('click',event=>{
 });
 const wide=matchMedia('(min-width:641px)');document.getElementById('common').open=wide.matches;wide.addEventListener('change',()=>document.getElementById('common').open=wide.matches);render();
 const scrollArea=document.querySelector('.comparison-scroll');
-new ResizeObserver(()=>document.querySelector('.scroll-hint').classList.toggle('visible',wide.matches && scrollArea.scrollWidth>scrollArea.clientWidth)).observe(scrollArea);
+const scrollHint=document.querySelector('.scroll-hint');
+function updateScrollHint(){
+  const maxScroll=scrollArea.scrollWidth-scrollArea.clientWidth;
+  scrollHint.classList.toggle('visible',maxScroll>1);
+  scrollHint.textContent=scrollArea.scrollLeft>=maxScroll-1
+    ? '← Прокрутите сравнение влево, чтобы увидеть все сети'
+    : 'Прокрутите сравнение вправо, чтобы увидеть все сети →';
+}
+function updateScrollLayout(){
+  scrollArea.style.setProperty('--comparison-viewport',`${scrollArea.clientWidth}px`);
+  updateScrollHint();
+}
+new ResizeObserver(()=>requestAnimationFrame(updateScrollLayout)).observe(scrollArea);
+scrollArea.addEventListener('scroll',updateScrollHint,{passive:true});
+updateScrollLayout();
+if(new URLSearchParams(location.search).get('scroll')==='end') requestAnimationFrame(()=>{scrollArea.scrollLeft=scrollArea.scrollWidth;});
 </script>
 </body>
 </html>
