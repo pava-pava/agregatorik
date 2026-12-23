@@ -9,9 +9,9 @@ from html import unescape
 from math import isfinite
 import re
 
-from agregatorik.model import AMOUNT, PACK, Basket, Need, catalog_photo_url, offer, options, parse
+from agregatorik.model import AMOUNT, PACK, Basket, Need, catalog_photo_url, parse
 from agregatorik.service import Market
-from agregatorik.stores import AddressError, Client, LENTA, StoreError, VV
+from agregatorik.stores import AddressError, Client, ENDPOINTS, LENTA, StoreError, VV, store_spec
 from .quantities import offer_matches_need
 
 
@@ -27,6 +27,7 @@ class LiveStoreSearchResult:
     basket: Basket
     resolved_address: str | None = None
     store_id: str | int | None = None
+    adapter: object | None = None
 
 
 _PACK_IN_NAME = re.compile(r"\d\s*(?:кг|г|мл|л|шт)\b", re.IGNORECASE)
@@ -86,18 +87,20 @@ def _catalog_line(name, pack, weight=None):
 
 def live_product_photo(store, product_id, address):
     """Find a missing catalogue photo by the already selected seller article."""
-    seller = LENTA if store == "lenta" else VV
-    client = Client(seller)
+    spec = store_spec(store)
+    if not spec.live_search or not spec.photos:
+        return ""
+    seller = spec.label
     try:
-        if seller == LENTA:
+        client = Client(seller) if seller in ENDPOINTS else None
+        adapter = Market.adapter_types[spec.id](spec, client)
+        store_id = None
+        if spec.address_catalog:
             lookup = address if _MOSCOW.search(address) else f"Москва, {address}"
-            store_id, resolved = client.resolve(lookup)
+            store_id, resolved = adapter.resolve(lookup)
             if not _MOSCOW.search(resolved):
                 return ""
-            row = client.details(product_id, store_id)
-        else:
-            row = client.call("vkusvill_product_details", id=product_id)
-        return catalog_photo_url(row, seller == VV) if row["id"] == product_id else ""
+        return adapter.photo(product_id, store_id)
     except (StoreError, AttributeError, KeyError, TypeError, ValueError):
         return ""
 
@@ -207,59 +210,65 @@ def search_store(text: str, store: str, *, address=None, market_factory=None, in
     The address is passed to the Lenta resolver only. VkusVill uses its public
     catalog without an address, even when the caller has one available.
     """
-    if store not in (LENTA, VV):
-        raise ValueError("неизвестная сеть")
+    spec = store_spec(store)
+    if not spec.live_search:
+        raise StoreError(f"Живой поиск {spec.label} недоступен.")
     needs = parse(text) if needs is None else needs
-    if store == LENTA and (not isinstance(address, str) or not address.strip()):
-        raise ValueError("для поиска в Ленте укажите адрес")
+    if spec.address_catalog and (not isinstance(address, str) or not address.strip()):
+        raise ValueError(f"для поиска в сети {spec.label} укажите адрес")
 
     market = (market_factory or Market)()
-    if store == LENTA:
-        basket = market.search_store(store, needs, address=address.strip())
-    elif include_images:
-        basket = market.search_store(store, needs, include_images=True)
-    else:
-        basket = market.search_store(store, needs)
-    if not isinstance(basket, Basket) or basket.store != store:
+    lookup = {}
+    if spec.address_catalog:
+        lookup["address"] = address.strip()
+    if include_images and spec.photos and spec.label != LENTA:
+        lookup["include_images"] = True
+    basket = market.search_store(spec.label, needs, **lookup)
+    if not isinstance(basket, Basket) or basket.store != spec.label:
         raise RuntimeError("Market вернул некорректную корзину сети.")
-    resolved_address = None
-    store_id = None
-    if (store == LENTA and isinstance(market.place, str) and market.place.strip()
-            and market.sid is not None and str(market.sid).strip()):
-        resolved_address = market.place
-        store_id = market.sid
-    return LiveStoreSearchResult(tuple(needs), basket, resolved_address, store_id)
+    store_id, resolved_address = None, None
+    if spec.address_catalog:
+        resolved = getattr(market, "resolved_stores", {})
+        legacy = (getattr(market, "sid", None), getattr(market, "place", None)) if spec.label == LENTA else (None, None)
+        store_id, resolved_address = resolved.get(spec.id, legacy)
+    if store_id is None or not str(store_id).strip() or not isinstance(resolved_address, str) or not resolved_address.strip():
+        store_id, resolved_address = None, None
+    if store != spec.label:
+        basket = replace(basket, store=store)
+    adapter = getattr(market, "adapters", {}).get(spec.id)
+    return LiveStoreSearchResult(tuple(needs), basket, resolved_address, store_id, adapter)
 
 
 def search_live_comparison(text, store, address, *, pinned=None, needs=None, alternative_needs=None):
-    seller = LENTA if store == "lenta" else VV
-    if seller == LENTA and address and not _MOSCOW.search(address):
+    spec = store_spec(store)
+    if not spec.live_search:
+        raise StoreError(f"Живой поиск {spec.label} недоступен.")
+    seller = spec.label
+    if spec.address_catalog and address and not _MOSCOW.search(address):
         address = f"Москва, {address}"
     # A pinned substitute may be sold in packs while the other offers must
     # still cover the original volume or weight. Price each from the raw catalog.
-    result = search_store(text, seller, address=address if seller == LENTA else None,
-                          include_images=seller == VV, needs=alternative_needs or needs)
+    result = search_store(text, seller, address=address if spec.address_catalog else None,
+                          include_images=spec.photos, needs=alternative_needs or needs)
     if seller == VV:
-        client = Client(VV)
         for index, candidates in enumerate(result.basket.choices):
             if not candidates:
                 continue
             try:
-                data = client.call("vkusvill_product_analogs", id=candidates[0].pid)
-                alternatives = options(VV, result.needs[index], data["products"], None)
+                alternatives = result.adapter.analogs(result.needs[index], candidates[0].pid)
             except (StoreError, KeyError, TypeError, ValueError, AttributeError):
                 break
             seen = {candidate.pid for candidate in candidates}
             candidates.extend(candidate for candidate in alternatives if candidate.pid not in seen)
         result.basket.choices[:] = [[replace(candidate, stock=None) for candidate in row] for row in result.basket.choices]
     selected_needs = list(result.needs if needs is None else needs)
-    if pinned and (seller == VV or result.store_id is not None):
-        _apply_catalog_pins(result, seller, pinned, selected_needs)
+    if pinned and (not spec.address_catalog or result.store_id is not None):
+        _apply_catalog_pins(result, pinned, selected_needs)
     return Basket(store, selected_needs, result.basket.choices, errors=result.basket.errors)
 
 
-def _apply_catalog_pins(result, seller, pinned, selected_needs):
-    client = Client(seller)
+def _apply_catalog_pins(result, pinned, selected_needs):
+    adapter = result.adapter
     for index, product_id in pinned.items():
         if not 0 <= index < len(result.needs):
             continue
@@ -269,14 +278,7 @@ def _apply_catalog_pins(result, seller, pinned, selected_needs):
                          and (need == result.needs[index] or offer_matches_need(need, item))), None)
         if selected is None:
             try:
-                row = (client.details(product_id, result.store_id) if seller == LENTA
-                       else client.call("vkusvill_product_details", id=product_id))
-                if type(row["id"]) is int and row["id"] == product_id:
-                    if seller == VV:
-                        if row["price"]["currency"] != "RUB":
-                            raise ValueError("unexpected currency")
-                        row = {**row, "available_quantity": None}
-                    selected = offer(seller, need, row)
+                selected = adapter.detail_offer(need, product_id, result.store_id)
             except (StoreError, AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
                 selected = None
         if selected is None:

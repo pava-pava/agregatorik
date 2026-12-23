@@ -3,6 +3,7 @@ from dataclasses import replace
 from decimal import Decimal
 
 from agregatorik.model import Offer, base, parse, split_list
+from agregatorik.stores import LIVE_CHOICE_KEYS
 
 
 DISPLAY_UNITS = {"г": "кг", "мл": "л"}
@@ -127,7 +128,7 @@ def common_quantity_count(need, basis):
 def quantity_increment(offer, store):
     if not offer.weighted:
         return 1
-    return max(1, round(offer.amount / offer.count)) if store == "lenta" else 100
+    return 100 if store == "vv" else max(1, round(offer.amount / offer.count))
 
 
 def step_quantity(amount, unit, direction, increment=None):
@@ -147,7 +148,7 @@ def parse_quantity(value, unit):
 def effective_needs(text, lines, store):
     needs = parse(text)
     live_store = store.removeprefix("lv-")
-    has_live_target = live_store in ("lenta", "vv") and store == "lv-" + live_store
+    has_live_target = LIVE_CHOICE_KEYS.get(live_store) == store
     lines = list(lines)
     if [line.text for line in lines] != split_list(text):
         return needs

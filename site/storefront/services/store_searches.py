@@ -9,7 +9,7 @@ from datetime import timedelta
 import uuid
 
 from agregatorik.model import Basket, Need, Offer, parse, split_list
-from agregatorik.stores import StoreError
+from agregatorik.stores import STORES, LIVE_CHOICE_KEYS, StoreError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -56,7 +56,7 @@ class StoreSearchStatus:
 
 def begin_store_search(*, owner_id, purchase_id, store, first_only=False) -> StoreSearchTicket | None:
     """Register the latest request for one store without changing purchase revision."""
-    if store not in {"lenta", "vv"}:
+    if store not in STORES:
         raise ValueError("неизвестная сеть")
 
     request_id = uuid.uuid4()
@@ -483,6 +483,8 @@ def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:
     """
     if not isinstance(ticket, StoreSearchTicket):
         raise TypeError("нужен выданный сервером ticket поиска")
+    if ticket.store not in STORES:
+        return False
     if type(failed) is not bool:
         raise ValueError("failed должен быть bool")
     if failed and basket is not None or not failed and not isinstance(basket, Basket):
@@ -505,7 +507,7 @@ def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:
     payload = None
     if isinstance(basket, Basket):
         try:
-            needs = effective_needs(purchase.text, purchase.lines.all(), "lv-" + ticket.store)
+            needs = effective_needs(purchase.text, purchase.lines.all(), LIVE_CHOICE_KEYS[ticket.store])
         except ValueError:
             return False
         if basket.store != ticket.store or basket.needs != needs or len(basket.choices) != len(needs):
@@ -538,7 +540,7 @@ def read_store_search(*, owner_id, purchase_id, store) -> StoreSearchSnapshot | 
     This is a point-in-time database check. A caller that delays applying the
     snapshot must re-read or revalidate its ticket before presenting it.
     """
-    if store not in {"lenta", "vv"}:
+    if store not in STORES:
         raise ValueError("неизвестная сеть")
     slot = PurchaseStoreSearch.objects.filter(
         purchase_id=purchase_id,
@@ -568,7 +570,7 @@ def read_store_search(*, owner_id, purchase_id, store) -> StoreSearchSnapshot | 
 
 def read_store_search_status(*, owner_id, purchase_id, store) -> StoreSearchStatus | None:
     """Read current request status, even before a network has succeeded once."""
-    if store not in {"lenta", "vv"}:
+    if store not in STORES:
         raise ValueError("неизвестная сеть")
     slot = PurchaseStoreSearch.objects.filter(
         purchase_id=purchase_id,

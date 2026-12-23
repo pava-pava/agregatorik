@@ -2,11 +2,11 @@ from dataclasses import asdict, replace
 from decimal import Decimal
 
 from agregatorik.model import Basket, offer, rub, size
-from agregatorik.stores import Client, LENTA, VV, StoreError
+from agregatorik.stores import Client, LENTA, VV, STORES, StoreError
 from .quantities import extra_need
 
 
-SELLERS = {"lenta": LENTA, "vv": VV}
+SELLERS = {spec.id: spec.label for spec in STORES.values() if spec.handoff}
 
 
 def recheck(purchase, source, fees):

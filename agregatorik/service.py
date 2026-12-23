@@ -2,37 +2,102 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
-from .model import Basket, offer, options
-from .stores import LENTA, VV, Client, StoreError
+from .model import Basket, catalog_photo_url, offer, options
+from .stores import LENTA, VV, Client, StoreError, store_spec
+
+
+class McpCatalogAdapter:
+    """Normalize MCP search results into the common offer model."""
+
+    def __init__(self, spec, client):
+        self.spec = spec
+        self.client = client
+
+    def offers(self, need, store_id, *, include_images=False):
+        rows = self.search(need.query, store_id, include_images=include_images)
+        return options(self.spec.label, need, rows, lambda pid: self.details(pid, store_id))
+
+    def detail_offer(self, need, product_id, store_id):
+        row = self.details(product_id, store_id)
+        if type(row["id"]) is not int or row["id"] != product_id:
+            return None
+        return self.normalize_detail(need, row)
+
+    def normalize_detail(self, need, row):
+        return offer(self.spec.label, need, row)
+
+    def photo(self, product_id, store_id):
+        row = self.details(product_id, store_id)
+        return catalog_photo_url(row, self.spec.label == VV) if row["id"] == product_id else ""
+
+
+class LentaCatalogAdapter(McpCatalogAdapter):
+    def resolve(self, address):
+        return self.client.resolve(address)
+
+    def search(self, query, store_id, *, include_images=False):
+        return self.client.search(query, store_id)
+
+    def details(self, product_id, store_id):
+        return self.client.details(product_id, store_id)
+
+
+class VkusVillCatalogAdapter(McpCatalogAdapter):
+    def search(self, query, store_id, *, include_images=False):
+        if include_images:
+            return self.client.search(query, include_images=True)
+        return self.client.search(query, None)
+
+    def details(self, product_id, store_id):
+        return self.client.call("vkusvill_product_details", id=product_id)
+
+    def analogs(self, need, product_id):
+        data = self.client.call("vkusvill_product_analogs", id=product_id)
+        return options(self.spec.label, need, data["products"], None)
+
+    def normalize_detail(self, need, row):
+        if row["price"]["currency"] != "RUB":
+            raise ValueError("unexpected currency")
+        return super().normalize_detail(need, {**row, "available_quantity": None})
 
 
 class Market:
+    adapter_types = {"lenta": LentaCatalogAdapter, "vv": VkusVillCatalogAdapter}
+
     def __init__(self):
         self.clients = {name: Client(name) for name in (LENTA, VV)}
         self.place = ""
         self.sid = None
+        self.resolved_stores = {}
+        self.adapters = {}
 
     def _shop(self, store, needs, address, *, include_images=False):
-        client = self.clients[store]
+        spec = store_spec(store)
+        if not spec.live_search or spec.id not in self.adapter_types:
+            raise StoreError(f"Живой поиск {spec.label} недоступен.")
+        adapter = self.adapter_types[spec.id](spec, self.clients.get(spec.label))
+        self.adapters[spec.id] = adapter
         basket = Basket(store, needs, [])
-        if store == LENTA:
+        store_id = None
+        if spec.address_catalog:
             try:
-                self.sid, self.place = client.resolve(address)
-                if "москва" not in self.place.lower():
+                store_id, place = adapter.resolve(address)
+                if "москва" not in place.lower():
                     raise StoreError("проверьте московский адрес")
+                self.resolved_stores[spec.id] = (store_id, place)
+                if spec.label == LENTA:
+                    self.sid, self.place = store_id, place
             except (StoreError, KeyError, AttributeError, TypeError) as exc:
-                self.sid, self.place = None, ""
+                self.resolved_stores.pop(spec.id, None)
+                if spec.label == LENTA:
+                    self.sid, self.place = None, ""
                 reason = str(exc) if isinstance(exc, StoreError) else "ошибка адреса магазина"
                 basket.errors = dict.fromkeys(range(len(needs)), reason)
                 basket.choices = [[] for _ in needs]
                 return basket
         for i, need in enumerate(needs):
             try:
-                if include_images and store == VV:
-                    rows = client.search(need.query, include_images=True)
-                else:
-                    rows = client.search(need.query, self.sid if store == LENTA else None)
-                choices = options(store, need, rows, lambda pid: client.details(pid, self.sid))
+                choices = adapter.offers(need, store_id, include_images=include_images)
             except (StoreError, KeyError, TypeError, ValueError, AttributeError) as exc:
                 choices = []
                 basket.errors[i] = (
@@ -53,19 +118,21 @@ class Market:
         Lenta needs an explicit address to resolve its store. VkusVill's public
         catalog is not address-scoped, so callers must omit the address entirely.
         """
-        if store not in (LENTA, VV):
-            raise ValueError("неизвестная сеть")
-        if store == LENTA:
+        spec = store_spec(store)
+        if not spec.live_search:
+            raise StoreError(f"Живой поиск {spec.label} недоступен.")
+        if spec.address_catalog:
             if not isinstance(address, str) or not address.strip():
-                raise ValueError("для поиска в Ленте укажите адрес")
+                raise ValueError(f"для поиска в сети {spec.label} укажите адрес")
             address = address.strip()
         elif address is not None:
-            raise ValueError("для поиска во ВкусВилле адрес не передаётся")
+            raise ValueError(f"для поиска в сети {spec.label} адрес не передаётся")
         else:
             address = ""
         return self._shop(store, needs, address, include_images=include_images)
 
     def compare(self, needs, address):
+        # Legacy bot and Mini App compare the original two networks.
         with ThreadPoolExecutor(2) as pool:
             return list(pool.map(lambda s: self._shop(s, needs, address), [LENTA, VV]))
 
@@ -85,4 +152,7 @@ class Market:
     def share(self, basket):
         if basket.issue:
             raise StoreError(basket.issue)
-        return self.clients[basket.store].share(basket.quantities)
+        spec = store_spec(basket.store)
+        if not spec.handoff:
+            raise StoreError(f"Передача состава {spec.label} недоступна.")
+        return self.clients[spec.label].share(basket.quantities)

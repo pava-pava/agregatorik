@@ -1,7 +1,10 @@
+import uuid
+
 from django.test import Client, TestCase
 
 from agregatorik.model import Basket, Offer, parse
-from storefront.models import Purchase, PurchaseStoreSearch
+from agregatorik.stores import STORES, LIVE_CHOICE_KEYS
+from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from storefront.services.store_searches import (
     begin_store_search,
     finish_store_search,
@@ -83,6 +86,48 @@ class StoreSearchRequestTests(TestCase):
                 self.assertNotIn(purchase.address, payload_text)
                 self.assertNotIn(purchase.text, payload_text)
                 self.assertEqual(set(row.last_success_payload), {'choices', 'errors'})
+
+    def test_four_store_slots_and_choices_keep_independent_state(self):
+        client, purchase = self.create_purchase()
+        line = purchase.lines.get()
+        self.assertEqual(tuple(STORES), ("lenta", "vv", "5ka", "perek"))
+        tickets = {store: self.ticket(client, purchase, store) for store in STORES}
+        self.assertEqual(len({ticket.request_id for ticket in tickets.values()}), 4)
+        for store in STORES:
+            choice = PurchaseOfferChoice(
+                line=line, store=LIVE_CHOICE_KEYS[store], offer_key="live-101", revision=purchase.revision,
+            )
+            choice.full_clean()
+            choice.save()
+        self.assertEqual(line.offer_choices.count(), 4)
+
+        self.assertTrue(self.finish(client, tickets["perek"]))
+        self.assertTrue(self.finish(client, tickets["vv"]))
+        self.assertTrue(self.finish(client, tickets["5ka"], failed=True))
+        self.assertTrue(self.finish(client, tickets["lenta"]))
+        self.assertIsNone(self.read(client, purchase, "5ka"))
+        failed = read_store_search_status(owner_id=purchase.owner, purchase_id=purchase.pk, store="5ka")
+        self.assertEqual(failed.status, "failed")
+        retry = self.ticket(client, purchase, "5ka")
+        self.assertFalse(self.finish(client, tickets["5ka"]))
+        self.assertTrue(self.finish(client, retry))
+        for store in STORES:
+            result = self.read(client, purchase, store)
+            self.assertEqual(result.basket.store, store)
+            self.assertEqual(result.ticket, retry if store == "5ka" else tickets[store])
+            self.assertIsNone(read_store_search(owner_id=uuid.uuid4(),
+                                                purchase_id=purchase.pk, store=store))
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.revision, retry.revision)
+
+    def test_disabled_x5_search_routes_do_not_create_live_requests(self):
+        client, purchase = self.create_purchase()
+        for store in ("5ka", "perek"):
+            response = client.post(f"/purchases/{purchase.pk}/comparison/live/refresh/", {
+                "store": store, "revision": purchase.revision,
+            })
+            self.assertEqual(response.status_code, 409)
+        self.assertFalse(PurchaseStoreSearch.objects.filter(purchase=purchase).exists())
 
     def test_new_request_for_same_store_supersedes_old_request_and_duplicate_finish_is_noop(self):
         client, purchase = self.create_purchase()

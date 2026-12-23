@@ -145,9 +145,8 @@ class PublicCatalogTests(TestCase):
         self.assertEqual(result["items"][1]["condition"], "Цена без карты")
         self.assertEqual([item["stock"] for item in result["items"]], [15, 4, 0, None])
 
-    @patch("storefront.services.live_search.Client")
     @patch("agregatorik.service.Client")
-    def test_selected_live_offer_persists_and_does_not_fall_back_to_another_article(self, market_client, search_client):
+    def test_selected_live_offer_persists_and_does_not_fall_back_to_another_article(self, market_client):
         response = self.client.post("/", {
             "text": "Молоко NEO 950г", "address": "Тверская, 13",
             "catalog_choice": ["0:vv:live-20"], "intent": "compare",
@@ -164,7 +163,7 @@ class PublicCatalogTests(TestCase):
                     "price": {"current": price, "currency": "RUB"}}
 
         market_client.return_value.search.return_value = [row(10, 100)]
-        search_client.return_value.call.side_effect = lambda method, **kwargs: (
+        market_client.return_value.call.side_effect = lambda method, **kwargs: (
             {"products": []} if method == "vkusvill_product_analogs" else row(20, 130)
         )
         data = {"store": "vv", "revision": purchase.revision}
@@ -172,8 +171,9 @@ class PublicCatalogTests(TestCase):
         snapshot = read_store_search(owner_id=purchase.owner, purchase_id=purchase.pk, store="vv")
         self.assertEqual(snapshot.basket.at(0).pid, 20)
         self.assertEqual(snapshot.basket.at(0).cost, 13000)
+        market_client.return_value.call.assert_any_call("vkusvill_product_details", id=20)
 
-        search_client.return_value.call.side_effect = lambda method, **kwargs: (
+        market_client.return_value.call.side_effect = lambda method, **kwargs: (
             {"products": []} if method == "vkusvill_product_analogs" else row(10, 100)
         )
         self.assertEqual(self.client.post(route + "live/refresh/", data).status_code, 302)

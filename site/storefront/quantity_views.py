@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from agregatorik.model import parse, split_list
-from agregatorik.stores import StoreError
+from agregatorik.stores import LIVE_STORE_IDS, StoreError
 from .models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import search_live_comparison
 from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, common_quantity_count, extra_key, extra_need, pin_target_key, parse_quantity, quantity_increment, removal_key, replacement_need, step_quantity, undo_target_key
@@ -51,7 +51,7 @@ def _update_common(purchase, lines, position, count, basis, *, live=False):
             store_quantities[pin_target_key(store)] = store_target
             store_quantities[_STORES[store]] = store_target
     if live:
-        for store in _STORES:
+        for store in LIVE_STORE_IDS:
             snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
             if snapshot is None:
                 continue
@@ -314,7 +314,7 @@ def comparison_quantity(request, purchase_id, line_id):
             need = parse(line.text)[0]
             offers = []
             if live and need.unit == "шт":
-                for store_key in _STORES:
+                for store_key in LIVE_STORE_IDS:
                     snapshot = _fresh_live_snapshot(purchase.owner, purchase, store_key)
                     if snapshot:
                         offers.append(snapshot.basket.at(position))
@@ -322,12 +322,12 @@ def comparison_quantity(request, purchase_id, line_id):
             count, _ = (step_quantity(common_quantity_count(need, basis), "шт", step) if step else
                         parse_quantity(raw_quantity, "шт"))
             stored = _update_common(purchase, lines, position, count, basis, live=live)
-        elif store in _STORES and live:
+        elif store in LIVE_STORE_IDS and live:
             stored = _refresh_single_quantity(
                 purchase, line, position, store, request.POST.get("request_id", ""), raw_quantity, step,
                 product_id=product_id, expected_product_id=expected_product_id,
             )
-        elif store in _STORES:
+        elif store in LIVE_STORE_IDS and not live:
             changes = dict(line.quantities)
             if step == "restore":
                 changes.pop(removal_key(store), None)

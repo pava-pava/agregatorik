@@ -8,12 +8,42 @@ import threading
 import time
 from collections import OrderedDict
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from urllib import error, request
 from urllib.parse import urlencode, urlsplit
 
-LENTA = "Лента"
-VV = "ВкусВилл"
+@dataclass(frozen=True)
+class StoreSpec:
+    id: str
+    label: str
+    address_catalog: bool
+    live_search: bool = False
+    photos: bool = False
+    substitutes: bool = False
+    handoff: bool = False
+
+
+STORES = {store.id: store for store in (
+    StoreSpec("lenta", "Лента", True, True, True, True, True),
+    StoreSpec("vv", "ВкусВилл", False, True, True, True, True),
+    StoreSpec("5ka", "Пятёрочка", True),
+    StoreSpec("perek", "Перекрёсток", True),
+)}
+LENTA = STORES["lenta"].label
+VV = STORES["vv"].label
+LIVE_STORE_IDS = tuple(store.id for store in STORES.values() if store.live_search)
+LIVE_CHOICE_KEYS = {store_id: "lv-" + store_id for store_id in STORES}
+
+
+def store_spec(store):
+    """Resolve a stable ID or a legacy seller label."""
+    for spec in STORES.values():
+        if store in (spec.id, spec.label):
+            return spec
+    raise ValueError("неизвестная сеть")
+
+
 ENDPOINTS = {LENTA: "https://mcp.lenta.com/mcp", VV: "https://mcp.vkusvill.ru/mcp"}
 
 
@@ -376,7 +406,10 @@ def geocode_moscow(address):
 
 class Client:
     def __init__(self, store):
-        self.store = store
+        spec = store_spec(store)
+        if spec.label not in ENDPOINTS:
+            raise StoreError(f"MCP-клиент для {spec.label} недоступен.")
+        self.store = spec.label
         self.headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",

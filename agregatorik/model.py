@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlsplit
 
-from .stores import LENTA, VV, StoreError
+from .stores import LENTA, VV, StoreError, store_spec
 
 NUM = r"\d+(?:[.,]\d+)?"
 _VV_STORES = (VV, "vv")
@@ -313,6 +313,9 @@ def catalog_photo_url(row, vv):
 
 
 def offer(store, need, row):
+    store = store_spec(store).label
+    if store not in (LENTA, VV):
+        raise StoreError(f"Нет MCP-нормализации для {store}.")
     name = " ".join(html.unescape(row["name"]).split())
     vv = store == VV
     price = (
@@ -395,6 +398,9 @@ def offer(store, need, row):
 
 
 def options(store, need, items, details):
+    store = store_spec(store).label
+    if store not in (LENTA, VV):
+        raise StoreError(f"Нет MCP-нормализации для {store}.")
     out = []
     failed = False
     checks = 0

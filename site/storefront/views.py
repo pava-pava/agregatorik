@@ -19,7 +19,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub, size
-from agregatorik.stores import AddressError, LENTA, VV, StoreError, search_moscow_addresses, search_moscow_houses, search_moscow_streets, validate_moscow_address
+from agregatorik.stores import AddressError, LENTA, VV, STORES, LIVE_STORE_IDS, StoreError, search_moscow_addresses, search_moscow_houses, search_moscow_streets, validate_moscow_address, store_spec
 from .catalog import CATEGORIES, catalog_offer, demo_catalog_photo, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
@@ -1028,7 +1028,7 @@ def refresh_live_comparison(request, purchase_id):
     current_owner = owner(request)
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
     store = request.POST.get("store")
-    if store not in ("lenta", "vv") or request.POST.get("revision") != str(purchase.revision):
+    if store not in LIVE_STORE_IDS or request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
     destination = f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1"
     try:
@@ -1109,7 +1109,7 @@ def choose_live_offer(request, purchase_id):
     current_owner = owner(request)
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
     store = request.POST.get("store")
-    if store not in ("lenta", "vv") or request.POST.get("revision") != str(purchase.revision):
+    if store not in LIVE_STORE_IDS or request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
     searched = None
     try:
@@ -1137,7 +1137,7 @@ def choose_live_offer(request, purchase_id):
 def search_live_analog(request, purchase_id):
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
     store = request.POST.get("store", "")
-    if store not in ("lenta", "vv") or request.POST.get("revision") != str(purchase.revision):
+    if store not in LIVE_STORE_IDS or not STORES[store].substitutes or request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
     snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
     lines = list(purchase.lines.all())
@@ -1154,13 +1154,14 @@ def search_live_analog(request, purchase_id):
     if not query or len(query) > 70:
         return HttpResponse(status=400)
     address = purchase.address
-    if store == "lenta" and not re.search(r"\bмосква\b", address, re.I):
+    spec = STORES[store]
+    if spec.address_catalog and not re.search(r"\bмосква\b", address, re.I):
         address = f"Москва, {address}"
     need = replacement_need(snapshot.basket.needs[index], lines[index].quantities, store)
     need = replace(need, query=query)
     try:
-        seller = LENTA if store == "lenta" else VV
-        lookup = {"address": address if store == "lenta" else None, "include_images": store == "vv"}
+        seller = spec.label
+        lookup = {"address": address if spec.address_catalog else None, "include_images": spec.photos}
         result = search_store(purchase.text, seller, needs=[need], **lookup).basket
         if not result.errors and not result.choices[0]:
             try:
@@ -1200,7 +1201,7 @@ def search_live_analog(request, purchase_id):
 def comparison_product_photo(request, purchase_id, store, product_id):
     current_owner = owner(request)
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
-    if store not in ("lenta", "vv"):
+    if store not in LIVE_STORE_IDS or not STORES[store].photos:
         return HttpResponse(status=404)
     snapshot = _fresh_live_snapshot(current_owner, purchase, store)
     if not snapshot or not any(item.pid == product_id for item in snapshot.basket.selected):
@@ -1291,7 +1292,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     }
 
     def basket_store_key(basket):
-        return "lenta" if basket.store == LENTA else "vv"
+        return store_spec(basket.store).id
 
     def details(basket, index, extra=None):
         key = basket_store_key(basket)

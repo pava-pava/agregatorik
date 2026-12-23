@@ -1,6 +1,7 @@
 import uuid
 from django.conf import settings
 from django.db import models
+from agregatorik.stores import STORES, LIVE_CHOICE_KEYS
 
 class Purchase(models.Model):
     owner = models.UUIDField(db_index=True)
@@ -38,10 +39,9 @@ class PurchaseConflict(models.Model):
 
 
 class PurchaseOfferChoice(models.Model):
-    LIVE_STORES = {"lenta": "lv-lenta", "vv": "lv-vv"}
-    STORE_CHOICES = [
-        ("lenta", "Лента"), ("vv", "ВкусВилл"),
-        ("lv-lenta", "Лента · живой каталог"), ("lv-vv", "ВкусВилл · живой каталог"),
+    LIVE_STORES = LIVE_CHOICE_KEYS
+    STORE_CHOICES = [(spec.id, spec.label) for spec in STORES.values()] + [
+        (LIVE_CHOICE_KEYS[spec.id], spec.label + " · живой каталог") for spec in STORES.values()
     ]
     line = models.ForeignKey(PurchaseLine, related_name="offer_choices", on_delete=models.CASCADE)
     store = models.CharField(max_length=8, choices=STORE_CHOICES)
@@ -53,7 +53,7 @@ class PurchaseOfferChoice(models.Model):
 
 
 class PurchaseStoreSearch(models.Model):
-    STORE_CHOICES = [("lenta", "Лента"), ("vv", "ВкусВилл")]
+    STORE_CHOICES = [(spec.id, spec.label) for spec in STORES.values()]
     STATUS_CHOICES = [
         ("pending", "Выполняется"),
         ("ready", "Результат принят"),

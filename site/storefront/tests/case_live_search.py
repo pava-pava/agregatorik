@@ -7,7 +7,7 @@ from unittest.mock import patch
 from agregatorik.model import parse
 from agregatorik.service import Market
 from agregatorik.stores import Client, LENTA, VV, StoreError
-from storefront.services.live_search import compare_list, search_store
+from storefront.services.live_search import compare_list, search_live_comparison, search_store
 
 
 LIST = 'молоко 1 л\nхлеб 1 уп'
@@ -142,6 +142,21 @@ class LiveSearchAdapterTests(TestCase):
             baskets = market.compare(parse(LIST), 'Тверская 13')
         self.assertEqual([basket.store for basket in baskets], [LENTA, VV])
         self.assertEqual([basket.at(0).pid for basket in baskets], [101, 1101])
+
+    def test_registered_ids_route_to_correct_adapter_and_disabled_x5_never_calls_mcp(self):
+        with (patch('agregatorik.service.Client', FakeClient),
+              patch('agregatorik.stores.request.urlopen', side_effect=AssertionError('network must be disabled'))):
+            market = Market()
+            for store in ("5ka", "perek"):
+                with self.assertRaisesRegex(StoreError, 'недоступен'):
+                    market.search_store(store, parse(LIST), address='Тверская 13')
+                with self.assertRaisesRegex(StoreError, 'недоступен'):
+                    search_live_comparison(LIST, store, 'Тверская 13')
+            self.assertFalse(any(c.searches or c.resolved for c in FakeClient.made))
+            self.assertEqual(market.search_store('lenta', parse(LIST), address='Тверская 13').store, 'lenta')
+            self.assertEqual(market.search_store('vv', parse(LIST)).at(0).pid, 1101)
+            self.assertEqual(market.resolved_stores['lenta'][0], 1453)
+            self.assertEqual(search_store(LIST, 'vv').basket.store, 'vv')
 
     def test_parallel_lenta_searches_keep_addresses_and_resolved_stores_isolated(self):
         FakeClient.resolve_barrier = Barrier(2)
