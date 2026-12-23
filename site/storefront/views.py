@@ -8,6 +8,7 @@ from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from itertools import combinations
+from math import ceil
 from django.core.cache import cache
 from django.core import signing
 from django.db import transaction
@@ -21,7 +22,7 @@ from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub, size
 from agregatorik.stores import AddressError, LENTA, VV, STORES, LIVE_STORE_IDS, StoreError, search_moscow_addresses, search_moscow_houses, search_moscow_streets, validate_moscow_address, store_spec
 from .catalog import CATEGORIES, catalog_offer, demo_catalog_photo, store_catalogs
-from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list
+from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list, x5_examples
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import (
     PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
@@ -106,7 +107,7 @@ def delivery_fees(request, purchase_id=None):
         demo_needs, _, _ = example()
         address, text = "Демонстрационный адрес", ";".join(need.label() for need in demo_needs)
         store = request.POST.get("store", "")
-        choices = _demo_fee_choices(_demo_offer_choices(request, demo_needs), store, demo_needs)
+        choices = _demo_fee_choices(_demo_offer_choices(request, demo_needs), store, demo_needs, _demo_quantities(request))
         destination = reverse("demo")
     else:
         purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
@@ -117,7 +118,7 @@ def delivery_fees(request, purchase_id=None):
         address, text = purchase.address, purchase.text
         choices = _saved_test_fee_choices(purchase, store) if store in ("lenta", "vv") and not live else {}
         destination = reverse("purchase_comparison", kwargs={"purchase_id": purchase.pk})
-    if store not in ("lenta", "vv"):
+    if store not in (STORES if purchase_id is None else LIVE_STORE_IDS):
         return HttpResponse(status=400)
     if live:
         snapshot = _fresh_live_snapshot(owner(request), purchase, store)
@@ -127,7 +128,7 @@ def delivery_fees(request, purchase_id=None):
     signature = _fee_signature(address, text, choices)
     if request.POST.get("signature") != signature:
         return HttpResponse("Список, адрес или выбранные товары изменились. Обновите сравнение.", status=409)
-    side = "left" if store == "lenta" else "right"
+    side = _demo_side(store)
     values = request.POST.getlist("fee")
     if len(values) != 3:
         return HttpResponse(status=400)
@@ -195,9 +196,9 @@ def _test_substitute_options(need, position, store="vv", bread_eligible=False, c
     for key in keys:
         option = _test_substitute(need, key, position, store)
         result.append({"key": key, **option, "price": rub(option["cost"])})
-    if quantity_factor > 1:
+    if quantity_factor != 1:
         for option in result:
-            option["cost"] *= quantity_factor
+            option["cost"] = int((Decimal(option["cost"]) * Decimal(str(quantity_factor))).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             option["price"] = rub(option["cost"])
             option["packaging"] = f"{option['packaging']} × {quantity_factor}"
     if current_cost is not None:
@@ -212,12 +213,12 @@ def _test_substitute_options(need, position, store="vv", bread_eligible=False, c
 
 def _demo_offer_choices(request, needs):
     saved = request.session.get("demo_offer_choices", {})
-    choices = {store: dict(saved.get(store, {})) for store in ("lenta", "vv")} if isinstance(saved, dict) else {"lenta": {}, "vv": {}}
+    choices = {store: dict(saved.get(store, {})) for store in STORES} if isinstance(saved, dict) else {store: {} for store in STORES}
     banana_pos = next((i for i, need in enumerate(needs) if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г"), None)
     legacy_key = request.session.get("demo_banana_choice", "")
     if banana_pos is not None and legacy_key in DEMO_BANANA_CHOICES:
         choices["vv"].setdefault(str(banana_pos), legacy_key)
-    cleaned = {store: {} for store in ("lenta", "vv")}
+    cleaned = {store: {} for store in STORES}
     for store in cleaned:
         for position, key in choices[store].items():
             if str(position).isdecimal() and int(position) < len(needs):
@@ -230,13 +231,75 @@ def _demo_offer_choices(request, needs):
     return cleaned
 
 
-def _demo_fee_choices(choices, store, needs):
+def _demo_fee_choices(choices, store, needs, quantities=None):
     banana_pos = next((i for i, need in enumerate(needs) if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г"), None)
     banana_key = choices.get("vv", {}).get(str(banana_pos), "") if banana_pos is not None else ""
     result = {"demo": banana_key if store == "vv" else ""}
     result.update({position: key for position, key in choices.get(store, {}).items()
                    if not (store == "vv" and banana_pos is not None and position == str(banana_pos))})
+    for scope in ("all", store):
+        for position, quantity in (quantities or {}).get(scope, {}).items():
+            result[f"quantity:{scope}:{position}"] = quantity
     return result
+
+
+def _demo_quantities(request):
+    return request.session.get("demo_quantities", {})
+
+
+def _demo_baskets(request, needs, lenta, vv, choices):
+    quantities = _demo_quantities(request)
+    factors = quantities.get("all", {})
+    requested = []
+    for i, need in enumerate(needs):
+        base_count = _demo_common_count(lenta, i)
+        target = factors.get(str(i), base_count)
+        amount = target if _demo_weight_need(need) else round(need.amount * target / base_count)
+        requested.append(replace(need, amount=amount))
+    baskets = {"lenta": lenta, "vv": vv, **x5_examples(needs)}
+    for key, basket in baskets.items():
+        basket = _apply_demo_offer_choices(basket, needs, key, choices)
+        rows = [list(row) for row in basket.choices]
+        picks = dict(basket.picks)
+        for i, row in enumerate(rows):
+            if not row:
+                continue
+            offer = row[0]
+            factor = requested[i].amount / needs[i].amount
+            override = quantities.get(key, {}).get(str(i))
+            if offer.weighted:
+                step = quantity_increment(offer, key)
+                amount = override if override is not None else (offer.amount if factor == 1 else ceil(requested[i].amount / step) * step)
+                count = amount / 1000
+            else:
+                count = override if override is not None else (offer.count if factor == 1 else max(1, ceil(offer.count * factor)))
+                amount = round(offer.amount * count / offer.count) if offer.count else offer.amount
+            if count == 0:
+                picks[i] = None
+                continue
+            if count != offer.count and offer.count:
+                ratio = Decimal(str(count)) / Decimal(str(offer.count))
+                cost = (Decimal(offer.regular_unit_cost) * Decimal(str(count)) if offer.weighted and offer.regular_unit_cost is not None
+                        else Decimal(offer.cost) * ratio if offer.cost is not None else None)
+                row[0] = replace(offer, count=count, amount=amount,
+                                 cost=int(cost.quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if cost is not None else None)
+        baskets[key] = replace(basket, needs=requested, choices=rows, picks=picks)
+    return requested, baskets
+
+
+def _demo_weight_need(need):
+    return need.query.casefold() == "бананы" and need.unit == "г"
+
+
+def _demo_common_count(basket, index):
+    if _demo_weight_need(basket.needs[index]):
+        return basket.needs[index].amount
+    offer = basket.at(index)
+    return int(offer.count) if offer and not offer.weighted and offer.count >= 1 else 1
+
+
+def _demo_side(store):
+    return {"lenta": "left", "vv": "right"}.get(store, store)
 
 
 def _apply_demo_offer_choices(basket, needs, store, choices):
@@ -248,7 +311,11 @@ def _apply_demo_offer_choices(basket, needs, store, choices):
         option = _test_substitute(needs[pos], key, pos, store)
         if not option:
             continue
-        rows[pos] = [Offer(91000 + pos, option["name"], 1, option["cost"], needs[pos].amount, needs[pos].unit, None)]
+        need = needs[pos]
+        weighted = _demo_weight_need(need)
+        rows[pos] = [Offer(91000 + pos, option["name"], need.amount / 1000 if weighted else 1,
+                           option["cost"], need.amount, need.unit, None, weighted=weighted,
+                           sale_step=.1 if weighted else None)]
         picks[pos] = 0
         errors.pop(pos, None)
     return Basket(basket.store, needs, rows, errors=errors, fees=basket.fees, picks=picks)
@@ -794,15 +861,23 @@ def resume_purchase(request, purchase_id):
 def demo(request):
     needs, lenta, vv = example()
     choices = _demo_offer_choices(request, needs)
-    lenta = _apply_demo_offer_choices(lenta, needs, "lenta", choices)
-    vv = _apply_demo_offer_choices(vv, needs, "vv", choices)
+    base_needs = needs
+    original_lenta = lenta
+    needs, baskets = _demo_baskets(request, needs, lenta, vv, choices)
+    failed = set(request.session.get("demo_failed_stores", []))
+    if request.GET.get("failure") in STORES:
+        failed.add(request.GET["failure"])
+        request.session["demo_failed_stores"] = sorted(failed)
+    for key in failed.intersection(baskets):
+        baskets[key] = replace(baskets[key], errors={i: "Демонстрационный сбой" for i in range(len(needs))})
+    lenta, vv = baskets["lenta"], baskets["vv"]
     active_store = request.GET.get("substitute_store", "")
     active_position = request.GET.get("substitute_position", "")
     banana_pos = next((i for i, need in enumerate(needs) if need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г"), None)
     if request.GET.get("choose") == "bananas" and banana_pos is not None:
         active_store, active_position = "vv", str(banana_pos)
     updated_position = request.GET.get("offer_selected", "")
-    if active_store not in ("lenta", "vv") or not active_position.isdecimal() or int(active_position) >= len(needs):
+    if active_store not in STORES or not active_position.isdecimal() or int(active_position) >= len(needs):
         active_store, active_position = "", ""
     focus_product = str(int(updated_position) + 1) if updated_position.isdecimal() and int(updated_position) < len(needs) else ""
     if request.GET.get("focus") == "3":
@@ -811,14 +886,14 @@ def demo(request):
         focus_product = str(banana_pos + 1)
     substitute_position = int(active_position) if active_position else (int(updated_position) if updated_position.isdecimal() and int(updated_position) < len(needs) else -1)
     demo_offer_metadata = dict(DEMO_OFFER_METADATA)
-    selected_options = {store: choices[store] for store in ("lenta", "vv")}
+    selected_options = {store: choices[store] for store in STORES}
     return render_demo(
         request, needs, lenta, vv,
         offer_metadata=demo_offer_metadata,
         focus_product=focus_product,
         substitute_line=str(substitute_position) if substitute_position >= 0 else "",
         substitute_store=active_store,
-        demo_offer_choices=selected_options,
+        demo_offer_choices=selected_options, demo_baskets=baskets, demo_base_needs=base_needs, demo_original_lenta=original_lenta,
     )
 
 
@@ -838,24 +913,42 @@ def choose_demo_banana(request):
 
 @require_POST
 def choose_demo_test_offer(request):
-    needs, _, _ = example()
+    needs, lenta, vv = example()
     store, position = request.POST.get("store", ""), request.POST.get("position", "")
     offer_key = request.POST.get("offer_key", "")
     undo = request.POST.get("action") == "undo"
-    if store not in ("lenta", "vv") or not position.isdecimal() or int(position) >= len(needs):
+    if store not in STORES or not position.isdecimal() or int(position) >= len(needs):
         return HttpResponse(status=400)
     pos = int(position)
     eligible = {option["key"] for option in _test_substitute_options(needs[pos], pos, store, pos == len(needs) - 1)}
     if not undo and offer_key not in eligible:
         return HttpResponse(status=400)
     choices = _demo_offer_choices(request, needs)
-    current_signature = _fee_signature("Демонстрационный адрес", ";".join(need.label() for need in needs), _demo_fee_choices(choices, store, needs))
+    current_signature = _fee_signature("Демонстрационный адрес", ";".join(need.label() for need in needs), _demo_fee_choices(choices, store, needs, _demo_quantities(request)))
     if request.POST.get("signature") != current_signature:
         return HttpResponse("Состав тестовой корзины изменился. Откройте её заново.", status=409)
+    quantities = _demo_quantities(request)
+    override = quantities.get(store, {}).get(position)
+    if override is not None and override != 0:
+        _, before = _demo_baskets(request, needs, lenta, vv, choices)
+        previous = before[store].at(pos)
+    else:
+        previous = None
     if undo:
         choices[store].pop(position, None)
     else:
         choices[store][position] = offer_key
+    if previous is not None:
+        quantities[store].pop(position, None)
+        _, after = _demo_baskets(request, needs, lenta, vv, choices)
+        candidate = after[store].at(pos)
+        if candidate and candidate.amount and previous.unit == candidate.unit:
+            if candidate.weighted:
+                increment = quantity_increment(candidate, store)
+                quantities[store][position] = ceil(previous.amount / increment) * increment
+            else:
+                quantities[store][position] = max(1, ceil(previous.amount * candidate.count / candidate.amount))
+        request.session["demo_quantities"] = quantities
     request.session["demo_offer_choices"] = choices
     if store == "vv" and needs[pos].query.casefold() == "бананы":
         if undo:
@@ -863,6 +956,62 @@ def choose_demo_test_offer(request):
         else:
             request.session["demo_banana_choice"] = offer_key
     return redirect(f"{reverse('demo')}?offer_selected={pos}&offer_store={store}#product-{pos + 1}")
+
+
+@require_POST
+def change_demo_quantity(request):
+    base, lenta, vv = example()
+    position, scope = request.POST.get("position", ""), request.POST.get("store", "")
+    if scope not in (*STORES, "all") or not position.isdecimal() or int(position) >= len(base):
+        return HttpResponse(status=400)
+    i = int(position)
+    quantities = _demo_quantities(request)
+    _, baskets = _demo_baskets(request, base, lenta, vv, _demo_offer_choices(request, base))
+    weighted = _demo_weight_need(base[i])
+    increment = 100 if weighted else 1
+    if scope == "all":
+        count = quantities.get("all", {}).get(position, _demo_common_count(lenta, i))
+    else:
+        offer = baskets[scope].at(i)
+        if offer is None and position not in quantities.get(scope, {}):
+            return HttpResponse(status=400)
+        if offer and offer.weighted:
+            increment = quantity_increment(offer, scope)
+        count = (offer.amount if weighted else offer.count) if offer else 0
+    step = request.POST.get("step", "")
+    if step == "restore" and scope != "all":
+        quantities.get(scope, {}).pop(position, None)
+    else:
+        value = request.POST.get("quantity", "")
+        if step == "remove" and scope != "all":
+            count = 0
+        elif step in ("1", "-1"):
+            count = max(increment, count + int(step) * increment)
+        elif weighted and re.fullmatch(r"[0-9]{1,2}(?:[.,][0-9]{1,3})?", value):
+            count = int(Decimal(value.replace(",", ".")) * 1000)
+            count = max(increment, ceil(count / increment) * increment)
+        elif not weighted and value.isdecimal() and 1 <= int(value) <= 99:
+            count = int(value)
+        else:
+            return HttpResponse("Укажите допустимое количество.", status=400)
+        if count > (99000 if weighted else 99):
+            return HttpResponse("Количество превышает допустимый предел.", status=400)
+        quantities.setdefault(scope, {})[position] = count
+        if scope == "all":
+            for key in STORES:
+                quantities.get(key, {}).pop(position, None)
+    request.session["demo_quantities"] = quantities
+    return redirect(f"{reverse('demo')}?offer_selected={i}&offer_store={scope}#product-{i + 1}")
+
+
+@require_POST
+def refresh_demo_store(request):
+    key = request.POST.get("store", "")
+    if key not in (*STORES, "all"):
+        return HttpResponse(status=400)
+    failed = set(request.session.get("demo_failed_stores", []))
+    request.session["demo_failed_stores"] = [] if key == "all" else sorted(failed - {key})
+    return redirect(reverse("demo"))
 
 
 @require_GET
@@ -1246,7 +1395,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 demo_banana_options=None, demo_banana_choice_open=False,
                 demo_banana_selected=None, focus_product="", focus_target="",
                 substitute_line="", substitute_store="", choice_options=None, demo_banana_key="",
-                demo_offer_choices=None, live_stores=None):
+                demo_offer_choices=None, live_stores=None, demo_baskets=None, demo_base_needs=None, demo_original_lenta=None):
     from agregatorik.model import LABEL, size
 
     def amount_details(offer, need):
@@ -1316,6 +1465,14 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             metadata = {"packaging": size(offer.amount, "шт" if offer.unit == "уп" else offer.unit)}
             if not offer.weighted and offer.count > 1 and offer.unit != "уп":
                 metadata["packaging"] = f"{offer.count:g} шт. · всего {metadata['packaging']}"
+        elif demo_baskets and key in ("5ka", "perek") and offer.pid < 80000:
+            if offer.weighted:
+                packaging = "Весовой товар"
+                if offer.sale_step:
+                    packaging += f" · шаг {size(round(offer.sale_step * 1000), 'г')}"
+            else:
+                packaging = size(round(offer.amount / offer.count), offer.unit) if offer.count else None
+            metadata = {"packaging": packaging}
         elif 80000 <= offer.pid < 91000:
             metadata = {"packaging": size(offer.amount, offer.unit)}
         elif offer.pid >= 91000:
@@ -1347,6 +1504,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         return {"name": offer.name, "brand": metadata.get("brand"), "image": offer.image if live_stores else "",
                 "photo_lookup": photo_lookup, "demo_photo": "" if live_stores else demo_catalog_photo(needs[index], offer),
                 "quantity_control": control, "stock": offer.stock if live_stores and not offer.weighted else None,
+                "promotion": offer.promotion if demo_baskets else "",
                 "packaging": metadata.get("packaging"), **offer_details,
                 "cost": offer.cost,
                 "unit_price": _offer_unit_price(offer), "price_unit": "кг" if offer.weighted else "шт",
@@ -1354,6 +1512,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 "problem": ". ".join(problems), "unresolved": bool(problems), "quantity_issue": quantity_issue,
                 "availability_unknown": offer.stock is None, "action": action}
 
+    baskets = demo_baskets or {"lenta": lenta, "vv": vv}
     quantities_by_line = {str(pk): values for pk, values in purchase.lines.values_list("pk", "quantities")} if purchase else {}
     rows = []
     for i, need in enumerate(needs):
@@ -1388,9 +1547,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             line_quantities = quantities_by_line.get(line_id, {})
             base_quantity = line_quantities.get(DEMO_BASE)
             substitute_need = (replace(need, amount=base_quantity[0], unit=base_quantity[1])
-                               if purchase is not None and base_quantity and base_quantity[1] == need.unit else need)
+                               if purchase is not None and base_quantity and base_quantity[1] == need.unit else demo_base_needs[i] if demo_baskets else need)
             quantity_factor = 1
             left_quantity_factor = right_quantity_factor = quantity_factor
+            if demo_baskets:
+                quantity_factor = max(1, ceil(need.amount / substitute_need.amount))
+                left_quantity_factor = right_quantity_factor = quantity_factor
             if purchase is not None and not live_stores:
                 original_count = common_quantity_count(
                     substitute_need, common_quantity_basis(substitute_need, line_quantities)
@@ -1451,6 +1613,34 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                      "banana_selected": banana_demo_row and bool(demo_banana_selected),
                      "focus": str(i + 1) == str(focus_product),
                      "unresolved": left["unresolved"] or right["unresolved"]})
+        if demo_baskets:
+            row = rows[-1]
+            row["quantity_common"] = quantity_control(_demo_quantities(request).get("all", {}).get(str(i), _demo_common_count(demo_original_lenta, i)),
+                                                      "г" if _demo_weight_need(need) else "шт")
+            cards = []
+            for key, basket in baskets.items():
+                side = _demo_side(key)
+                card = row.get(side) if side in ("left", "right") else details(basket, i)
+                row[side] = card
+                selected = selected_keys.get(key, "")
+                offer = basket.at(i)
+                overridden = str(i) in _demo_quantities(request).get(key, {})
+                amount = offer.amount if offer and overridden else need.amount
+                candidate_factor = amount / substitute_need.amount
+                if not _demo_weight_need(need):
+                    candidate_factor = max(1, ceil(candidate_factor))
+                options = _test_substitute_options(substitute_need, i, key, i == len(needs) - 1,
+                                                   card.get("cost"), candidate_factor)
+                if side == "left":
+                    row["left_substitute_options"] = row["left_demo_substitute_options"] = options
+                elif side == "right":
+                    row["substitute_options"] = row["right_demo_substitute_options"] = options
+                row[f"{side}_options"] = options
+                cards.append({"key": key, "name": STORES[key].label, "side": side, "offer": card,
+                              "options": options, "selected": selected,
+                              "opened": str(i) == str(substitute_line) and substitute_store == key})
+                row["unresolved"] = row["unresolved"] or card["unresolved"]
+            row["cards"] = cards
     if not live_stores:
         rows.sort(key=lambda row: not row["unresolved"])
     unresolved_count = sum(row["unresolved"] for row in rows)
@@ -1459,7 +1649,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         if live_stores and (state := live_stores[basket_store_key(basket)]["status"]) != "ready":
             return {"selected": 0, "known": 0, "sum": None, "failed": state == "failed",
                     "coverage_label": live_labels[state], "sum_label": "—", "known_label": "Известно цен: 0"}
-        side = "left" if basket.store == LENTA else "right"
+        side = _demo_side(basket_store_key(basket))
         invalid_rows = {i for i in range(len(needs))
                         if live_stores is not None
                         if i not in basket.errors and rows[i][side].get("quantity_issue")}
@@ -1482,33 +1672,37 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             coverage_label, sum_label = f"Подобрано {len(selected_rows)} из {len(needs)}", "Нет известных цен"
         else:
             coverage_label, sum_label = f"Подобрано {len(selected_rows)} из {len(needs)}", total
-        return {"selected": len(selected_rows), "known": len(prices),
+        status = ("Ошибка" if total_failure else "Неполная корзина" if len(selected_rows) < len(needs)
+                  or len(prices) != len(selected) or any(row[side]["unresolved"] for row in rows) else "Готово")
+        return {"selected": len(selected_rows), "known": len(prices), "status": status,
                 "sum": total,
                 "failed": total_failure,
                 "coverage_label": coverage_label,
                 "sum_label": sum_label,
                 "known_label": f"Известно цен: {len(prices)}"}
     rows_by_position = {row["position"]: row for row in rows}
-    common = [(lenta.all_at(i), vv.all_at(i)) for i in range(len(needs))
-              if i not in lenta.errors and i not in vv.errors
-              and lenta.all_at(i) and vv.all_at(i)
-              and not rows_by_position[i]["left"].get("quantity_issue")
-              and not rows_by_position[i]["right"].get("quantity_issue")
-              and all(item.cost is not None for item in lenta.all_at(i) + vv.all_at(i))]
-    common_lenta = rub(sum(item.cost for left, _ in common for item in left)) if common else None
-    common_vv = rub(sum(item.cost for _, right in common for item in right)) if common else None
+    common = [i for i in range(len(needs)) if all(
+        i not in basket.errors and basket.all_at(i)
+        and not rows_by_position[i][_demo_side(key)].get("quantity_issue")
+        and all(item.cost is not None for item in basket.all_at(i))
+        for key, basket in baskets.items())]
+    common_values = [{"key": key, "name": STORES[key].label,
+                      "sum": rub(sum(item.cost for i in common for item in basket.all_at(i))) if common else None}
+                     for key, basket in baskets.items()]
+    common_lenta = common_values[0]["sum"]
+    common_vv = common_values[1]["sum"]
 
     def composition(store, summary_data, side):
         products, missing = [], []
         for row in rows:
             offer_details = row[side]
-            store_key = "lenta" if side == "left" else "vv"
+            store_key = store_spec(store).id
             position = row["id"] - 1
             line_id = line_ids[position] if line_ids and position < len(line_ids) else ""
             selected_key = (choice_options or {}).get(line_id, {}).get(store_key, "") if line_id else ""
             if live_stores is not None:
                 selected_key = row["left_demo_selected_key" if side == "left" else "right_demo_selected_key"]
-            options = row["left_substitute_options" if side == "left" else "substitute_options"]
+            options = row[f"{side}_options"] if demo_baskets else row["left_substitute_options" if side == "left" else "substitute_options"]
             action = not offer_details.get("removed") and offer_details.get("action") != "retry"
             picker = {
                 "demo_substitute": purchase is None and action,
@@ -1531,10 +1725,10 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                 })
             else:
                 problem = offer_details.get("problem", "")
-                selected_option = _test_substitute(needs[position], selected_key, position, store) if selected_key and live_stores is None else None
+                selected_option = _test_substitute(demo_base_needs[position] if demo_baskets else needs[position], selected_key, position, store) if selected_key and live_stores is None else None
                 products.append({
                     "label": row["label"],
-                    "offer_name": offer_details.get("name") if live_stores is not None else selected_option["name"] if selected_option else "",
+                    "offer_name": offer_details.get("name") if live_stores is not None or demo_baskets else selected_option["name"] if selected_option else "",
                     "price": offer_details.get("price"),
                     "problem": "" if problem == "Цена не подтверждена" else problem,
                     **picker,
@@ -1548,6 +1742,7 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
                     products.append({"label": row["label"], "offer_name": extra["name"], "price": extra["price"]})
         return {
             "store": store,
+            "key": store_spec(store).id,
             "side": side,
             "selected": summary_data["selected"],
             "total": len(needs),
@@ -1566,11 +1761,12 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
     fee_error_side = request.GET.get("fees_error", "")
     fee_reviews = {}
     demo_offer_choices = demo_offer_choices or (_demo_offer_choices(request, needs) if purchase is None else {})
-    for store_key, side, basket in (("lenta", "left", lenta), ("vv", "right", vv)):
+    for store_key, basket in baskets.items():
+        side = _demo_side(store_key)
         if purchase is None:
-            signature_text = ";".join(need.label() for need in needs)
+            signature_text = ";".join(need.label() for need in (demo_base_needs or needs))
             signature_address = "Демонстрационный адрес"
-            signature_choices = _demo_fee_choices(demo_offer_choices, store_key, needs)
+            signature_choices = _demo_fee_choices(demo_offer_choices, store_key, demo_base_needs or needs, _demo_quantities(request))
         else:
             signature_text, signature_address = purchase.text, purchase.address
             if live_stores is not None:
@@ -1611,22 +1807,24 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
         for row in rows:
             row["left_demo_signature"] = fee_reviews["left"]["signature"]
             row["right_demo_signature"] = fee_reviews["right"]["signature"]
-    basket_reviews = [
-        composition(lenta.store, lenta_summary, "left"),
-        composition(vv.store, vv_summary, "right"),
-    ]
+    if demo_baskets:
+        for row in rows:
+            for card in row["cards"]:
+                card["signature"] = fee_reviews[card["side"]]["signature"]
+    basket_reviews = [composition(basket.store, summary(basket), _demo_side(key)) for key, basket in baskets.items()]
+    store_summaries = [{"key": key, "name": STORES[key].label, **summary(basket)} for key, basket in baskets.items()]
     if line_feedback is None:
         line_feedback = {}
     if edit_line:
         line = purchase.lines.get(pk=edit_line)
         line_feedback.setdefault("value", line.text)
     generated_at = timezone.localtime(timezone.now()) if purchase is not None else None
-    if fee_open_side in ("left", "right"):
+    if fee_open_side in fee_reviews:
         focus_target = f"fees-result-{fee_open_side}"
     quantity_feedback = request.session.pop("quantity_feedback", {})
     if purchase is None or quantity_feedback.get("purchase") != purchase.pk:
         quantity_feedback = {}
-    return render(request, "storefront/demo.html", {"quantity_feedback": quantity_feedback, "live_stores": live_stores, "common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "announce_result": bool(updated_line or restore_focus or demo_banana_selected or fee_open_side or (purchase is None and focus_product)), "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target, "substitute_line": substitute_line, "substitute_store": substitute_store})
+    return render(request, "storefront/demo.html", {"demo_four": bool(demo_baskets), "store_summaries": store_summaries, "common_values": common_values, "quantity_feedback": quantity_feedback, "live_stores": live_stores, "common_count": len(common), "common_lenta": common_lenta, "common_vv": common_vv, "rows": rows, "lenta": lenta_summary, "vv": vv_summary, "basket_reviews": basket_reviews, "unresolved_count": unresolved_count, "purchase": purchase, "generated_at": generated_at, "edit_line": edit_line, "line_feedback": line_feedback, "snapshot": snapshot, "edit_available": edit_available, "updated_line": updated_line, "offer_revision": offer_revision, "updated_kind": updated_kind, "issues_only": issues_only, "restore_focus": restore_focus, "announce_result": bool(updated_line or restore_focus or demo_banana_selected or fee_open_side or (purchase is None and focus_product)), "demo_banana_options": demo_banana_options or [], "demo_banana_selected": demo_banana_selected, "focus_product": focus_product, "focus_target": focus_target, "substitute_line": substitute_line, "substitute_store": substitute_store})
 
 
 def _analog_card(candidate):

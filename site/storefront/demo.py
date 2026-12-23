@@ -1,6 +1,8 @@
 """A fixed demonstration; no retailer network access or share links."""
+from dataclasses import replace
+
 from agregatorik.model import Basket, Need, Offer, rub
-from agregatorik.stores import LENTA, VV
+from agregatorik.stores import LENTA, VV, STORES
 
 DEMO_OFFER_METADATA = {
     (LENTA, 1, "Молоко, 1 л"): {"brand": "Вымышленная тестовая марка «Утро»", "packaging": "1 л"},
@@ -32,7 +34,7 @@ def example():
     lenta = Basket(LENTA, needs, [
         item(1, "Молоко, 1 л", 2, 24000, 2000, "мл"),
         item(2, "Яйца, 10 шт", 1, 18000, 10, "шт"),
-        item(3, "Бананы", 1, 20000, 1000, "г"),
+        [Offer(3, "Бананы", 1, 20000, 1000, "г", None, weighted=True, sale_step=.1)],
         item(4, "Творог, упаковка", 2, 34000, 2, "уп"),
         item(5, "Хлеб, упаковка", 1, 28000, 1, "уп"),
     ])
@@ -58,3 +60,31 @@ def for_list(needs):
                                    need.amount, need.unit, None)])
         return Basket(store, needs, rows)
     return needs, make(LENTA), make(VV, missing_last=True)
+
+
+def x5_examples(needs):
+    """Fixed local illustrations, with independent offers for both X5 stores."""
+    prices = {"5ka": (9999, 13999, 17499, 15999, 6999),
+              "perek": (11999, 14999, 15999, 17999, 8999)}
+    baskets = {}
+    for key, unit_prices in prices.items():
+        rows = []
+        for i, need in enumerate(needs):
+            double_pack = (need.query, need.amount) in (("молоко", 2000), ("творог", 2))
+            count = 2 if double_pack else 1
+            name = {"молоко": "Молоко пастеризованное, 1 л", "яйца": "Яйца куриные, 10 шт",
+                    "бананы": "Бананы свежие", "творог": "Творог, упаковка", "хлеб": "Хлеб пшеничный"}.get(need.query, need.query.capitalize())
+            cost = unit_prices[i % len(unit_prices)]
+            offer = Offer((21 if key == "5ka" else 31) + i, name, count, count * cost,
+                          need.amount, need.unit, None)
+            if need.query == "бананы" and need.unit == "г":
+                step = 700 if key == "5ka" else 100
+                mass = ((need.amount + step - 1) // step) * step
+                offer = replace(offer, count=mass / 1000, amount=mass, cost=(cost * mass + 500) // 1000,
+                                weighted=True, sale_step=step / 1000, regular_unit_cost=cost)
+            if key == "5ka" and need.query == "молоко":
+                offer = replace(offer, available=True, regular_unit_cost=cost, promo_unit_cost=7999,
+                                promo_min_qty=3, promotion="От 3 шт. · обычная цена 99,99 ₽")
+            rows.append([offer])
+        baskets[key] = Basket(STORES[key].label, needs, rows)
+    return baskets

@@ -518,3 +518,70 @@ main > .saved-purchases { grid-column: 1 / -1; }
   .comparison-costs-grid { gap: var(--space-2xs); }
   .comparison-costs-grid .delivery-fees-form { padding: var(--space-xs); }
 }
+
+/* Standalone four-store demonstration. The saved comparison keeps its two-column layout. */
+.demo-four { max-width: 581px; margin-inline: auto; container-type: inline-size; }
+.demo-four-scroll { overflow-x: auto; scrollbar-color: var(--color-edge) var(--color-paper-3); padding-bottom: 12px; }
+.demo-four-inner { width: 581px; }
+.comparison-scroll-hint { display: none; color: var(--color-muted); font-size: var(--text-sm); }
+.demo-refresh-all { margin-block: 12px; }
+.demo-store-summaries { width: 581px; border-spacing: 1px; border: 0; table-layout: fixed; background: var(--color-seam); }
+.demo-store-summary { background: var(--color-accent); color: var(--color-accent-ink); padding: 8px; text-align: left; vertical-align: top; width: 144px; }
+.demo-store-summary .store-name { font-size: 14px; overflow-wrap: anywhere; }
+.demo-store-summary .store-total { font-size: 20px; overflow-wrap: anywhere; }
+.demo-store-summary .store-count, .demo-store-summary .store-detail { font-size: 12px; }
+.demo-store-summary button { border: 0; background: transparent; padding: 4px 0; min-height: 44px; color: inherit; text-decoration: underline; font-size: 13px; }
+.demo-four .common-summary { margin-block: 12px; padding: 8px 0; }
+.demo-four .common-summary > h2 { display: none; }
+.demo-four .common-summary summary, .demo-four .common-summary > details > p,
+.demo-four .comparison-filter, .demo-four .compare-table caption,
+.demo-four .demo-row-heading, .demo-four .basket-composition > h2, .demo-four .basket-composition > p {
+  position: sticky; left: 0; width: min(581px, 100cqi); box-sizing: border-box;
+}
+.demo-four .common-summary .common-values { display: grid; grid-template-columns: repeat(4, 144px); gap: 1px; }
+.demo-four .compare-table { display: block; width: 581px; }
+.demo-four .compare-table > tbody.product-group { display: block; width: 581px; }
+.demo-four .compare-table > tbody[hidden] { display: none; }
+.demo-four .product-heading, .demo-four .product-heading th { display: block; width: 581px; padding: 0; }
+.demo-four .demo-row-heading { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px; }
+.demo-four .demo-row-heading > div { flex: 1; min-width: 0; }
+.demo-four .demo-row-heading small { display: block; color: var(--color-muted); font-size: var(--text-xs); font-weight: 400; }
+.demo-four .demo-row-heading .quantity-form { width: 118px; flex-shrink: 0; }
+.demo-four .demo-row-heading .issue-label { margin: 0; width: 100%; }
+.demo-four .product-offers { display: grid; grid-template-columns: repeat(4, 144px); gap: 1px; width: 579px; margin-inline: 1px; background: var(--color-rule); }
+.demo-four .compare-table .product-offers td { display: block; width: 144px; min-width: 0; box-sizing: border-box; padding: 8px; border: 0; }
+.demo-four .product-offers .mobile-store { display: none; }
+.demo-four .offer-card { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.demo-four .offer-card-photo { width: 128px; height: 128px; }
+.demo-four .product-offers .offer-card-title { grid-row: 2; min-height: 0; overflow-wrap: anywhere; }
+.demo-four .compare-table .product-offers .offer-card-price:not(.offer-card-price-unknown) { font-size: 24px; line-height: 1.15; white-space: nowrap; }
+.demo-four .offer-card-price .offer-price-unit { display: block; }
+.demo-four .offer-card-promotion { color: var(--color-success); font-size: 12px; }
+.demo-four .offer-information[open] .offer-card-title { display: block; overflow: visible; }
+.demo-four .quantity-stepper-value small { color: inherit; }
+.demo-four .purchase-substitute-form, .demo-four .purchase-substitute-form fieldset { min-width: 0; padding: 4px; }
+.demo-four .purchase-substitute-option { display: block; }
+.demo-four .purchase-substitute-form :is(button, input[type="search"]), .demo-four .quantity-restore button { max-width: 100%; white-space: normal; }
+.demo-four .basket-composition { width: 581px; padding: 0; border: 0; background: transparent; }
+.demo-composition-grid { margin-inline: 1px; display: grid; grid-template-columns: repeat(4, 144px); gap: 1px; }
+.demo-composition-grid .basket-composition-store { min-width: 0; }
+.demo-composition-grid .basket-composition-store summary { padding: 8px; }
+.demo-composition-grid .basket-composition-body { padding: 8px; }
+.demo-composition-grid .basket-composition-list { padding-inline-start: 14px; }
+.demo-composition-grid .basket-composition-list li { display: block; }
+.demo-composition-grid .basket-composition-list .composition-price { white-space: normal; }
+@container (max-width: 580px) {
+  .comparison-scroll-hint { display: block; }
+}
+
+.demo-four .common-summary .common-values { margin-inline: 1px; }
+.demo-four .comparison-costs { width: 581px; padding-inline: 0; }
+.demo-four .comparison-costs > h2, .demo-four .comparison-costs > p { position: sticky; left: 0; width: min(581px, 100cqi); }
+.demo-four .comparison-costs-grid { grid-template-columns: repeat(4, 144px); gap: 1px; margin-inline: 1px; }
+.demo-four .comparison-costs-grid .delivery-fees-form { padding: 8px; overflow-wrap: anywhere; }
+.demo-four .comparison-costs-grid .costs-metrics > div { display: block; }
+.demo-four .demo-remove-form .demo-remove { display: block; margin-top: 4px; background: transparent; color: var(--color-muted); border: 0; text-decoration: underline; font-size: 12px; min-height: 40px; padding: 0; }
+.demo-four .demo-position-total { border-top: 1px solid var(--color-rule); padding-top: 8px; margin-top: 8px; }
+.demo-four .demo-position-total strong { font-size: 17px; white-space: nowrap; }
+.demo-four .demo-store-status { display: block; font-size: 12px; margin-top: 4px; }
+.demo-four .demo-store-summary.failed .store-total { font-size: 14px; }

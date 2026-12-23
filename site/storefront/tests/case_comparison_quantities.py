@@ -49,6 +49,15 @@ class ComparisonQuantityTests(TestCase):
             "revision": self.purchase.revision, "live": "1" if live else "",
         }, follow=True)
 
+    def test_standalone_demo_uses_normal_quantity_navigation_and_saved_pages_use_ajax(self):
+        demo = self.client.get("/demo/")
+        self.assertNotContains(demo, "live-comparison.js")
+        self.assertContains(demo, "storefront/comparison.js")
+        self.assertContains(demo, 'action="/demo/quantity/"')
+        self.assertContains(self.client.get(self.base), "storefront/live-comparison.js")
+        self.assertContains(self.client.get(self.base + "?live=1"), "storefront/live-comparison.js")
+        self.search.assert_not_called()
+
     def test_isolated_quantity_survives_refresh_and_common_quantity_keeps_article(self):
         self.refresh("lenta")
         self.refresh("vv")

@@ -5,7 +5,7 @@
   <datalist id="cashback-cards">{% for card in request.session.cashback_cards %}<option value="{{ card }}">{% endfor %}</datalist>
   <div class="comparison-costs-grid">
     {% for review in basket_reviews %}<form id="costs-{{ review.side }}" class="delivery-fees-form" method="post" action="{% if purchase %}{% url 'purchase_delivery_fees' purchase.pk %}{% else %}{% url 'demo_delivery_fees' %}{% endif %}">
-            {% csrf_token %}<input type="hidden" name="store" value="{% if review.side == 'left' %}lenta{% else %}vv{% endif %}"><input type="hidden" name="signature" value="{{ review.fees.signature }}">{% if purchase %}<input type="hidden" name="revision" value="{{ purchase.revision }}">{% endif %}{% if live_stores %}<input type="hidden" name="live" value="1">{% endif %}
+            {% csrf_token %}<input type="hidden" name="store" value="{{ review.key }}"><input type="hidden" name="signature" value="{{ review.fees.signature }}">{% if purchase %}<input type="hidden" name="revision" value="{{ purchase.revision }}">{% endif %}{% if live_stores %}<input type="hidden" name="live" value="1">{% endif %}
             <h3>{{ review.store }}</h3><p>Товары: <strong>{{ review.known_sum|default:"—" }}</strong></p>
             <div class="delivery-fees-fields">
               <label for="fee-delivery-{{ review.side }}">Доставка, ₽<input id="fee-delivery-{{ review.side }}" name="fee" inputmode="decimal" maxlength="16" value="{{ review.fees.values.0 }}"></label>

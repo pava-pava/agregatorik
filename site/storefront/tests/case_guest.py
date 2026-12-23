@@ -815,16 +815,16 @@ class DemoTests(TestCase):
         self.assertIsNone(fees['total'])
         self.assertNotIn('delivery_fees:demo:lenta', client.session)
 
-    def test_static_demo_has_native_composition_reviews_for_both_baskets(self):
+    def test_static_demo_has_native_composition_reviews_for_four_baskets(self):
         page = Client().get('/demo/')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, '<section class="basket-composition" id="basket-composition"', html=False)
-        self.assertContains(page, '<details class="basket-composition-store" name="basket-composition">', count=2, html=False)
+        self.assertContains(page, '<details class="basket-composition-store" name="basket-composition">', count=4, html=False)
         self.assertContains(page, 'id="basket-action-left"', html=False)
         self.assertContains(page, 'id="basket-action-right"', html=False)
         self.assertContains(page, '<strong>Выбрать корзину</strong>', html=False)
         self.assertContains(page, '<strong>Посмотреть корзину</strong>', html=False)
-        self.assertContains(page, 'name="basket-composition"', count=2, html=False)
+        self.assertContains(page, 'name="basket-composition"', count=4, html=False)
         self.assertContains(page, 'осталось подобрать 1')
         self.assertContains(page, 'href="#basket-action-left" data-composition-return', html=False)
         self.assertContains(page, 'href="#basket-action-right" data-composition-return', html=False)
@@ -844,6 +844,87 @@ class DemoTests(TestCase):
         self.assertContains(page, 'Доставка, сборы и минимум неизвестны.')
         self.assertContains(page, 'только тестовые данные, без покупки и перехода к продавцу')
         self.assertNotContains(page, 'Купить')
+
+    def test_four_store_demo_keeps_independent_choices_and_failure_retries(self):
+        client = Client()
+        initial = client.get('/demo/')
+        summaries = {item['key']: item for item in initial.context['store_summaries']}
+        self.assertEqual(list(summaries), ['lenta', 'vv', '5ka', 'perek'])
+        row = next(row for row in initial.context['rows'] if row['position'] == 0)
+        card = next(card for card in row['cards'] if card['key'] == '5ka')
+        candidate = card['options'][0]
+        updated = client.post('/demo/offers/choose/', {
+            'store': '5ka', 'position': '0', 'offer_key': candidate['key'], 'signature': card['signature'],
+        }, follow=True)
+        self.assertEqual(updated.status_code, 200)
+        row = next(row for row in updated.context['rows'] if row['position'] == 0)
+        chosen = next(card for card in row['cards'] if card['key'] == '5ka')
+        self.assertEqual(chosen['offer']['cost'], candidate['cost'])
+        self.assertEqual(chosen['selected'], candidate['key'])
+        self.assertEqual(row['perek']['cost'], 23998)
+        client.get('/demo/?failure=lenta')
+        failed = client.get('/demo/?failure=perek')
+        states = {item['key']: item for item in failed.context['store_summaries']}
+        self.assertTrue(states['lenta']['failed'])
+        self.assertTrue(states['perek']['failed'])
+        self.assertIsNone(states['perek']['sum'])
+        self.assertFalse(states['5ka']['failed'])
+        self.assertEqual(failed.context['common_count'], 0)
+        recovered = client.post('/demo/refresh/', {'store': 'perek'}, follow=True)
+        states = {item['key']: item for item in recovered.context['store_summaries']}
+        self.assertFalse(states['perek']['failed'])
+        self.assertTrue(states['lenta']['failed'])
+        row = next(row for row in recovered.context['rows'] if row['position'] == 0)
+        chosen = next(card for card in row['cards'] if card['key'] == '5ka')
+        undone = client.post('/demo/offers/choose/', {
+            'store': '5ka', 'position': '0', 'action': 'undo', 'signature': chosen['signature'],
+        }, follow=True)
+        self.assertEqual(next(row for row in undone.context['rows'] if row['position'] == 0)['5ka']['cost'], 19998)
+
+    def test_four_store_demo_quantities_recalculate_promotion_and_keep_other_stores(self):
+        client = Client()
+        page = client.get('/demo/')
+        row = next(row for row in page.context['rows'] if row['position'] == 0)
+        self.assertEqual(row['quantity_common']['value'], '2')
+        page = client.post('/demo/quantity/', {'store': '5ka', 'position': '0', 'step': '1'}, follow=True)
+        row = next(row for row in page.context['rows'] if row['position'] == 0)
+        self.assertEqual(row['left']['cost'], 24000)
+        self.assertEqual(row['5ka']['cost'], 23997)
+        self.assertEqual(row['5ka']['quantity_control']['value'], '3')
+        self.assertEqual(row['perek']['cost'], 23998)
+        page = client.post('/demo/quantity/', {'store': 'all', 'position': '0', 'quantity': '4'}, follow=True)
+        row = next(row for row in page.context['rows'] if row['position'] == 0)
+        self.assertEqual(row['quantity_common']['value'], '4')
+        self.assertEqual(row['left']['cost'], 48000)
+        self.assertEqual(row['5ka']['cost'], 31996)
+        self.assertEqual(row['perek']['cost'], 47996)
+        removed = client.post('/demo/quantity/', {'store': 'perek', 'position': '0', 'step': 'remove'}, follow=True)
+        row = next(row for row in removed.context['rows'] if row['position'] == 0)
+        self.assertTrue(row['perek']['removed'])
+        self.assertEqual(row['5ka']['cost'], 31996)
+        restored = client.post('/demo/quantity/', {'store': 'perek', 'position': '0', 'step': 'restore'}, follow=True)
+        self.assertEqual(next(row for row in restored.context['rows'] if row['position'] == 0)['perek']['cost'], 47996)
+        self.assertEqual(client.post('/demo/quantity/', {'store': 'unknown', 'position': '0', 'step': '1'}).status_code, 400)
+
+    def test_four_store_demo_weighted_offer_uses_its_own_step_and_price(self):
+        client = Client()
+        page = client.get('/demo/')
+        row = next(row for row in page.context['rows'] if row['position'] == 2)
+        self.assertEqual(row['quantity_common']['unit'], 'кг')
+        self.assertEqual(row['5ka']['quantity_control']['value'], '1,4')
+        self.assertEqual(row['5ka']['cost'], 24499)
+        self.assertEqual(row['5ka']['price_unit'], 'кг')
+        updated = client.post('/demo/quantity/', {'store': '5ka', 'position': '2', 'step': '1'}, follow=True)
+        row = next(row for row in updated.context['rows'] if row['position'] == 2)
+        self.assertEqual(row['5ka']['quantity_control']['value'], '2,1')
+        self.assertEqual(row['5ka']['cost'], 36748)
+        self.assertEqual(row['left']['cost'], 20000)
+        self.assertEqual(row['quantity_common']['value'], '1')
+        updated = client.post('/demo/quantity/', {'store': 'all', 'position': '2', 'quantity': '2'}, follow=True)
+        row = next(row for row in updated.context['rows'] if row['position'] == 2)
+        self.assertEqual(row['left']['cost'], 40000)
+        self.assertEqual(row['5ka']['quantity_control']['value'], '2,1')
+        self.assertEqual(row['quantity_common']['value'], '2')
 
     def test_selected_but_problematic_complete_basket_invites_review_without_zero_missing_count(self):
         from unittest.mock import patch
@@ -869,7 +950,7 @@ class DemoTests(TestCase):
         self.assertEqual(initial.context['lenta']['selected'], 5)
         self.assertEqual(initial.context['vv']['selected'], 4)
         self.assertEqual(initial.context['common_count'], 4)
-        self.assertContains(initial, 'Заменить на аналог', count=20)
+        self.assertContains(initial, 'Заменить на аналог', count=40)
         self.assertContains(initial, 'price-change-down')
         self.assertContains(initial, '↓ 60 ₽')
         self.assertContains(initial, 'на 60 ₽ дешевле')

@@ -3,6 +3,17 @@
   if (updatedTarget) document.getElementById(updatedTarget.dataset.updatedLine)?.focus();
   const content = document.querySelector('.demo-content');
   const restoreFocusId = content?.dataset.restoreFocus;
+  const fourStoreScroll = document.querySelector('.demo-four-scroll');
+  if (fourStoreScroll) {
+    const saved = sessionStorage.getItem('demo-comparison-scroll');
+    if (saved !== null) {
+      fourStoreScroll.scrollLeft = Number(saved);
+      sessionStorage.removeItem('demo-comparison-scroll');
+    }
+    content.addEventListener('submit', () => {
+      sessionStorage.setItem('demo-comparison-scroll', String(fourStoreScroll.scrollLeft));
+    });
+  }
 
   const refreshForm = document.querySelector('.refresh-comparison');
   const refreshStatus = document.querySelector('#refresh-status');

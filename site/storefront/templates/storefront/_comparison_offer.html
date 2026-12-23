@@ -1,5 +1,6 @@
 {% if offer.removed %}
   <p>Убрано из этой корзины</p>
+  {% if demo_four %}<form method="post" action="{% url 'change_demo_quantity' %}" class="quantity-restore">{% csrf_token %}<input type="hidden" name="store" value="{{ scope }}"><input type="hidden" name="position" value="{{ row.position }}"><button name="step" value="restore">Вернуть товар</button></form>{% else %}
   <form method="post" action="{% url 'comparison_quantity' purchase.pk row.line_id %}" class="quantity-restore">
     {% csrf_token %}
     <input type="hidden" name="store" value="{{ scope }}">
@@ -9,7 +10,7 @@
     {% if quantity_feedback.line == row.line_id and quantity_feedback.store == scope %}
     <p role="alert" class="form-error">{{ quantity_feedback.message }}</p>
     {% endif %}
-  </form>
+  </form>{% endif %}
 {% elif offer.name %}
   {% include "storefront/_offer_card.html" with offer=offer %}
   {% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}
@@ -17,7 +18,7 @@
 {% if offer.problem %}
   <strong{% if offer.unresolved %} class="missing"{% elif offer.action == 'waiting' %} data-live-waiting{% endif %}>{{ offer.problem }}</strong>
   {% if offer.action == 'retry' or offer.action == 'recover' %}
-    {% if live_stores %}<button type="submit" form="refresh-live-{{ offer.store }}">Повторить проверку</button>{% elif purchase and not edit_line %}<button type="submit" form="refresh-comparison-form">Повторить проверку</button>{% elif not purchase %}<a class="comparison-issue-link" href="{% url 'demo' %}">Повторить проверку</a>{% endif %}
+    {% if live_stores %}<button type="submit" form="refresh-live-{{ offer.store }}">Повторить проверку</button>{% elif purchase and not edit_line %}<button type="submit" form="refresh-comparison-form">Повторить проверку</button>{% elif demo_four %}<form method="post" action="{% url 'refresh_demo_store' %}">{% csrf_token %}<button name="store" value="{{ scope }}">Повторить запрос</button></form>{% elif not purchase %}<a class="comparison-issue-link" href="{% url 'demo' %}">Повторить проверку</a>{% endif %}
   {% elif offer.action == 'edit' and purchase and row.line_id %}
     <a class="comparison-issue-link" href="?edit_line={{ row.line_id }}#edit-{{ row.line_id }}">Уточнить запрос</a>
   {% endif %}

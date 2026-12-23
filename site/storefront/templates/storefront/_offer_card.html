@@ -11,8 +11,9 @@
     </span>
     <strong class="offer-card-price{% if not offer.unit_price %} offer-card-price-unknown{% endif %}">{% if offer.unit_price %}{{ offer.unit_price }} <small class="offer-price-unit">/ {{ offer.price_unit }}</small>{% else %}Цена не подтверждена{% endif %}</strong>
     <span class="offer-card-title">{{ offer.name }}</span>
+    {% if offer.promotion %}<small class="offer-card-promotion">{{ offer.promotion }}</small>{% endif %}
     {% if offer.packaging %}<small class="offer-card-pack">{{ offer.packaging }}</small>{% endif %}
-    {% if offer.stock is not None %}<small class="offer-card-pack">В наличии: {{ offer.stock }} шт.</small>{% elif live_stores and offer.availability_unknown %}<small class="offer-card-pack">Наличие уточняется</small>{% endif %}
+    {% if offer.stock is not None %}<small class="offer-card-pack">В наличии: {{ offer.stock }} шт.</small>{% elif live_stores and offer.availability_unknown or demo_four and offer.availability_unknown %}<small class="offer-card-pack">Наличие уточняется</small>{% endif %}
   </summary>
   <div class="offer-card-details">
     <dl class="offer-card-facts">
@@ -25,5 +26,5 @@
   </div>
 </details>
 {% include "storefront/_comparison_quantity.html" with control=offer.quantity_control %}
-{% if offer.price and offer.price != offer.unit_price %}<small class="offer-line-total">Сумма: {{ offer.price }}</small>{% endif %}
+{% if not demo_four and offer.price and offer.price != offer.unit_price %}<small class="offer-line-total">Сумма: {{ offer.price }}</small>{% endif %}
 </article>

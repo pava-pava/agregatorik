@@ -1,4 +1,15 @@
-{% if purchase and row.line_id and control %}
+{% if control and demo_four %}
+<form class="quantity-form demo-quantity-form" method="post" action="{% url 'change_demo_quantity' %}">
+  {% csrf_token %}<input type="hidden" name="position" value="{{ row.position }}"><input type="hidden" name="store" value="{{ scope }}">
+  {% if scope == "all" %}<small>Общее количество</small>{% endif %}
+  <div class="quantity-stepper" role="group" aria-label="Количество">
+    <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Сохранить количество</button>
+    <button type="submit" name="step" value="-1" aria-label="Уменьшить количество"{% if not control.can_decrease %} disabled{% endif %}>−</button>
+    <label class="quantity-stepper-value"><span class="visually-hidden">Количество</span><input name="quantity" value="{{ control.value }}" inputmode="{% if control.unit == 'кг' %}decimal{% else %}numeric{% endif %}" maxlength="6" required><small>{{ control.unit|default:"шт" }}</small></label>
+    <button type="submit" name="step" value="1" aria-label="Увеличить количество">+</button>
+  </div>
+</form>
+{% elif purchase and row.line_id and control %}
 {% if scope == "all" %}<div class="quantity-editor"><span class="quantity-editor-title">Количество для обеих сетей</span>{% endif %}
   <form class="quantity-form" data-quantity-scope="{{ scope }}" method="post" action="{% url 'comparison_quantity' purchase.pk row.line_id %}">
     {% csrf_token %}
