@@ -554,7 +554,7 @@ main > .saved-purchases { grid-column: 1 / -1; }
 .demo-four .offer-card { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .demo-four .offer-card-photo { width: 128px; height: 128px; }
 .demo-four .product-offers .offer-card-title { grid-row: 2; min-height: 0; overflow-wrap: anywhere; }
-.demo-four .compare-table .product-offers .offer-card-price:not(.offer-card-price-unknown) { font-size: 24px; line-height: 1.15; white-space: nowrap; }
+.demo-four .compare-table .product-offers .offer-card-price:not(.offer-card-price-unknown) { font-size: 24px; letter-spacing: -0.035em; line-height: 1.15; white-space: nowrap; }
 .demo-four .offer-card-price .offer-price-unit { display: block; }
 .demo-four .offer-card-promotion { color: var(--color-success); font-size: 12px; }
 .demo-four .offer-information[open] .offer-card-title { display: block; overflow: visible; }
