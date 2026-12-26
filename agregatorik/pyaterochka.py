@@ -19,6 +19,8 @@ from .stores import StoreError, _address_key, _address_parts, _format_address
 WEB = "https://5ka.ru"
 API = "https://5d.5ka.ru/api"
 MAX_JSON_BYTES = 2_000_000
+SEARCH_PAGE_SIZE = 20
+MAX_SEARCH_REQUESTS = 100
 
 
 def _decimal(value):
@@ -81,8 +83,49 @@ class PyaterochkaClient:
         return self._get(API + "/orders/v1/orders/stores/", lat=lat, lon=lon)
 
     def search(self, query, store_id):
-        return self._get(API + f"/catalog/v3/stores/{_sap(store_id)}/search", q=query,
-                        mode="delivery", offset=0, limit=20, include_restrict="true")
+        url = API + f"/catalog/v3/stores/{_sap(store_id)}/search"
+        products, categories = {}, {}
+        offset = 0
+        first_page = None
+        for _ in range(MAX_SEARCH_REQUESTS):
+            page = self._get(url, q=query, mode="delivery", offset=offset,
+                             limit=SEARCH_PAGE_SIZE, include_restrict="true")
+            rows = page.get("products") if isinstance(page, dict) else None
+            if not isinstance(rows, list) or len(rows) > SEARCH_PAGE_SIZE:
+                raise StoreError("Пятёрочка вернула некорректный ответ поиска")
+            if first_page is None:
+                first_page = page
+            for category in page.get("categories") or []:
+                if isinstance(category, dict) and isinstance(category.get("id"), str):
+                    categories.setdefault(category["id"], category)
+            if not rows:
+                return {**first_page, "products": list(products.values()),
+                        "categories": list(categories.values())}
+            count = len(products)
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise StoreError("Пятёрочка вернула некорректную карточку товара")
+                products.setdefault(_plu(row.get("plu")), row)
+            if len(products) == count:
+                raise StoreError("Пятёрочка повторила товары на следующей странице поиска")
+            offset += len(rows)
+        raise StoreError("Пятёрочка не подтвердила конец выдачи в пределах 100 запросов")
+
+    def categories(self, store_id):
+        rows = self._get(API + f"/catalog/v2/stores/{_sap(store_id)}/categories",
+                         mode="delivery", include_restrict="true", include_subcategories=1)
+        if not isinstance(rows, list):
+            raise StoreError("Пятёрочка вернула некорректное дерево категорий")
+        return rows
+
+    def category_products(self, category_id, store_id):
+        if not isinstance(category_id, str) or not re.fullmatch(r"[A-Za-z0-9]{1,32}", category_id):
+            raise StoreError("Некорректный идентификатор категории Пятёрочки")
+        page = self._get(API + f"/catalog/v2/stores/{_sap(store_id)}/categories/{category_id}/products",
+                         mode="delivery", offset=0, limit=SEARCH_PAGE_SIZE, include_restrict="true")
+        if not isinstance(page, dict) or not isinstance(page.get("products"), list):
+            raise StoreError("Пятёрочка вернула некорректный ответ категории")
+        return page
 
     def details(self, product_id, store_id):
         return self._get(API + f"/catalog/v2/stores/{_sap(store_id)}/products/{_plu(product_id)}",
@@ -282,6 +325,14 @@ class PyaterochkaCatalogAdapter:
             if relevant(need.query, row["name"]) and (candidate := normalize_offer(need, row)) is not None:
                 found.append(candidate)
         return sorted(found, key=lambda offer: (offer.cost is None, offer.cost or 0, offer.amount))[:5]
+
+    def categories(self, store_id):
+        self._check_store(store_id)
+        return self.client.categories(store_id)
+
+    def category_products(self, category_id, store_id):
+        self._check_store(store_id)
+        return self.client.category_products(category_id, store_id)
 
     def details(self, product_id, store_id):
         self._check_store(store_id)

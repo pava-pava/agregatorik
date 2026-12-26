@@ -83,7 +83,9 @@ class FixtureOpener:
             if self.search_error:
                 raise HTTPError(req.full_url, self.search_error, "blocked", None, None)
             rows = {"молоко": [MILK, PROMO], "сахар": [SUGAR], "бананы": [BANANA]}.get(params["q"][0], [])
-            return JsonResponse({"products": rows, "categories": []})
+            offset = int(params["offset"][0])
+            limit = int(params["limit"][0])
+            return JsonResponse({"products": rows[offset:offset + limit], "categories": []})
         if url.path.endswith("/809"):
             return JsonResponse(BANANA_DETAIL)
         if url.path.endswith("/4412934"):
@@ -96,6 +98,42 @@ def adapter(opener=None):
 
 
 class PyaterochkaTests(TestCase):
+    def test_paginated_search_keeps_later_products_and_category_ids(self):
+        shop = adapter()
+        store_id, _ = shop.resolve(ADDRESS)
+        first = {"products": [PROMO], "categories": [{"id": "251C51947", "name": "Молоко"}]}
+        second = {"products": [PROMO, MILK], "categories": [{"id": "251C56130", "name": "Молоко"}]}
+        pages = [first, second, {"products": []}]
+        with patch.object(shop.client, "_get", side_effect=pages) as get:
+            result = shop.client.search("молоко", store_id)
+        self.assertEqual([call.kwargs["offset"] for call in get.call_args_list], [0, 1, 3])
+        self.assertEqual(result["products"], [PROMO, MILK])
+        self.assertEqual([row["id"] for row in result["categories"]], ["251C51947", "251C56130"])
+        with patch.object(shop.client, "_get", side_effect=pages):
+            offers = shop.offers(parse("молоко 1 уп")[0], store_id)
+        self.assertEqual([offer.pid for offer in offers], [2111189, 4412934])
+        with patch.object(shop.client, "_get", return_value=first):
+            with self.assertRaisesRegex(StoreError, "повторила товары"):
+                shop.client.search("молоко", store_id)
+
+    def test_category_routes_use_resolved_store(self):
+        shop = adapter()
+        store_id, _ = shop.resolve(ADDRESS)
+        tree = [{"id": "251C51940", "categories": [{"id": "251C51941"}]}]
+        page = {"parent_id": "251C51941", "products": [MILK]}
+        with patch.object(shop.client, "_get", side_effect=[tree, page]) as get:
+            self.assertEqual(shop.categories(store_id), tree)
+            self.assertEqual(shop.category_products("251C51947", store_id), page)
+            with self.assertRaises(StoreError):
+                shop.category_products("../search", store_id)
+            with self.assertRaises(StoreError):
+                shop.categories("38HR")
+        categories, products = get.call_args_list
+        self.assertTrue(categories.args[0].endswith("/stores/34JW/categories"))
+        self.assertEqual(categories.kwargs["include_subcategories"], 1)
+        self.assertTrue(products.args[0].endswith("/stores/34JW/categories/251C51947/products"))
+        self.assertTrue(all(call.kwargs["mode"] == "delivery" for call in get.call_args_list))
+
     def test_address_search_detail_photo_and_absent_product(self):
         opener = FixtureOpener()
         shop = adapter(opener)
