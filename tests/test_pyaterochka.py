@@ -9,14 +9,16 @@ import json
 from dataclasses import replace
 from email.message import Message
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
+from urllib.request import Request
 from urllib.parse import parse_qs, urlsplit
 
 from agregatorik.model import Basket, parse
 from agregatorik.pyaterochka import PyaterochkaCatalogAdapter, PyaterochkaClient, normalize_offer
 from agregatorik.service import Market
 from agregatorik.stores import STORES, StoreError
+from agregatorik.x5_pilot import CamoufoxCatalogOpener, CamoufoxPilotClient
 
 
 ADDRESS = "Москва, Тверская улица, 13"
@@ -277,6 +279,12 @@ class PyaterochkaTests(TestCase):
         needs = parse("молоко 1 уп; сахар 1 уп")
         with self.assertRaises(StoreError):
             Market().search_store("5ka", needs, address=ADDRESS)
+        pilot = Market(pyaterochka_pilot_client=PyaterochkaClient(FixtureOpener()))
+        basket = pilot.search_store("5ka", needs, address=ADDRESS)
+        self.assertEqual(basket.errors, {})
+        self.assertEqual(basket.at(0).pid, 2111189)
+        with self.assertRaises(StoreError):
+            Market().search_store("5ka", needs, address=ADDRESS)
         # Enable only within this fixture test; the real registry stays disabled.
         with patch.dict(STORES, {"5ka": replace(STORES["5ka"], live_search=True)}):
             market = Market()
@@ -295,3 +303,40 @@ class PyaterochkaTests(TestCase):
             self.assertEqual(failed.errors, {0: "HTTP 403", 1: "HTTP 403"})
             self.assertEqual(sum(path.endswith("/search") for path, _ in opener.calls), 1)
         self.assertFalse(STORES["5ka"].live_search)
+
+    def test_browser_opener_enforces_catalog_scope_and_final_url(self):
+        page = Mock()
+        opener = CamoufoxCatalogOpener(page, RuntimeError)
+        cart = Request("https://5d.5ka.ru/api/orders/v3/orders/")
+        catalog = Request("https://5d.5ka.ru/api/catalog/v3/stores/34JW/search?q=milk")
+        for req in (cart, Request(catalog.full_url, method="POST")):
+            with self.assertRaises(StoreError):
+                opener.open(req, timeout=1)
+        page.goto.assert_not_called()
+        response = page.goto.return_value
+        response.url = catalog.full_url.replace("q=milk", "q=bread")
+        with self.assertRaises(StoreError):
+            opener.open(catalog, timeout=1)
+        response.body.assert_not_called()
+        response.url = catalog.full_url
+        response.header_value.side_effect = {"content-type": "application/json",
+                                             "content-length": None}.get
+        response.body.return_value = b'{"products":[]}'
+        with opener.open(catalog, timeout=1) as body:
+            self.assertEqual(json.load(body), {"products": []})
+
+    def test_browser_store_resolution_requires_account_and_selected_address(self):
+        page = MagicMock()
+        response = page.expect_response.return_value.__enter__.return_value.value
+        response.header_value.return_value = "application/json"
+        response.json.return_value = {"sap_code": "34JW", "has_delivery": True}
+        page.locator.return_value.count.return_value = 1
+        client = CamoufoxPilotClient(page, RuntimeError)
+        self.assertEqual(client.resolve_delivery(ADDRESS), ("34JW", ADDRESS))
+        page.get_by_role.return_value.first.wait_for.side_effect = RuntimeError
+        with self.assertRaises(StoreError):
+            client.resolve_delivery(ADDRESS)
+        page.get_by_role.return_value.first.wait_for.side_effect = None
+        page.locator.return_value.count.return_value = 0
+        with self.assertRaisesRegex(StoreError, "не подтвердила вход"):
+            client.resolve_delivery(ADDRESS)

@@ -82,6 +82,13 @@ class PyaterochkaClient:
     def delivery_store(self, lat, lon):
         return self._get(API + "/orders/v1/orders/stores/", lat=lat, lon=lon)
 
+    def resolve_delivery(self, requested):
+        lat, lon, resolved = _exact_address(self.geocode(requested), requested)
+        store = self.delivery_store(lat, lon)
+        if not isinstance(store, dict) or store.get("has_delivery") is not True:
+            raise StoreError("Пятёрочка не подтвердила доставку по адресу")
+        return _sap(store.get("sap_code")), resolved
+
     def search(self, query, store_id):
         url = API + f"/catalog/v3/stores/{_sap(store_id)}/search"
         products, categories = {}, {}
@@ -302,11 +309,8 @@ class PyaterochkaCatalogAdapter:
     def resolve(self, address):
         self.store_id = None
         requested = _format_address(_address_parts(address))
-        lat, lon, resolved = _exact_address(self.client.geocode(requested), requested)
-        store = self.client.delivery_store(lat, lon)
-        if not isinstance(store, dict) or store.get("has_delivery") is not True:
-            raise StoreError("Пятёрочка не подтвердила доставку по адресу")
-        self.store_id = _sap(store.get("sap_code"))
+        store_id, resolved = self.client.resolve_delivery(requested)
+        self.store_id = _sap(store_id)
         return self.store_id, resolved
 
     def _check_store(self, store_id):

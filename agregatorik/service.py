@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .model import Basket, catalog_photo_url, offer, options
 from .pyaterochka import PyaterochkaCatalogAdapter
-from .stores import LENTA, VV, Client, StoreError, store_spec
+from .stores import LENTA, STORES, VV, Client, StoreError, store_spec
 
 
 class McpCatalogAdapter:
@@ -66,16 +66,22 @@ class Market:
     adapter_types = {"lenta": LentaCatalogAdapter, "vv": VkusVillCatalogAdapter,
                      "5ka": PyaterochkaCatalogAdapter}
 
-    def __init__(self):
+    def __init__(self, *, pyaterochka_pilot_client=None):
         self.clients = {name: Client(name) for name in (LENTA, VV)}
+        self._pyaterochka_pilot = pyaterochka_pilot_client is not None
+        if self._pyaterochka_pilot:
+            self.clients[STORES["5ka"].label] = pyaterochka_pilot_client
         self.place = ""
         self.sid = None
         self.resolved_stores = {}
         self.adapters = {}
 
+    def _live_search_enabled(self, spec):
+        return spec.live_search or (spec.id == "5ka" and self._pyaterochka_pilot)
+
     def _shop(self, store, needs, address, *, include_images=False):
         spec = store_spec(store)
-        if not spec.live_search or spec.id not in self.adapter_types:
+        if not self._live_search_enabled(spec) or spec.id not in self.adapter_types:
             raise StoreError(f"Живой поиск {spec.label} недоступен.")
         adapter = self.adapter_types[spec.id](spec, self.clients.get(spec.label))
         self.adapters[spec.id] = adapter
@@ -121,7 +127,7 @@ class Market:
         catalog is not address-scoped, so callers must omit the address entirely.
         """
         spec = store_spec(store)
-        if not spec.live_search:
+        if not self._live_search_enabled(spec):
             raise StoreError(f"Живой поиск {spec.label} недоступен.")
         if spec.address_catalog:
             if not isinstance(address, str) or not address.strip():
