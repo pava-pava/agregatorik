@@ -3,6 +3,16 @@
   if (updatedTarget) document.getElementById(updatedTarget.dataset.updatedLine)?.focus();
   const content = document.querySelector('.demo-content');
   const restoreFocusId = content?.dataset.restoreFocus;
+  document.addEventListener?.('click', event => {
+    const link = event.target.closest?.('[data-composition-open]');
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const target = document.getElementById(link.hash.slice(1));
+    const basket = target?.closest('details');
+    if (basket) {
+      basket.open = true;
+      target.focus({preventScroll: true});
+    }
+  });
   const fourStoreScroll = document.querySelector('.demo-four-scroll');
   if (fourStoreScroll) {
     const saved = sessionStorage.getItem('demo-comparison-scroll');
@@ -43,6 +53,7 @@
           document.querySelector('.comparison-filter')?.setAttribute('hidden', '');
           document.querySelector('.basket-composition')?.setAttribute('hidden', '');
           document.querySelector('.comparison-costs')?.setAttribute('hidden', '');
+          document.querySelector('.comparison-price-key')?.setAttribute('hidden', '');
           refreshForm.hidden = true;
           refreshStatus.textContent = 'Список или адрес изменился. Предыдущие результаты скрыты; откройте список и сравните его снова.';
           return;
@@ -235,6 +246,23 @@
   const button = document.querySelector('#issues-filter');
   const status = document.querySelector('#filter-status');
   const groups = [...document.querySelectorAll('.product-group')];
+  const priceKey = document.querySelector('.comparison-price-key');
+  function updateLowestPrices() {
+    if (!priceKey) return;
+    let hasMinimum = false;
+    for (const group of groups) {
+      const offers = [...group.querySelectorAll('[data-comparable-cost]')];
+      const costs = offers.map(offer => Number(offer.dataset.comparableCost));
+      const minimum = Math.min(...costs);
+      const comparable = costs.some(cost => cost > minimum);
+      offers.forEach((offer, index) => {
+        const lowest = comparable && costs[index] === minimum;
+        offer.querySelector('.lowest-price-label').hidden = !lowest;
+        if (lowest && !group.hidden) hasMinimum = true;
+      });
+    }
+    priceKey.hidden = !hasMinimum;
+  }
   if (!control || !button || !status || !groups.length) {
     if (restoreFocusId) document.getElementById(restoreFocusId)?.focus();
     return;
@@ -242,6 +270,7 @@
   control.hidden = false;
   const initiallyFiltered = button.getAttribute('aria-pressed') === 'true';
   groups.forEach(group => { group.hidden = initiallyFiltered && group.dataset.unresolved !== 'true'; });
+  updateLowestPrices();
   if (initiallyFiltered) status.textContent = `Показано позиций: ${groups.filter(group => !group.hidden).length}`;
   if (restoreFocusId) document.getElementById(restoreFocusId)?.focus();
   document.addEventListener?.('live-comparison-updated', ({detail}) => {
@@ -256,10 +285,11 @@
         const indicator = document.createElement('span');
         indicator.className = 'issue-label';
         indicator.textContent = 'Требует внимания';
-        group.querySelector('.product-heading th').append(indicator);
+        group.querySelector('.comparison-product-actions, .product-heading th').append(indicator);
       }
     }
     button.textContent = `Требуют выбора: ${groups.filter(group => group.dataset.unresolved === 'true').length}`;
+    updateLowestPrices();
     if (button.getAttribute('aria-pressed') === 'true') {
       status.textContent = `Показано позиций: ${groups.filter(group => !group.hidden).length}`;
     }
@@ -268,6 +298,7 @@
     const filtered = button.getAttribute('aria-pressed') !== 'true';
     button.setAttribute('aria-pressed', String(filtered));
     groups.forEach(group => { group.hidden = filtered && group.dataset.unresolved !== 'true'; });
+    updateLowestPrices();
     const count = groups.filter(group => !group.hidden).length;
     status.textContent = filtered ? `Показано позиций: ${count}` : 'Показаны все позиции';
   });

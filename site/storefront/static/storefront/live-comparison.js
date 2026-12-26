@@ -21,7 +21,8 @@
       card.querySelector('input[name="quantity"]')?.defaultValue,
       card.querySelector(".offer-card-title")?.textContent,
       card.querySelector(".offer-card-price")?.textContent,
-      card.querySelector(".offer-line-total")?.textContent,
+      card.querySelector(".offer-price-basis")?.textContent,
+      card.querySelector(".offer-card-facts")?.textContent,
       ...[...card.querySelectorAll(".offer-card-pack")].map(item => item.textContent),
     ]);
     return JSON.stringify([cards, cell.querySelector(":scope > .missing")?.textContent,

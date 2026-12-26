@@ -12,7 +12,7 @@
     {% endif %}
   </form>{% endif %}
 {% elif offer.name %}
-  {% include "storefront/_offer_card.html" with offer=offer %}
+  {% include "storefront/_offer_card.html" with offer=offer primary=True %}
   {% if offer.difference and offer.difference != "Количество совпадает с запросом" %}<small class="offer-difference">{{ offer.difference }}</small>{% endif %}
 {% endif %}
 {% if offer.problem %}

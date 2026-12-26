@@ -27,6 +27,137 @@ const savedEditorValues = {
   text: purchaseEditor?.dataset.savedText?.replace(/\r\n?/g, "\n") ?? list?.value,
   address: purchaseEditor?.dataset.savedAddress ?? address?.value,
 };
+const itemList = document.getElementById("home-list");
+const itemTemplate = document.getElementById("home-item");
+const textEditor = document.getElementById("home-text-editor");
+const pasteButton = document.getElementById("home-paste");
+const emptyList = document.getElementById("home-empty-list");
+const loadSample = document.getElementById("home-load-sample");
+const itemCount = document.getElementById("home-list-count");
+const listStatus = document.getElementById("home-list-status");
+const catalogOpen = document.getElementById("catalog-open");
+const itemPhotos = new Map([
+  ["молоко", "milk-liter"], ["яйца", "eggs"], ["бананы", "bananas"], ["хлеб", "bread"], ["гречка", "buckwheat"],
+]);
+
+function itemQuantity(line) {
+  const match = /^(.*?\S)\s+(\d+(?:[.,]\d{1,3})?)\s*(кг|г|гр|л|мл|шт|уп)\.?$/iu.exec(line);
+  if (!match) return null;
+  const [, name, raw, unit] = match;
+  const amount = Number(raw.replace(",", "."));
+  const bulk = /^(кг|л)$/iu.test(unit);
+  const small = /^(г|гр|мл)$/iu.test(unit);
+  const limit = small ? 100000 : 100;
+  if (amount <= 0 || amount > limit || (!bulk && !Number.isInteger(amount))) return null;
+  const step = bulk ? .1 : 1;
+  return {name, unit, raw, amount, step, limit};
+}
+
+function renderItems() {
+  const entries = listLines();
+  itemCount.textContent = entries.length;
+  itemCount.hidden = !entries.length;
+  itemList.hidden = !textEditor.hidden || !entries.length;
+  emptyList.hidden = !textEditor.hidden || Boolean(entries.length);
+  if (itemList.hidden) return;
+  itemList.replaceChildren(...entries.map((line, index) => {
+    const item = itemTemplate.content.firstElementChild.cloneNode(true);
+    const quantity = itemQuantity(line);
+    const name = quantity?.name ?? line;
+    item.dataset.index = index;
+    item.querySelector(".home-item-name").textContent = name;
+    const photo = item.querySelector(".home-item-photo");
+    const photoId = itemPhotos.get(searchText(name).split(/\s+/)[0]);
+    if (photoId) photo.classList.add("catalog-product-image", `catalog-product-image--${photoId}`);
+    else photo.textContent = [...name][0].toLocaleUpperCase("ru-RU");
+    const buttonLabels = {edit: "Изменить", remove: "Удалить", less: "Уменьшить количество", more: "Увеличить количество"};
+    for (const button of item.querySelectorAll("button")) {
+      button.setAttribute("aria-label", `${buttonLabels[button.dataset.itemAction]} · ${line}`);
+    }
+    if (quantity) {
+      item.querySelector(".home-item-amount").textContent = `${quantity.raw} ${quantity.unit}`;
+      item.querySelector('[data-item-action="less"]').disabled = quantity.amount <= quantity.step;
+      item.querySelector('[data-item-action="more"]').disabled = quantity.amount + quantity.step > quantity.limit;
+    } else {
+      item.querySelector(".home-stepper").hidden = true;
+    }
+    return item;
+  }));
+}
+
+function showTextEditor(show) {
+  textEditor.hidden = !show;
+  pasteButton.setAttribute("aria-expanded", String(show));
+  pasteButton.textContent = show ? "Готово" : "Вставить список";
+  renderItems();
+  if (show) list.focus();
+}
+
+function changeList(value) {
+  list.value = value;
+  renderItems();
+}
+
+if (itemList) {
+  catalogOpen.hidden = false;
+  pasteButton.hidden = false;
+  showTextEditor(textEditor.hasAttribute("data-invalid"));
+  list.addEventListener("input", renderItems);
+  pasteButton.addEventListener("click", () => showTextEditor(textEditor.hidden));
+  document.querySelectorAll("[data-edit-list]").forEach((link) => link.addEventListener("click", (event) => {
+    event.preventDefault();
+    showTextEditor(true);
+  }));
+  loadSample.addEventListener("click", () => {
+    catalogChoices.length = 0;
+    changeList(loadSample.value);
+    listStatus.textContent = "Пример добавлен в список.";
+    itemList.querySelector("button")?.focus();
+  });
+  itemList.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-item-action]");
+    if (!button) return;
+    const index = Number(button.closest(".home-item").dataset.index);
+    const entries = listLines();
+    const line = entries[index];
+    const action = button.dataset.itemAction;
+    if (action === "edit") {
+      let end = 0;
+      for (const entry of entries.slice(0, index + 1)) end = list.value.indexOf(entry, end) + entry.length;
+      showTextEditor(true);
+      list.setSelectionRange(end - line.length, end);
+      return;
+    }
+
+    if (action === "remove") {
+      const current = entries.map(searchText);
+      for (let i = catalogChoices.length - 1; i >= 0; i--) {
+        const choice = catalogChoices[i];
+        const chosen = searchText(choice.line);
+        const match = current.indexOf(chosen);
+        const position = current[choice.index] === chosen ? choice.index : match;
+        if (match < 0 || position === index) catalogChoices.splice(i, 1);
+        else if (position > index) choice.index = position - 1;
+      }
+      entries.splice(index, 1);
+      listStatus.textContent = `Удалено: ${line}.`;
+    } else {
+      const quantity = itemQuantity(line);
+      const delta = action === "more" ? quantity.step : -quantity.step;
+      const amount = Number((quantity.amount + delta).toFixed(3));
+      entries[index] = `${quantity.name} ${String(amount).replace(".", ",")} ${quantity.unit}`;
+      if (entries.join("\n").length > list.maxLength) {
+        listStatus.textContent = "Список достиг предельной длины 4000 символов.";
+        return;
+      }
+      listStatus.textContent = entries[index];
+    }
+    changeList(entries.join("\n"));
+    const nextItem = itemList.children[Math.min(index, itemList.children.length - 1)];
+    const nextButton = action !== "remove" && nextItem?.querySelector(`[data-item-action="${action}"]:enabled`);
+    (nextButton || nextItem?.querySelector("button") || catalogOpen).focus();
+  });
+}
 
 document.querySelectorAll(".line-form").forEach((form) => form.addEventListener("submit", (event) => {
   if ((list?.value !== savedEditorValues.text || address?.value !== savedEditorValues.address)
@@ -78,7 +209,7 @@ function refreshCatalog() {
 }
 document.getElementById("catalog-pair-toggle")?.addEventListener("change", () => CatalogPairs.render(demoPairs, demoResults));
 
-document.getElementById("catalog-open")?.addEventListener("click", () => {
+catalogOpen?.addEventListener("click", () => {
   catalogDialog.showModal();
   catalogSearch.focus();
   refreshCatalog();
@@ -114,7 +245,7 @@ catalogDialog.addEventListener("click", (event) => {
       status.textContent = "Список достиг предельной длины 4000 символов.";
       return;
     }
-    list.value += addition;
+    changeList(list.value + addition);
     index = entries.length;
   }
   const key = button.dataset.catalogKey;

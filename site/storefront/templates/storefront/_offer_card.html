@@ -1,6 +1,12 @@
-<article class="offer-card">
+{% load l10n %}<article class="offer-card">
 <details class="offer-information">
   <summary class="offer-card-summary">
+    <strong class="offer-card-price{% if not offer.price %} offer-card-price-unknown{% endif %}"{% if primary and offer.price and not offer.unresolved and not offer.extras %} data-comparable-cost="{{ offer.cost|unlocalize }}"{% endif %}>{% if offer.price %}{{ offer.price }}<span class="lowest-price-label" hidden><span aria-hidden="true">↘</span><span class="visually-hidden">Минимальная сумма за позицию</span></span>{% else %}Цена не подтверждена{% endif %}</strong>
+    {% if offer.actual and offer.unit_price %}<small class="offer-price-basis">{{ offer.actual }} · {{ offer.unit_price }}/{{ offer.price_unit }}</small>{% endif %}
+    <span class="offer-card-title">{{ offer.name }}</span>
+    {% if offer.promotion %}<small class="offer-card-promotion">{{ offer.promotion }}</small>{% endif %}
+  </summary>
+  <div class="offer-card-details">
     <span class="offer-card-photo catalog-product-photo">
       {% if offer.demo_photo %}
         <span class="catalog-product-image catalog-product-image--{{ offer.demo_photo }}" aria-hidden="true"></span>
@@ -9,22 +15,18 @@
         {% if offer.image or offer.photo_lookup %}<img src="{{ offer.image|default:offer.photo_lookup }}"{% if offer.image and offer.photo_lookup %} data-photo-lookup="{{ offer.photo_lookup }}"{% endif %} alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
       {% endif %}
     </span>
-    <strong class="offer-card-price{% if not offer.unit_price %} offer-card-price-unknown{% endif %}">{% if offer.unit_price %}{{ offer.unit_price }} <small class="offer-price-unit">/ {{ offer.price_unit }}</small>{% else %}Цена не подтверждена{% endif %}</strong>
-    <span class="offer-card-title">{{ offer.name }}</span>
-    {% if offer.promotion %}<small class="offer-card-promotion">{{ offer.promotion }}</small>{% endif %}
-    {% if offer.packaging %}<small class="offer-card-pack">{{ offer.packaging }}</small>{% endif %}
-    {% if offer.stock is not None %}<small class="offer-card-pack">В наличии: {{ offer.stock }} шт.</small>{% elif live_stores and offer.availability_unknown or demo_four and offer.availability_unknown %}<small class="offer-card-pack">Наличие уточняется</small>{% endif %}
-  </summary>
-  <div class="offer-card-details">
     <dl class="offer-card-facts">
       <div><dt>Товар</dt><dd>{{ offer.name }}</dd></div>
       {% if offer.brand or not live_stores %}<div><dt>Марка</dt><dd>{{ offer.brand|default:"Не указана в тестовых данных" }}</dd></div>{% endif %}
       <div><dt>Фасовка</dt><dd>{% if live_stores %}{{ offer.packaging|default:"Не указана" }}{% else %}{{ offer.packaging|default:"Не указана в тестовых данных" }}{% endif %}</dd></div>
       <div><dt>Сумма позиции</dt><dd>{% if offer.price %}{{ offer.price }}{% else %}Цена не подтверждена{% endif %}</dd></div>
     </dl>
-    {% if offer.availability_unknown %}<small>Наличие по адресу не подтверждено.</small>{% endif %}
+    {% if offer.stock is not None %}<small class="offer-card-pack">В наличии: {{ offer.stock }} шт.</small>{% elif offer.availability_unknown %}<small class="offer-card-pack">Наличие по адресу не подтверждено.</small>{% endif %}
+    {% if demo_four %}{% include "storefront/_comparison_quantity.html" with control=offer.quantity_control %}
+    <form method="post" action="{% url 'change_demo_quantity' %}" class="demo-remove-form">
+      {% csrf_token %}<input type="hidden" name="position" value="{{ row.position }}"><input type="hidden" name="store" value="{{ scope }}"><button class="demo-remove" name="step" value="remove">Убрать товар</button>
+    </form>{% endif %}
   </div>
 </details>
-{% include "storefront/_comparison_quantity.html" with control=offer.quantity_control %}
-{% if not demo_four and offer.price and offer.price != offer.unit_price %}<small class="offer-line-total">Сумма: {{ offer.price }}</small>{% endif %}
+{% if not demo_four %}{% include "storefront/_comparison_quantity.html" with control=offer.quantity_control %}{% endif %}
 </article>

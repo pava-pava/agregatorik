@@ -827,7 +827,17 @@ def home(request):
         draft.version_moved = draft.base_revision is None or draft.base_revision != purchase.revision
         draft.address_error = ("Укажите адрес доставки." if not draft.address.strip() else _address_problem(draft.address))
     sample_needs, sample_lenta, sample_vv = example()
-    sample = {"lenta_sum": rub(sample_lenta.subtotal), "vv_sum": rub(sample_vv.subtotal), "lenta_count": len(sample_lenta.selected), "vv_count": len(sample_vv.selected), "count": len(sample_needs)}
+    sample_baskets = {"lenta": sample_lenta, "vv": sample_vv, **x5_examples(sample_needs)}
+    sample = {
+        "text": "\n".join(f"{need.query.capitalize()} {size(need.amount, need.unit)}" for need in sample_needs),
+        "count": len(sample_needs),
+        "stores": [
+            {"name": STORES[key].label, "sum": rub(basket.subtotal),
+             "found": sum(basket.at(i) is not None for i in range(len(sample_needs))),
+             "missing": ", ".join(need.query for i, need in enumerate(sample_needs) if basket.at(i) is None)}
+            for key, basket in sample_baskets.items()
+        ],
+    }
     effective_address = form_address or primary_address
     saved_address = next((item for item in address_book if item.get("address", "").casefold() == effective_address.strip().casefold()), None)
     address_label = saved_address.get("label", "").strip() if saved_address else ""
@@ -1594,6 +1604,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             [basket.at(i) for basket in (lenta, vv)] if live_stores else (),
         )
         rows.append({"id": i + 1, "line_id": line_id, "name": need.query, "label": need.label(), "left": left, "right": right,
+                     "request_size": size(need.amount, need.unit),
+                     "photo": left.get("demo_photo") or right.get("demo_photo"),
                      "quantity_common": quantity_control(common_quantity_count(need, common_basis), "шт"),
                      "alternative": options, "left_alternative": left_options,
                      "substitute_open": bool(line_id and line_id == substitute_line),
@@ -1812,7 +1824,8 @@ def render_demo(request, needs, lenta, vv, *, purchase=None, line_ids=None,
             for card in row["cards"]:
                 card["signature"] = fee_reviews[card["side"]]["signature"]
     basket_reviews = [composition(basket.store, summary(basket), _demo_side(key)) for key, basket in baskets.items()]
-    store_summaries = [{"key": key, "name": STORES[key].label, **summary(basket)} for key, basket in baskets.items()]
+    store_summaries = [{"key": key, "side": _demo_side(key), "name": STORES[key].label, **summary(basket)}
+                       for key, basket in baskets.items()]
     if line_feedback is None:
         line_feedback = {}
     if edit_line:

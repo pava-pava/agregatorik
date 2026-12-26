@@ -8,42 +8,75 @@
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
   <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=51">
+  <link rel="stylesheet" href="{% static 'storefront/home.css' %}?v=1">
   <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=2"></script>
-  <script defer src="{% static 'storefront/shopping.js' %}?v=20"></script>
+  <script defer src="{% static 'storefront/shopping.js' %}?v=21"></script>
   <script defer src="{% static 'storefront/address-search.js' %}?v=5"></script>
   <script defer src="{% static 'storefront/live-catalog.js' %}?v=7"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
   <script defer src="{% static 'storefront/signin.js' %}?v=3"></script>
 </head>
-<body>
-  <header class="container">
-    <a class="brand-home" href="{% url 'home' %}"><img src="{% static 'storefront/logo.jpg' %}" width="48" height="48" alt=""><span class="brand">Agregatorik</span></a>
-    <a class="city" href="#address-book" id="address-book-open" title="Москва · {{ header_address_label }}">Москва · {{ header_address_label }}</a><a href="#saved-title" class="header-lists">Мои списки</a>
-    {% include "storefront/_account_signin.html" %}
+<body class="shopping-home">
+  <header class="home-header">
+    <div class="container home-nav">
+      <a class="brand-home" href="{% url 'home' %}"><img src="{% static 'storefront/logo.jpg' %}" width="42" height="42" alt=""><span class="brand">Agregatorik</span></a>
+      <a class="city" href="#address" id="address-book-open" title="Москва · {{ header_address_label }}"><span class="home-pin" aria-hidden="true"></span><span class="home-city-label">Москва · {{ header_address_label }}</span><span aria-hidden="true">⌄</span></a>
+      <a href="#saved-title" class="header-lists"><span aria-hidden="true">☷</span><span class="home-lists-label">Мои списки</span></a>
+      {% include "storefront/_account_signin.html" %}
+    </div>
   </header>
 
-  <main class="container">
-    <div class="home-heading"><h1>Сравните стоимость продуктов<br>в Ленте и ВкусВилле</h1></div>
+  <main class="container home-layout">
     <div class="editor">
+      <div class="home-list-heading">
+        <h1>Мой список <span id="home-list-count" hidden></span></h1>
+        <button type="button" class="home-paste" id="home-paste" aria-controls="home-text-editor" aria-expanded="false" hidden>Вставить список</button>
+      </div>
       <form method="post" class="input-section" id="purchase-editor" data-saved-text="{{ purchase.text|default_if_none:'' }}" data-saved-address="{{ purchase.address|default_if_none:'' }}" action="#result">
         {% csrf_token %}
         <input type="hidden" name="purchase_id" value="{{ purchase.pk|default_if_none:'' }}">
         <input type="hidden" name="revision" value="{{ purchase.revision|default_if_none:'' }}">
         {% for choice in form_catalog_choices %}<input type="hidden" data-saved-catalog-choice="{{ choice.value }}" data-saved-catalog-line="{{ choice.line }}">{% endfor %}
-        <div class="field-title">
-          <label for="text">Что купить?</label>
-          <p id="list-hint">По одному продукту на строку, до 15 позиций</p>
+        <button type="button" id="catalog-open" class="home-find" aria-label="Найти товар и добавить в список" aria-haspopup="dialog" hidden>
+          <span class="home-search-icon" aria-hidden="true"></span>
+          <span>Добавить товар</span>
+          <span class="home-find-plus" aria-hidden="true">+</span>
+        </button>
+        <div id="home-empty-list" class="home-empty-list" hidden>
+          <p>Найдите товары в каталоге или введите свой список.</p>
+          <button type="button" id="home-load-sample" value="{{ sample.text }}">Заполнить примером</button>
         </div>
-        <textarea id="text" name="text" maxlength="4000" rows="5" aria-describedby="list-hint quantities list-error list-line-errors"{% if list_error or list_line_errors %} aria-invalid="true"{% endif %}
-          placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ form_text }}</textarea>
-        <p id="quantities">Добавьте каждый продукт с новой строки.</p><div class="product-input-actions"><button class="add-line" type="button" id="add-line" hidden>+ Добавить продукт</button><button type="button" id="catalog-open">Найти товар</button></div>
+        <ul class="home-list" id="home-list" aria-label="Позиции списка" hidden></ul>
+        <template id="home-item">
+          <li class="home-item">
+            <span class="home-item-photo" aria-hidden="true"></span>
+            <button type="button" class="home-item-name" data-item-action="edit"></button>
+            <div class="home-stepper">
+              <button type="button" data-item-action="less">−</button>
+              <span class="home-item-amount"></span>
+              <button type="button" data-item-action="more">+</button>
+            </div>
+            <button type="button" class="home-remove" data-item-action="remove">×</button>
+          </li>
+        </template>
+        <div id="home-text-editor" class="home-text-editor"{% if list_error or list_line_errors %} data-invalid{% endif %}>
+          <div class="field-title">
+            <label for="text">Что купить?</label>
+            <p id="list-hint">По одному продукту на строку, до 15 позиций</p>
+          </div>
+          <textarea id="text" name="text" maxlength="4000" rows="5" aria-describedby="list-hint quantities list-error list-line-errors"{% if list_error or list_line_errors %} aria-invalid="true"{% endif %}
+            placeholder="Молоко 2 л&#10;Яйца С1 10 шт&#10;Бананы 1 кг">{{ form_text }}</textarea>
+          <p id="quantities" class="visually-hidden">Количество можно указать в граммах, литрах, штуках или упаковках.</p>
+          <button class="add-line" type="button" id="add-line" hidden>+ Добавить строку</button>
+        </div>
+        <p class="visually-hidden" id="home-list-status" role="status"></p>
         {% if list_error %}<p id="list-error" class="form-error" role="alert">{{ list_error }}</p>{% else %}<span id="list-error" hidden></span>{% endif %}
         {% if list_line_errors %}<ul id="list-line-errors" class="form-errors" aria-label="Ошибки списка" role="alert">{% for item in list_line_errors %}<li>Строка {{ item.line }}: {{ item.message }}</li>{% endfor %}</ul>{% else %}<span id="list-line-errors" hidden></span>{% endif %}
-        <div class="field-title">
+        <div class="field-title home-address-label">
           <label for="address">Адрес доставки</label>
           <p id="address-hint">Москва, улица и дом. Поиск через Photon и Overpass VK Maps (OpenStreetMap), координаты — Ленте. Без квартиры и домофона.</p>
         </div>
-        <div class="address-search" data-address-search="{% url 'address_search' %}">
+        <div class="address-search home-address-search" data-address-search="{% url 'address_search' %}">
           <div class="address-search-field">
             <input id="address" name="address" maxlength="160" required autocomplete="off" aria-describedby="address-hint address-error"{% if address_error %} aria-invalid="true"{% endif %}
               value="{{ form_address }}" placeholder="Тверская, 13">
@@ -54,9 +87,8 @@
         </div>
         {% if address_error %}<p id="address-error" class="form-error" role="alert">{{ address_error }}</p>{% else %}<span id="address-error" hidden></span>{% endif %}
         <div class="actions">
-          <button class="submit" type="submit" name="intent" value="compare">Сравнить цены</button>
-          <button type="submit">Проверить список</button>
-          <p>Пока сравнение работает на вымышленных тестовых данных.</p>
+          <button class="submit" type="submit" name="intent" value="compare">Сравнить цены в Ленте и ВкусВилле</button>
+          <button type="submit">Сохранить список</button>
         </div>
       </form>
 
@@ -96,14 +128,14 @@
 
       <div id="result" tabindex="-1">
         {% if error %}
-          <p role="alert" class="form-error">{{ error }} <a href="#text">К списку</a></p>
+          <p role="alert" class="form-error">{{ error }} <a href="#text" data-edit-list>К списку</a></p>
         {% elif needs %}
           <section class="comparison">
             <h2>Распознали продукты</h2>
             <ol>
               {% for need in needs %}<li>{{ need.label }}</li>{% endfor %}
             </ol>
-            <p>Список сохранён. <a href="#text">Изменить список</a></p>
+            <p>Список сохранён. <a href="#text" data-edit-list>Изменить список</a></p>
           </section>
         {% endif %}
       </div>
@@ -133,28 +165,34 @@
       </section>
       {% endif %}
       {% if purchase and purchase.text %}
-        <form method="post" action="{% url 'new_purchase' %}" class="new-purchase">
+          <form method="post" action="{% url 'new_purchase' %}" class="new-purchase home-new-list">
           {% csrf_token %}
-          <button type="submit">Начать новую покупку</button>
+          <button type="submit">+ Новый список</button>
           <span>Предыдущий список останется в сохранённых покупках.</span>
         </form>
       {% endif %}
 
     </div>
 
-    <aside>
-      <section class="market-section" aria-labelledby="markets-title">
-        <h2 id="markets-title">Пример сравнения</h2>
-        <p>Демонстрационные данные. Цены вымышлены.</p>
-        <dl>
-          <div><dt>Лента</dt><dd>Подобрано {{ sample.lenta_count }} из {{ sample.count }}</dd><dd class="state example-price">{{ sample.lenta_sum }}</dd></div>
-          <div><dt>ВкусВилл</dt><dd>Подобрано {{ sample.vv_count }} из {{ sample.count }}</dd><dd class="state example-price">{{ sample.vv_sum }}</dd></div>
+    <aside class="home-aside">
+      <section class="market-section home-markets" id="home-markets" aria-labelledby="markets-title">
+        <div class="home-markets-heading">
+          <h2 id="markets-title">Корзины в магазинах</h2>
+          <p>Пример сравнения. Цены вымышлены.</p>
+          <img src="{% static 'storefront/demo-basket.png' %}" width="320" height="320" alt="">
+        </div>
+        <dl class="home-stores">
+          {% for store in sample.stores %}
+          <div{% if store.missing %} class="home-store-incomplete"{% endif %}>
+            <dt>{{ store.name }}</dt>
+            <dd>{% if store.missing %}{{ store.found }} из {{ sample.count }} · не найдено: {{ store.missing }}{% else %}{{ store.found }} из {{ sample.count }} · всё есть{% endif %}</dd>
+            <dd class="home-store-price num">{{ store.sum }}</dd>
+          </div>
+          {% endfor %}
         </dl>
-        <p>Во второй корзине найдены не все товары. Сборы неизвестны.</p>
-        <p><a href="{% url 'demo' %}">Посмотреть сравнение</a></p>
+        <a class="home-demo-link" href="{% url 'demo' %}">Сравнить по товарам <span aria-hidden="true">→</span></a>
+        <p class="home-fees-note">Доставка и сборы неизвестны.</p>
       </section>
-
-
     </aside>
     <section class="saved-purchases" aria-labelledby="saved-title">
       <h2 id="saved-title">Недавние списки</h2>
@@ -167,6 +205,9 @@
       {% else %}<p>Здесь появятся предыдущие покупки.</p>{% endif %}
     </section>
   </main>
+  <div class="home-mobile-demo">
+    <a class="home-demo-link" href="#home-markets">Пример сравнения в 4 сетях <span aria-hidden="true">→</span></a>
+  </div>
   <dialog id="address-book" data-dismiss-on-backdrop aria-labelledby="address-book-title" data-error="{% if address_book_error %}true{% else %}false{% endif %}">
     <h2 id="address-book-title">Адреса в Москве</h2>
     {% for item in address_book %}<div class="saved-address"><div class="saved-address-info"><strong>{{ item.label }}</strong><span>{{ item.address }}</span></div>{% if form_address == item.address %}<span class="address-current">Текущий</span>{% endif %}
