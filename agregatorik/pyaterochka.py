@@ -166,7 +166,8 @@ def _photo(row):
                 url = urlsplit(image)
                 host = url.hostname or ""
                 if (url.scheme == "https" and url.netloc == host and url.path
-                        and (host in ("5ka.ru", "x5.ru") or host.endswith((".5ka.ru", ".x5.ru")))):
+                        and (host in ("5ka.ru", "x5.ru", "catalog-images.x5static.net")
+                             or host.endswith((".5ka.ru", ".x5.ru")))):
                     return image
             except ValueError:
                 continue

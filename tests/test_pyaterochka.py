@@ -179,6 +179,22 @@ class PyaterochkaTests(TestCase):
         with patch.object(shop.client, "details", return_value={**BANANA_DETAIL, "image_links": {"normal": ["https://example.com/image.jpg"]}}):
             self.assertEqual(shop.photo(809, store_id), "")
 
+    def test_photo_accepts_only_the_exact_x5static_cdn_over_https(self):
+        shop = adapter(FixtureOpener())
+        store_id, _ = shop.resolve(ADDRESS)
+        path = "/product/1157089-main/320x320.jpeg"
+        for origin, allowed in (
+            ("https://catalog-images.x5static.net", True),
+            ("http://catalog-images.x5static.net", False),
+            ("https://other.x5static.net", False),
+            ("https://catalog-images.x5static.net.example.com", False),
+        ):
+            with self.subTest(origin=origin):
+                photo = origin + path
+                row = {**BANANA_DETAIL, "image_links": {"small": [photo]}}
+                with patch.object(shop.client, "details", return_value=row):
+                    self.assertEqual(shop.photo(809, store_id), photo if allowed else "")
+
     def test_weight_step_minimum_and_unknown_availability(self):
         for step, expected in (("0.6", 1200), ("0.7", 1400), ("1.2", 1200), ("3", 3000)):
             row = {**BANANA, "step": step, "min_weight": step, "initial_weight_step": step}
