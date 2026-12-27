@@ -335,6 +335,7 @@ def sync_lines(purchase, *, retain_all_choices=False):
     new = split_list(purchase.text)
     by_new = {}
     unchanged = set()
+    live_quantity_edits = set()
     old_by_text, new_by_text = {}, {}
     for item in old:
         old_by_text.setdefault(item.text, []).append(item)
@@ -368,7 +369,15 @@ def sync_lines(purchase, *, retain_all_choices=False):
         for offset in range(min(b - a, d - c)):
             item = remaining_old[a + offset]
             new_index, text = remaining_new[c + offset]
-            item.quantities = {} if item.text != text else item.quantities
+            if item.text != text:
+                # A quantity edit keeps the current article, but resets
+                # store-specific quantity overrides from the previous request.
+                home_packs = item.quantities.get("home_catalog_packs")
+                item.quantities = {}
+                if _catalog_live_pack(text, item.text):
+                    live_quantity_edits.add(item.pk)
+                    if home_packs:
+                        item.quantities["home_catalog_packs"] = home_packs
             by_new[new_index] = item
 
     retained = {item.pk for item in by_new.values()}
@@ -385,6 +394,11 @@ def sync_lines(purchase, *, retain_all_choices=False):
     if not retain_all_choices:
         choices = choices.filter(Q(offer_key__startswith="catalog-") | Q(store__in=PurchaseOfferChoice.LIVE_STORES.values()))
     choices.update(revision=purchase.revision)
+    if live_quantity_edits:
+        PurchaseOfferChoice.objects.filter(
+            line_id__in=live_quantity_edits, revision=purchase.revision - 1,
+            store__in=PurchaseOfferChoice.LIVE_STORES.values(),
+        ).update(revision=purchase.revision)
     return result
 
 
@@ -393,11 +407,12 @@ def _catalog_selections(values, lines):
         position, _, selection = value.partition(":")
         store, _, key = selection.partition(":")
         key, _, pack_line = key.partition(":")
+        key, _, expected = key.partition("@")
         if not re.fullmatch(r"[0-9]{1,2}", position) or not store or not key:
             continue
         index = int(position)
         if index < len(lines):
-            yield index, store, key, pack_line
+            yield index, store, key, pack_line, expected
 
 
 def _catalog_live_pack(line, pack_line):
@@ -414,10 +429,17 @@ def _catalog_live_pack(line, pack_line):
 
 
 def save_catalog_choices(values, purchase, lines):
-    for index, store, key, pack_line in _catalog_selections(values, lines):
+    for index, store, key, pack_line, expected in _catalog_selections(values, lines):
         line = lines[index]
         if store in PurchaseOfferChoice.LIVE_STORES and re.fullmatch(r"live-[1-9][0-9]{0,17}", key):
             store = PurchaseOfferChoice.LIVE_STORES[store]
+            current = PurchaseOfferChoice.objects.filter(
+                line=line, store=store, revision=purchase.revision,
+            ).values_list("offer_key", flat=True).first() or ""
+            # A re-posted choice can keep its own article. Only an explicit
+            # selection that saw the current article may replace it.
+            if current != key and current != ("" if expected == "none" else expected):
+                continue
             # The original package is a Home UI hint. Live comparison verifies the
             # selected article and obtains its real package from the retailer.
             if pack_line := _catalog_live_pack(line.text, pack_line):
@@ -867,7 +889,8 @@ def home(request):
         address_label = effective_address
     address_label = address_label or "Адрес"
     entries = split_list(form_text)
-    if not form_catalog_choices and purchase and form_text == purchase.text:
+    read_saved_choices = not form_catalog_choices and purchase is not None and form_text == purchase.text
+    if read_saved_choices:
         live_stores = {value: key for key, value in PurchaseOfferChoice.LIVE_STORES.items()}
         saved = PurchaseOfferChoice.objects.filter(line__purchase=purchase, revision=purchase.revision).select_related("line")
         for choice in saved:
@@ -878,10 +901,11 @@ def home(request):
             pack_line = pack_hint[1] if pack_hint and pack_hint[0] == key else ""
             form_catalog_choices.append(f"{line.position}:{live_stores.get(store, store)}:{key}:{pack_line}")
     form_catalog_choices = [
-        {"value": f"{index}:{store}:{key}", "line": entries[index],
+        {"value": f"{index}:{store}:{key}", "line": entries[index], "expected": expected,
+         "saved_live": read_saved_choices and key.startswith("live-"),
          "pack": (_catalog_live_pack(entries[index], pack_line) if key.startswith("live-")
                   else catalog_pack_line(store, key))}
-        for index, store, key, pack_line in _catalog_selections(form_catalog_choices, entries)
+        for index, store, key, pack_line, expected in _catalog_selections(form_catalog_choices, entries)
     ]
     return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": effective_address, "form_catalog_choices": form_catalog_choices, "header_address_label": address_label, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new, "store_catalogs": store_catalogs(), "catalog_categories": CATEGORIES})
 

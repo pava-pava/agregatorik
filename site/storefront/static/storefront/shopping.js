@@ -16,7 +16,9 @@ const demoResults = Object.fromEntries(catalogStores.map((section) => [section.d
 const purchaseEditor = document.getElementById("purchase-editor");
 const catalogChoices = [...document.querySelectorAll("[data-saved-catalog-choice]")].map(input => {
   const [index, store, key] = input.dataset.savedCatalogChoice.split(":");
-  return {index: Number(index), line: input.dataset.savedCatalogLine, store, key, pack: input.dataset.savedCatalogPack ?? ""};
+  return {index: Number(index), line: input.dataset.savedCatalogLine, store, key,
+    pack: input.dataset.savedCatalogPack ?? "", expected: input.dataset.catalogExpected,
+    savedLive: input.dataset.catalogSavedLive === "true"};
 });
 let catalogCategory = "all";
 let catalogRequest = 0;
@@ -351,9 +353,12 @@ catalogDialog.addEventListener("click", (event) => {
   }
   const key = button.dataset.catalogKey;
   const live = key.startsWith("live-");
-  const previous = catalogChoices.findIndex((choice) => choice.index === index && choice.store === store
-    && choice.line === line && choice.key.startsWith("live-") === live);
-  const choice = {index, line, store, key, pack: line};
+  const normalized = entries.map(searchText);
+  const previous = catalogChoices.findIndex((choice) => choice.store === store
+    && catalogIndex(choice, normalized) === index && choice.key.startsWith("live-") === live);
+  const baseline = catalogChoices[previous];
+  const expected = live ? baseline?.expected ?? baseline?.key ?? "none" : "";
+  const choice = {index, line: entries[index] ?? line, store, key, pack: line, expected};
   if (previous < 0) catalogChoices.push(choice);
   else catalogChoices[previous] = choice;
   renderItems();
@@ -364,10 +369,12 @@ purchaseEditor?.addEventListener("formdata", ({formData}) => {
   finishLineEdit();
   const entries = listLines().map(searchText);
   for (const choice of catalogChoices) {
-    const {store, key, pack} = choice;
+    if (choice.savedLive) continue;
+    const {store, key, pack, expected} = choice;
     const index = catalogIndex(choice, entries);
     const hint = key.startsWith("live-") && pack ? `:${pack}` : "";
-    if (index >= 0) formData.append("catalog_choice", `${index}:${store}:${key}${hint}`);
+    const replacement = expected ? `@${expected}` : "";
+    if (index >= 0) formData.append("catalog_choice", `${index}:${store}:${key}${replacement}${hint}`);
   }
 });
 document.querySelectorAll("[data-delete-address]").forEach((button) => button.addEventListener("click", () => {

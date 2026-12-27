@@ -5,7 +5,7 @@ from django.test import Client, TestCase
 
 from agregatorik.model import Basket, Offer, parse
 from agregatorik.stores import StoreError
-from storefront.models import Purchase
+from storefront.models import Purchase, PurchaseOfferChoice
 from storefront.services.live_search import PIN_UNVERIFIED
 
 
@@ -19,6 +19,48 @@ class LiveSubstituteTests(TestCase):
 
     def refresh(self, store):
         return self.client.post(self.base + "live/refresh/", {"store": store, "revision": self.revision})
+
+    @patch("storefront.views.search_live_comparison")
+    def test_saving_an_old_home_tab_does_not_restore_the_previous_article(self, compare):
+        choice = PurchaseOfferChoice.objects.create(
+            line=self.line, store="lv-vv", offer_key="live-102", revision=self.purchase.revision,
+        )
+        old_page = self.client.get("/")
+        self.assertContains(old_page, 'data-saved-catalog-choice="0:vv:live-102"')
+        self.assertContains(old_page, 'data-catalog-saved-live="true"')
+        compare.return_value = Basket("vv", parse(self.purchase.text), [[
+            Offer(102, "Молоко 1 л", 1, 11500, 1000, "мл", None),
+            Offer(103, "Молоко 1 л", 1, 13000, 1000, "мл", None),
+        ]])
+        self.refresh("vv")
+        page = self.client.get(self.base + "?live=1")
+        ticket = page.context["live_stores"]["vv"]["snapshot"].ticket
+        response = self.client.post(self.base + "live/choose/", {
+            "store": "vv", "revision": self.revision, "request_id": ticket.request_id,
+            "line_id": self.line.pk, "offer_key": 103,
+        })
+        self.assertEqual(response.status_code, 302)
+        choice.refresh_from_db()
+        self.assertEqual(choice.offer_key, "live-103")
+
+        data = {"purchase_id": self.purchase.pk, "revision": self.revision,
+                "text": self.purchase.text, "address": self.purchase.address}
+        self.client.post("/", {**data, "catalog_choice": "0:vv:live-102"})
+        choice.refresh_from_db()
+        self.assertEqual(choice.offer_key, "live-103")
+
+        self.purchase.refresh_from_db()
+        data.update(revision=self.purchase.revision, text="молоко 3,2% 2 л")
+        self.client.post("/", {**data, "catalog_choice": "0:vv:live-102@live-102"})
+        choice.refresh_from_db()
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.text, "молоко 3,2% 2 л")
+        self.assertEqual((choice.offer_key, choice.revision), ("live-103", self.purchase.revision))
+
+        self.client.post("/", {**data, "revision": self.purchase.revision,
+                               "catalog_choice": "0:vv:live-102@live-103"})
+        choice.refresh_from_db()
+        self.assertEqual(choice.offer_key, "live-102")
 
     @patch("storefront.views.search_store")
     @patch("storefront.views.search_live_comparison")

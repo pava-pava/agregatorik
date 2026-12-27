@@ -57,6 +57,15 @@ test('a restored catalog choice follows its draft line and never attaches to a n
   assert.deepEqual(selections('Сок 500 мл\nМолоко 500 мл\nМолоко 500 мл'), []);
 });
 
+test('a live article loaded from a saved list is not submitted as a new selection', () => {
+  const h = harness({choices: [{
+    dataset: {savedCatalogChoice: '0:lenta:live-33', savedCatalogLine: 'Молоко 1 л', catalogSavedLive: 'true'},
+  }]});
+  const formData = new URLSearchParams();
+  h.handlers.formdata({formData});
+  assert.deepEqual(formData.getAll('catalog_choice'), []);
+});
+
 test('individual line save is cancelled when the bulk editor has an unsaved draft', () => {
   const h = harness();
   h.list.value = 'Молоко 1 л\nЯйца 10 шт';
