@@ -21,7 +21,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Basket, Offer, parse, split_list, rub, size
 from agregatorik.stores import AddressError, LENTA, VV, STORES, LIVE_STORE_IDS, StoreError, search_moscow_addresses, search_moscow_houses, search_moscow_streets, validate_moscow_address, store_spec
-from .catalog import CATEGORIES, catalog_offer, demo_catalog_photo, store_catalogs
+from .catalog import CATEGORIES, catalog_offer, catalog_pack_line, demo_catalog_photo, store_catalogs
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list, x5_examples
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import (
@@ -392,21 +392,43 @@ def _catalog_selections(values, lines):
     for value in values[:30]:
         position, _, selection = value.partition(":")
         store, _, key = selection.partition(":")
+        key, _, pack_line = key.partition(":")
         if not re.fullmatch(r"[0-9]{1,2}", position) or not store or not key:
             continue
         index = int(position)
         if index < len(lines):
-            yield index, store, key
+            yield index, store, key, pack_line
+
+
+def _catalog_live_pack(line, pack_line):
+    if not pack_line or len(pack_line) > 160:
+        return ""
+    try:
+        need, = parse(line)
+        pack, = parse(pack_line)
+    except ValueError:
+        return ""
+    if (need.query, need.unit) == (pack.query, pack.unit):
+        return pack_line
+    return ""
 
 
 def save_catalog_choices(values, purchase, lines):
-    for index, store, key in _catalog_selections(values, lines):
+    for index, store, key, pack_line in _catalog_selections(values, lines):
+        line = lines[index]
         if store in PurchaseOfferChoice.LIVE_STORES and re.fullmatch(r"live-[1-9][0-9]{0,17}", key):
             store = PurchaseOfferChoice.LIVE_STORES[store]
-        elif catalog_offer(store, key, lines[index].text) is None:
+            # The original package is a Home UI hint. Live comparison verifies the
+            # selected article and obtains its real package from the retailer.
+            if pack_line := _catalog_live_pack(line.text, pack_line):
+                hints = line.quantities.setdefault("home_catalog_packs", {})
+                if hints.get(store) != [key, pack_line]:
+                    hints[store] = [key, pack_line]
+                    line.save(update_fields=["quantities"])
+        elif catalog_offer(store, key, line.text, quantity_changed=True) is None:
             continue
         PurchaseOfferChoice.objects.update_or_create(
-            line=lines[index], store=store,
+            line=line, store=store,
             defaults={"offer_key": key, "revision": purchase.revision},
         )
 
@@ -844,12 +866,23 @@ def home(request):
     if saved_address and (not address_label or address_label.casefold() == "адрес"):
         address_label = effective_address
     address_label = address_label or "Адрес"
-    if form_catalog_choices:
-        entries = split_list(form_text)
-        form_catalog_choices = [
-            {"value": f"{index}:{store}:{key}", "line": entries[index]}
-            for index, store, key in _catalog_selections(form_catalog_choices, entries)
-        ]
+    entries = split_list(form_text)
+    if not form_catalog_choices and purchase and form_text == purchase.text:
+        live_stores = {value: key for key, value in PurchaseOfferChoice.LIVE_STORES.items()}
+        saved = PurchaseOfferChoice.objects.filter(line__purchase=purchase, revision=purchase.revision).select_related("line")
+        for choice in saved:
+            key, store, line = choice.offer_key, choice.store, choice.line
+            if not (key.startswith("catalog-") or store in live_stores and key.startswith("live-")):
+                continue
+            pack_hint = line.quantities.get("home_catalog_packs", {}).get(store)
+            pack_line = pack_hint[1] if pack_hint and pack_hint[0] == key else ""
+            form_catalog_choices.append(f"{line.position}:{live_stores.get(store, store)}:{key}:{pack_line}")
+    form_catalog_choices = [
+        {"value": f"{index}:{store}:{key}", "line": entries[index],
+         "pack": (_catalog_live_pack(entries[index], pack_line) if key.startswith("live-")
+                  else catalog_pack_line(store, key))}
+        for index, store, key, pack_line in _catalog_selections(form_catalog_choices, entries)
+    ]
     return render(request, "storefront/home.html", {"sample": sample, "purchase": purchase, "error": error, "needs": needs, "previous": previous, "demo_error": demo_error, "line_rows": line_rows, "snapshot": hashlib.sha256(purchase.text.encode()).hexdigest() if purchase else "", "line_general_error": line_feedback.get("general", ""), "form_text": form_text, "form_address": effective_address, "form_catalog_choices": form_catalog_choices, "header_address_label": address_label, "pending_conflicts": pending_conflicts, "conflict_notice_id": notice_id, "list_line_errors": line_errors, "list_error": list_error, "address_error": address_error, "address_book": address_book, "primary_address": primary_address, "address_book_error": address_book_error, "address_form_label": address_form_label, "address_form_new": address_form_new, "store_catalogs": store_catalogs(), "catalog_categories": CATEGORIES})
 
 

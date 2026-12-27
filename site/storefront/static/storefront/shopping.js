@@ -16,7 +16,7 @@ const demoResults = Object.fromEntries(catalogStores.map((section) => [section.d
 const purchaseEditor = document.getElementById("purchase-editor");
 const catalogChoices = [...document.querySelectorAll("[data-saved-catalog-choice]")].map(input => {
   const [index, store, key] = input.dataset.savedCatalogChoice.split(":");
-  return {index: Number(index), line: input.dataset.savedCatalogLine, store, key};
+  return {index: Number(index), line: input.dataset.savedCatalogLine, store, key, pack: input.dataset.savedCatalogPack ?? ""};
 });
 let catalogCategory = "all";
 let catalogRequest = 0;
@@ -36,24 +36,74 @@ const loadSample = document.getElementById("home-load-sample");
 const itemCount = document.getElementById("home-list-count");
 const listStatus = document.getElementById("home-list-status");
 const catalogOpen = document.getElementById("catalog-open");
+let renderedText = "";
+let lineEdit = null;
 const itemPhotos = new Map([
   ["молоко", "milk-liter"], ["яйца", "eggs"], ["бананы", "bananas"], ["хлеб", "bread"], ["гречка", "buckwheat"],
 ]);
 
 function itemQuantity(line) {
-  const match = /^(.*?\S)\s+(\d+(?:[.,]\d{1,3})?)\s*(кг|г|гр|л|мл|шт|уп)\.?$/iu.exec(line);
-  if (!match) return null;
-  const [, name, raw, unit] = match;
+  const amounts = [...line.matchAll(/(?<![\p{L}\d.,-])(\d+(?:[.,]\d{1,3})?)\s*(кг|г|гр|л|мл|шт|уп)(?![\p{L}\d])\.?/giu)];
+  if (amounts.length !== 1) return null;
+  const [match] = amounts;
+  const [quantity, raw, unit] = match;
+  const suffix = match.index + quantity.length;
+  const name = `${line.slice(0, match.index)} ${line.slice(suffix)}`.trim().replace(/\s+/g, " ");
+  if (!name) return null;
   const amount = Number(raw.replace(",", "."));
   const bulk = /^(кг|л)$/iu.test(unit);
   const small = /^(г|гр|мл)$/iu.test(unit);
   const limit = small ? 100000 : 100;
   if (amount <= 0 || amount > limit || (!bulk && !Number.isInteger(amount))) return null;
   const step = bulk ? .1 : 1;
-  return {name, unit, raw, amount, step, limit};
+  const unitKind = {кг: "г", гр: "г", л: "мл"}[unit.toLowerCase()] ?? unit.toLowerCase();
+  return {name, unit, raw, amount, step, limit, unitKind, scale: bulk ? 1000 : 1, start: match.index, end: suffix};
+}
+
+function catalogIndex(choice, entries) {
+  const chosen = searchText(choice.line);
+  if (entries[choice.index] === chosen) return choice.index;
+  const position = entries.indexOf(chosen);
+  return position >= 0 && position === entries.lastIndexOf(chosen) ? position : -1;
+}
+
+function catalogMatches(entries, index) {
+  const normalized = entries.map(searchText);
+  return catalogChoices.filter((choice) => catalogIndex(choice, normalized) === index);
+}
+
+function itemStep(quantity, entries, index) {
+  for (const choice of catalogMatches(entries, index)) {
+    const pack = itemQuantity(choice.pack);
+    if (pack?.unitKind === quantity.unitKind && searchText(pack.name) === searchText(quantity.name)) {
+      return pack.amount * pack.scale / quantity.scale;
+    }
+  }
+  return quantity.step;
+}
+
+function rebindCatalogChoices(entries, index, line) {
+  for (const choice of catalogMatches(entries, index)) {
+    choice.index = index;
+    choice.line = line;
+  }
+}
+
+function finishLineEdit() {
+  if (!lineEdit) return;
+  const {entries, index} = lineEdit;
+  const current = listLines();
+  if (current.length !== entries.length || current.some((line, pos) => pos !== index && line !== entries[pos])) return;
+  const before = itemQuantity(entries[index]);
+  const after = itemQuantity(current[index]);
+  if (before && after && before.unitKind === after.unitKind && searchText(before.name) === searchText(after.name)) {
+    rebindCatalogChoices(entries, index, current[index]);
+    lineEdit = {entries: current, index};
+  }
 }
 
 function renderItems() {
+  renderedText = list.value;
   const entries = listLines();
   itemCount.textContent = entries.length;
   itemCount.hidden = !entries.length;
@@ -75,9 +125,10 @@ function renderItems() {
       button.setAttribute("aria-label", `${buttonLabels[button.dataset.itemAction]} · ${line}`);
     }
     if (quantity) {
+      const step = itemStep(quantity, entries, index);
       item.querySelector(".home-item-amount").textContent = `${quantity.raw} ${quantity.unit}`;
-      item.querySelector('[data-item-action="less"]').disabled = quantity.amount <= quantity.step;
-      item.querySelector('[data-item-action="more"]').disabled = quantity.amount + quantity.step > quantity.limit;
+      item.querySelector('[data-item-action="less"]').disabled = quantity.amount <= step;
+      item.querySelector('[data-item-action="more"]').disabled = quantity.amount + step > quantity.limit;
     } else {
       item.querySelector(".home-stepper").hidden = true;
     }
@@ -85,17 +136,37 @@ function renderItems() {
   }));
 }
 
-function showTextEditor(show) {
+function showTextEditor(show, focus = true) {
+  if (!show) finishLineEdit();
+  lineEdit = null;
   textEditor.hidden = !show;
   pasteButton.setAttribute("aria-expanded", String(show));
   pasteButton.textContent = show ? "Готово" : "Вставить список";
   renderItems();
-  if (show) list.focus();
+  if (show && focus) list.focus();
 }
 
 function changeList(value) {
   list.value = value;
   renderItems();
+}
+
+function selectEditorLine(start, end) {
+  const style = getComputedStyle(list);
+  const mirror = document.createElement("div");
+  const marker = document.createElement("span");
+  mirror.className = "home-text-measure";
+  mirror.setAttribute("aria-hidden", "true");
+  mirror.style.width = `${list.clientWidth}px`;
+  for (const key of ["font", "letterSpacing", "lineHeight", "padding", "tabSize"]) mirror.style[key] = style[key];
+  marker.textContent = list.value.slice(start, start + 1);
+  mirror.append(list.value.slice(0, start), marker, list.value.slice(start + 1));
+  textEditor.append(mirror);
+  const lineTop = marker.getBoundingClientRect().top - mirror.getBoundingClientRect().top;
+  mirror.remove();
+  list.setSelectionRange(start, end);
+  list.focus();
+  list.scrollTop = Math.max(0, lineTop - list.clientHeight / 3);
 }
 
 if (itemList) {
@@ -117,6 +188,10 @@ if (itemList) {
   itemList.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-item-action]");
     if (!button) return;
+    if (renderedText !== list.value) {
+      renderItems();
+      return;
+    }
     const index = Number(button.closest(".home-item").dataset.index);
     const entries = listLines();
     const line = entries[index];
@@ -124,8 +199,9 @@ if (itemList) {
     if (action === "edit") {
       let end = 0;
       for (const entry of entries.slice(0, index + 1)) end = list.value.indexOf(entry, end) + entry.length;
-      showTextEditor(true);
-      list.setSelectionRange(end - line.length, end);
+      showTextEditor(true, false);
+      lineEdit = {entries, index};
+      selectEditorLine(end - line.length, end);
       return;
     }
 
@@ -133,29 +209,54 @@ if (itemList) {
       const current = entries.map(searchText);
       for (let i = catalogChoices.length - 1; i >= 0; i--) {
         const choice = catalogChoices[i];
-        const chosen = searchText(choice.line);
-        const match = current.indexOf(chosen);
-        const position = current[choice.index] === chosen ? choice.index : match;
-        if (match < 0 || position === index) catalogChoices.splice(i, 1);
+        const position = catalogIndex(choice, current);
+        if (position < 0 || position === index) catalogChoices.splice(i, 1);
         else if (position > index) choice.index = position - 1;
       }
       entries.splice(index, 1);
       listStatus.textContent = `Удалено: ${line}.`;
     } else {
       const quantity = itemQuantity(line);
-      const delta = action === "more" ? quantity.step : -quantity.step;
+      const step = itemStep(quantity, entries, index);
+      const delta = action === "more" ? step : -step;
       const amount = Number((quantity.amount + delta).toFixed(3));
-      entries[index] = `${quantity.name} ${String(amount).replace(".", ",")} ${quantity.unit}`;
-      if (entries.join("\n").length > list.maxLength) {
+      const updatedLine = `${line.slice(0, quantity.start)}${String(amount).replace(".", ",")} ${quantity.unit}${line.slice(quantity.end)}`;
+      if (entries.join("\n").length - line.length + updatedLine.length > list.maxLength) {
         listStatus.textContent = "Список достиг предельной длины 4000 символов.";
         return;
       }
-      listStatus.textContent = entries[index];
+      rebindCatalogChoices(entries, index, updatedLine);
+      entries[index] = updatedLine;
+      listStatus.textContent = updatedLine;
     }
     changeList(entries.join("\n"));
     const nextItem = itemList.children[Math.min(index, itemList.children.length - 1)];
     const nextButton = action !== "remove" && nextItem?.querySelector(`[data-item-action="${action}"]:enabled`);
     (nextButton || nextItem?.querySelector("button") || catalogOpen).focus();
+  });
+
+  const version = () => [purchaseEditor.elements.purchase_id.value, purchaseEditor.elements.revision.value].join(":");
+  window.addEventListener("pagehide", () => {
+    finishLineEdit();
+    const entries = listLines().map(searchText);
+    const choices = catalogChoices.filter((choice) => catalogIndex(choice, entries) >= 0);
+    try {
+      const homeDraft = choices.length ? {version: version(), text: list.value, choices} : null;
+      history.replaceState({...history.state, homeDraft}, "");
+    } catch { /* The browser may restrict history writes. */ }
+  });
+  window.addEventListener("pageshow", ({persisted}) => {
+    const refresh = () => {
+      const draft = history.state?.homeDraft;
+      if (!persisted && draft && performance.getEntriesByType("navigation")[0]?.type === "back_forward"
+          && draft.version === version() && draft.text === list.value) {
+        catalogChoices.splice(0, catalogChoices.length, ...draft.choices);
+      }
+      renderItems();
+    };
+    refresh();
+    // History traversal can restore form values after pageshow.
+    setTimeout(refresh, 0);
   });
 }
 
@@ -245,27 +346,28 @@ catalogDialog.addEventListener("click", (event) => {
       status.textContent = "Список достиг предельной длины 4000 символов.";
       return;
     }
-    changeList(list.value + addition);
+    list.value += addition;
     index = entries.length;
   }
   const key = button.dataset.catalogKey;
   const live = key.startsWith("live-");
   const previous = catalogChoices.findIndex((choice) => choice.index === index && choice.store === store
     && choice.line === line && choice.key.startsWith("live-") === live);
-  const choice = {index, line, store, key};
+  const choice = {index, line, store, key, pack: line};
   if (previous < 0) catalogChoices.push(choice);
   else catalogChoices[previous] = choice;
+  renderItems();
   status.textContent = live ? "Добавлено в список." : "Выбрано для сравнения.";
 });
 
 purchaseEditor?.addEventListener("formdata", ({formData}) => {
+  finishLineEdit();
   const entries = listLines().map(searchText);
-  for (const {index, line, store, key} of catalogChoices) {
-    const chosen = searchText(line);
-    const currentIndex = entries.indexOf(chosen);
-    if (entries[index] === chosen || (currentIndex >= 0 && currentIndex === entries.lastIndexOf(chosen))) {
-      formData.append("catalog_choice", `${entries[index] === chosen ? index : currentIndex}:${store}:${key}`);
-    }
+  for (const choice of catalogChoices) {
+    const {store, key, pack} = choice;
+    const index = catalogIndex(choice, entries);
+    const hint = key.startsWith("live-") && pack ? `:${pack}` : "";
+    if (index >= 0) formData.append("catalog_choice", `${index}:${store}:${key}${hint}`);
   }
 });
 document.querySelectorAll("[data-delete-address]").forEach((button) => button.addEventListener("click", () => {

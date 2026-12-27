@@ -50,6 +50,30 @@ class GuestPurchaseTests(TestCase):
         self.assertContains(client.get(url), "89 ₽")
         self.assertEqual(PurchaseOfferChoice.objects.get().line_id, choice.line_id)
 
+    def test_home_keeps_demo_and_live_catalog_choices_after_pack_quantity_changes(self):
+        client = Client()
+        data = {"address": "Тверская, 13", "text": "Яйца 10 шт\nМолоко 1860 мл",
+                "catalog_choice": ["1:lenta:catalog-milk-930", "1:vv:live-123:Молоко 930 мл"]}
+        client.post("/", data)
+        purchase = Purchase.objects.get()
+        milk = purchase.lines.get(position=1)
+        self.assertEqual(dict(milk.offer_choices.values_list("store", "offer_key")),
+                         {"lenta": "catalog-milk-930", PurchaseOfferChoice.LIVE_STORES["vv"]: "live-123"})
+        page = client.get("/")
+        self.assertContains(page, 'data-saved-catalog-choice="1:lenta:catalog-milk-930"')
+        self.assertContains(page, 'data-saved-catalog-choice="1:vv:live-123"')
+        self.assertContains(page, 'data-saved-catalog-pack="Молоко 930 мл"', count=2)
+        self.assertContains(client.get(f"/purchases/{purchase.pk}/comparison/"), "178 ₽")
+
+    def test_home_catalog_pack_is_scoped_to_the_chosen_product_and_article(self):
+        client = Client()
+        data = {"address": "Тверская, 13", "text": "Молоко 1860 мл",
+                "catalog_choice": ["0:vv:catalog-milk-930", "0:vv:live-123:Хлеб 930 мл"]}
+        client.post("/", data)
+        self.assertFalse(PurchaseOfferChoice.objects.filter(offer_key="catalog-milk-930").exists())
+        self.assertContains(client.get("/"), 'data-saved-catalog-choice="0:vv:live-123"')
+        self.assertNotContains(client.get("/"), 'data-saved-catalog-pack="Хлеб 930 мл"')
+
     def test_guest_address_book_preserves_list_and_is_session_scoped(self):
         client = Client()
         post_home(client, "Тверская 13", "молоко 1 л")
@@ -905,6 +929,14 @@ class DemoTests(TestCase):
         restored = client.post('/demo/quantity/', {'store': 'perek', 'position': '0', 'step': 'restore'}, follow=True)
         self.assertEqual(next(row for row in restored.context['rows'] if row['position'] == 0)['perek']['cost'], 47996)
         self.assertEqual(client.post('/demo/quantity/', {'store': 'unknown', 'position': '0', 'step': '1'}).status_code, 400)
+
+    def test_demo_price_basis_matches_the_amount_displayed(self):
+        page = self.client.post('/demo/quantity/', {
+            'store': 'lenta', 'position': '1', 'step': '1',
+        }, follow=True)
+        self.assertContains(page, '<small class="offer-price-basis">20 шт · 18 ₽/шт</small>', html=True)
+        self.assertNotContains(page, '20 шт · 180 ₽/шт')
+        self.assertContains(page, '1,4 кг · 174,99 ₽/кг')
 
     def test_four_store_demo_weighted_offer_uses_its_own_step_and_price(self):
         client = Client()

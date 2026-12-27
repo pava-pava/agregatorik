@@ -8,9 +8,9 @@
   <meta name="description" content="Составьте список продуктов, проверьте количество и сохраните покупку в этом браузере.">
   <link rel="icon" href="{% static 'storefront/logo.jpg' %}">
   <link rel="stylesheet" href="{% static 'storefront/shopping.css' %}?v=51">
-  <link rel="stylesheet" href="{% static 'storefront/home.css' %}?v=1">
+  <link rel="stylesheet" href="{% static 'storefront/home.css' %}?v=2">
   <script defer src="{% static 'storefront/catalog-pairs.js' %}?v=2"></script>
-  <script defer src="{% static 'storefront/shopping.js' %}?v=21"></script>
+  <script defer src="{% static 'storefront/shopping.js' %}?v=22"></script>
   <script defer src="{% static 'storefront/address-search.js' %}?v=5"></script>
   <script defer src="{% static 'storefront/live-catalog.js' %}?v=7"></script>
   <link rel="stylesheet" href="{% static 'storefront/signin.css' %}?v=2">
@@ -36,7 +36,7 @@
         {% csrf_token %}
         <input type="hidden" name="purchase_id" value="{{ purchase.pk|default_if_none:'' }}">
         <input type="hidden" name="revision" value="{{ purchase.revision|default_if_none:'' }}">
-        {% for choice in form_catalog_choices %}<input type="hidden" data-saved-catalog-choice="{{ choice.value }}" data-saved-catalog-line="{{ choice.line }}">{% endfor %}
+        {% for choice in form_catalog_choices %}<input type="hidden" data-saved-catalog-choice="{{ choice.value }}" data-saved-catalog-line="{{ choice.line }}"{% if choice.pack %} data-saved-catalog-pack="{{ choice.pack }}"{% endif %}>{% endfor %}
         <button type="button" id="catalog-open" class="home-find" aria-label="Найти товар и добавить в список" aria-haspopup="dialog" hidden>
           <span class="home-search-icon" aria-hidden="true"></span>
           <span>Добавить товар</span>

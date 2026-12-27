@@ -2,7 +2,8 @@
 <details class="offer-information">
   <summary class="offer-card-summary">
     <strong class="offer-card-price{% if not offer.price %} offer-card-price-unknown{% endif %}"{% if primary and offer.price and not offer.unresolved and not offer.extras %} data-comparable-cost="{{ offer.cost|unlocalize }}"{% endif %}>{% if offer.price %}{{ offer.price }}<span class="lowest-price-label" hidden><span aria-hidden="true">↘</span><span class="visually-hidden">Минимальная сумма за позицию</span></span>{% else %}Цена не подтверждена{% endif %}</strong>
-    {% if offer.actual and offer.unit_price %}<small class="offer-price-basis">{{ offer.actual }} · {{ offer.unit_price }}/{{ offer.price_unit }}</small>{% endif %}
+    {% if offer.rate %}<small class="offer-price-basis">{{ offer.actual }} · {{ offer.rate }}</small>
+    {% elif offer.sale_count and offer.unit_price %}<small class="offer-price-basis">{{ offer.sale_count }} уп. × {{ offer.unit_price }}</small>{% endif %}
     <span class="offer-card-title">{{ offer.name }}</span>
     {% if offer.promotion %}<small class="offer-card-promotion">{{ offer.promotion }}</small>{% endif %}
   </summary>

@@ -200,11 +200,18 @@
 .home-stepper button:disabled { background: transparent; opacity: .5; }
 .home-remove { grid-column: 4; color: var(--color-muted); }
 .home-text-editor .field-title { margin-top: 0; }
+.home-text-measure {
+  position: absolute;
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
 .home-address-label { display: block; }
 .home-address-label p { margin-top: 3px; }
 .home-address-search { grid-template-columns: minmax(0, 1fr) auto; }
 .home-address-search [data-address-status] { grid-column: 1 / -1; grid-row: 2; }
 .home-layout .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.home-layout .actions .submit { max-width: 100%; }
 .home-layout .form-error { margin-top: 8px; }
 .home-aside { min-width: 0; }
 .home-markets {

@@ -51,6 +51,17 @@ def store_catalogs():
     ]
 
 
+def catalog_pack_line(store, key):
+    for store_key, _, fixtures in STORE_CATALOGS:
+        if store_key != store:
+            continue
+        for item_key, _ in fixtures:
+            if key == f"catalog-{item_key}":
+                item = _PRODUCTS[item_key]
+                return f"{item['name']} {item['pack']}"
+    return ""
+
+
 def catalog_offer(store, key, line, *, quantity_changed=False):
     if not key.startswith("catalog-"):
         return None
@@ -65,7 +76,10 @@ def catalog_offer(store, key, line, *, quantity_changed=False):
             fixture = f"{item['name']} {item['pack']}"
             if not quantity_changed and line.casefold() != fixture.casefold():
                 return None
-            need = parse(line)[0]
+            try:
+                need, = parse(line)
+            except ValueError:
+                return None
             pack = parse(fixture)[0]
             if (need.query, need.unit) != (pack.query, pack.unit):
                 return None
