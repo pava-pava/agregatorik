@@ -589,3 +589,11 @@ def read_store_search_status(*, owner_id, purchase_id, store) -> StoreSearchStat
         else None
     )
     return StoreSearchStatus(ticket, slot.status, last_success_at, slot.failure_code)
+
+
+def fresh_live_snapshot(current_owner, purchase, store):
+    snapshot = read_store_search(owner_id=current_owner, purchase_id=purchase.pk, store=store)
+    if (snapshot and snapshot.ticket.revision == purchase.revision and not snapshot.is_stale
+            and snapshot.last_success_at >= timezone.now() - timedelta(minutes=15)):
+        return snapshot
+    return None

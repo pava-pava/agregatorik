@@ -109,7 +109,19 @@ Django 5.2.20 обслуживает формы, сессии, авториза�
 | siteconfig/urls.py | Таблица HTTP-маршрутов |
 | siteconfig/wsgi.py | WSGI-вход приложения для сервера |
 | storefront/models.py | Модели хранения |
-| storefront/views.py | Главная, сохранение, тестовое и живое сравнение, каталог, аналоги, сборы, сборка контекста |
+| storefront/health_views.py | Проверка доступности сайта |
+| storefront/fee_views.py | Сохранение тарифов доставки и условий кешбэка |
+| storefront/demo_views.py | Демонстрационное сравнение, замены, количество и повтор запроса |
+| storefront/live_comparison_views.py | Обновление живого сравнения, выбор товара, поиск аналогов и фото товара |
+| storefront/search_views.py | Поиск адресов и товаров для редактора списка |
+| storefront/home_views.py | Главная, создание покупки и возврат к сохранённой покупке |
+| storefront/comparison_views.py | Открытие и обновление сохранённого сравнения, выбор товара на тестовых данных |
+| storefront/comparison_presentation.py | Контекст шаблона сравнения, демонстрационные корзины и карточки аналогов |
+| storefront/services/fees.py | Валидация сборов, подпись состава и расчёт кешбэка |
+| storefront/services/purchases.py | Выбор покупки владельца, синхронизация строк и сохранение выбранных товаров с учётом ревизии |
+| storefront/services/address_book.py | Валидация и обновление адресной книги, хранение черновиков вкладок в кэше |
+| storefront/home_presentation.py | Контекст главной страницы, включая строки списка, сохранённые покупки и конфликтные черновики |
+| storefront/purchase_editing.py | Сохранение списка, редактирование строк, обработка форм адресной книги и разрешение конфликтов ревизий |
 | storefront/account_views.py | Формы входа и регистрации, перенос гостевой покупки, выход |
 | storefront/quantity_views.py | Изменение общего и отдельного количества, удаление, восстановление и пересчёт |
 | storefront/handoff_views.py | Проверка выбранного состава, защита от устаревшего подтверждения, получение ссылки |
@@ -210,12 +222,20 @@ python -m venv site/.venv
 ```powershell
 python -W error -m unittest -q
 .\site\.venv\Scripts\python.exe site/manage.py test storefront --pattern="case_*.py"
-node --test tests/test_comparison_refresh.cjs
+node --test tests/*.cjs
 ```
 
 После изменения моделей также выполнить makemigrations --check --dry-run. Интерфейс проверять на 360 и 1280 px, при мобильной правке ещё на 320 и 390 px.
 
 Публичный макет запускается через Waitress и Microsoft Dev Tunnel. Инструкция и параметры находятся в [HANDOFF.md](../HANDOFF.md#публикация-макета). Локальная БД site/.local/site.sqlite и публичная site/.local/public-preview/preview.sqlite изолированы. В site/.local/ находятся также секреты, журналы, тестовые сценарии и конфигурация туннеля; они исключены из Git.
+
+Браузерный сценарий `scripts/verify_preview.cjs` проверяет стили, замену и отмену, сохранение гостевой покупки и защиту от доступа из другого браузерного контекста. Он создаёт тестовую покупку, поэтому запускайте его с отдельной тестовой базой. Нужны Chromium или Edge и доступный для Node пакет `puppeteer-core` (проверяемая версия 26.1.0; путь к внешнему каталогу пакетов можно передать через `NODE_PATH`).
+
+```bash
+node scripts/verify_preview.cjs http://127.0.0.1:8090 /path/to/chromium
+```
+
+Для тестового HTTPS через Microsoft Dev Tunnel передайте его URL и установите `PREVIEW_DEV_TUNNEL=1`.
 
 ## 7. Диагностика
 

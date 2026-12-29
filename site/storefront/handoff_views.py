@@ -16,7 +16,9 @@ from agregatorik.stores import StoreError
 from .models import Purchase, PurchaseStoreSearch
 from .services.handoff import SELLERS, recheck
 from .services.quantities import included_basket
-from .views import _fee_key, _fee_signature, _fresh_live_snapshot, _live_fee_choices, owner
+from .services.ownership import owner
+from .services.fees import _fee_key, _fee_signature, _live_fee_choices
+from .services.store_searches import fresh_live_snapshot
 
 
 @never_cache
@@ -27,7 +29,7 @@ def seller_handoff(request, purchase_id, store):
     buyer = owner(request)
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=buyer)
     destination = reverse("seller_handoff", args=[purchase.pk, store])
-    snapshot = _fresh_live_snapshot(buyer, purchase, store)
+    snapshot = fresh_live_snapshot(buyer, purchase, store)
     slots = PurchaseStoreSearch.objects.filter(
         purchase_id=purchase.pk, purchase__owner=buyer, purchase__revision=purchase.revision,
         store=store, status="ready", revision=purchase.revision,

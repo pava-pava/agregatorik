@@ -16,7 +16,7 @@ class PublicCatalogTests(TestCase):
         self.assertEqual(response.status_code, 422)
         urlopen.assert_not_called()
 
-    @patch("storefront.views.search_moscow_addresses", return_value=["Москва, Байкальская улица, 41, корпус 2"])
+    @patch("storefront.search_views.search_moscow_addresses", return_value=["Москва, Байкальская улица, 41, корпус 2"])
     def test_address_search_returns_choices_without_saving_purchase(self, search):
         response = self.client.post("/addresses/search/", {"address": "Байкальская 41"})
         self.assertEqual(response.status_code, 200)
@@ -24,14 +24,14 @@ class PublicCatalogTests(TestCase):
         search.assert_called_once_with("Байкальская 41")
         self.assertFalse(Purchase.objects.exists())
 
-    @patch("storefront.views.search_moscow_streets", return_value=["Москва, Байкальская улица"])
+    @patch("storefront.search_views.search_moscow_streets", return_value=["Москва, Байкальская улица"])
     def test_address_search_returns_streets_before_house_number(self, search):
         response = self.client.post("/addresses/search/", {"address": "Байкал"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"addresses": [], "streets": ["Москва, Байкальская улица"]})
         search.assert_called_once_with("Байкал")
 
-    @patch("storefront.views.search_moscow_houses", return_value=["Москва, Байкальская улица, 41, корпус 2"])
+    @patch("storefront.search_views.search_moscow_houses", return_value=["Москва, Байкальская улица, 41, корпус 2"])
     def test_address_search_returns_houses_on_selected_street(self, search):
         response = self.client.post("/addresses/search/", {"street": "Москва, Байкальская улица", "address": "Москва, Байкальская улица,"})
         self.assertEqual(response.status_code, 200)
@@ -94,7 +94,7 @@ class PublicCatalogTests(TestCase):
             "pack": "", "condition": "", "line": "Развесной товар 1000 г",
         }]})
 
-    @patch("storefront.views.search_public_vkusvill")
+    @patch("storefront.search_views.search_public_vkusvill")
     def test_network_failure_can_be_retried_and_empty_is_success(self, search):
         search.side_effect = [StoreError("HTTP 429"), []]
         self.assertEqual(self.client.post(self.endpoint, {"q": "сахар"}).status_code, 502)
@@ -102,7 +102,7 @@ class PublicCatalogTests(TestCase):
         self.assertEqual(retry.status_code, 200)
         self.assertEqual(retry.json(), {"items": []})
 
-    @patch("storefront.views.search_public_vkusvill")
+    @patch("storefront.search_views.search_public_vkusvill")
     def test_scope_and_revision_are_checked_before_and_after_the_query(self, search):
         self.client.post("/", {"text": "Яйца 10 шт", "address": "Тверская, 13"})
         purchase = Purchase.objects.get()

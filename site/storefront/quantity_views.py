@@ -15,7 +15,8 @@ from .models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSe
 from .services.live_search import search_live_comparison
 from .services.quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, common_quantity_count, extra_key, extra_need, pin_target_key, parse_quantity, quantity_increment, removal_key, replacement_need, step_quantity, undo_target_key
 from .services.store_searches import _decode_basket, _encode_basket
-from .views import _fresh_live_snapshot, owner
+from .services.ownership import owner
+from .services.store_searches import fresh_live_snapshot
 
 
 _STALE = "Список или предложение изменились. Обновите сравнение и повторите правку."
@@ -52,7 +53,7 @@ def _update_common(purchase, lines, position, count, basis, *, live=False):
             store_quantities[_STORES[store]] = store_target
     if live:
         for store in LIVE_STORE_IDS:
-            snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
+            snapshot = fresh_live_snapshot(purchase.owner, purchase, store)
             if snapshot is None:
                 continue
             basket = snapshot.basket
@@ -137,7 +138,7 @@ def _search_selected(line, store, pid, target, address, chosen=None):
 
 
 def _refresh_single_quantity(purchase, line, position, store, request_id, raw_quantity, step, product_id=None, expected_product_id=None):
-    snapshot = _fresh_live_snapshot(purchase.owner, purchase, store)
+    snapshot = fresh_live_snapshot(purchase.owner, purchase, store)
     if not snapshot or str(snapshot.ticket.request_id) != request_id:
         return False
     is_extra = product_id is not None
@@ -315,7 +316,7 @@ def comparison_quantity(request, purchase_id, line_id):
             offers = []
             if live and need.unit == "шт":
                 for store_key in LIVE_STORE_IDS:
-                    snapshot = _fresh_live_snapshot(purchase.owner, purchase, store_key)
+                    snapshot = fresh_live_snapshot(purchase.owner, purchase, store_key)
                     if snapshot:
                         offers.append(snapshot.basket.at(position))
             basis = common_quantity_basis(need, line.quantities, offers)

@@ -168,7 +168,7 @@ class StoreSearchRequestTests(TestCase):
         form = {"store": "5ka", "revision": purchase.revision}
         needs = parse(purchase.text)
         offers = [[Offer(70709, "Молоко 1 л", 1, 12999, 1000, "мл", None)]]
-        with patch("storefront.views.search_guest_pyaterochka",
+        with patch("storefront.live_comparison_views.search_guest_pyaterochka",
                    return_value=(Basket("5ka", needs, offers), "34JW")) as search:
             with override_settings(X5_GUEST_PILOT_OWNER_IDS=frozenset()):
                 self.assertEqual(client.post(url, form).status_code, 409)

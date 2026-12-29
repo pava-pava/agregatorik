@@ -18,7 +18,7 @@ class SellerHandoffTests(TestCase):
             Offer(1, "Молоко 3,2% 1 л", 1, 11500, 1000, "мл", None),
             Offer(2, "Молоко 3,2% 500 мл", 2, 13000, 1000, "мл", None),
         ]
-        with patch("storefront.views.search_live_comparison", return_value=Basket(
+        with patch("storefront.live_comparison_views.search_live_comparison", return_value=Basket(
             "vv", parse(self.purchase.text), [offers],
         )):
             self.client.post(self.base + "live/refresh/", {"store": "vv", "revision": self.revision})

@@ -14,7 +14,8 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from agregatorik.model import split_list
 from .models import Purchase
-from .views import current_purchase, owner, save_catalog_choices, sync_lines
+from .services.ownership import owner
+from .services.purchases import current_purchase, save_catalog_choices, sync_lines
 
 
 _PENDING = "guest_import"

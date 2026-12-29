@@ -119,7 +119,7 @@ Set-Content -LiteralPath .local/miniapp-public-url.txt -Value "https://your-addr
 
 ```powershell
 python -W error -m unittest -q
-node --test tests/test_comparison_refresh.cjs tests/test_miniapp_client.cjs
+node --test tests/*.cjs
 python -m research.report
 ```
 
@@ -151,6 +151,8 @@ python -m venv site/.venv
 ```
 
 Откройте http://127.0.0.1:8090/. Сайт сохраняет список и адрес в отдельной базе `site/.local/site.sqlite` и показывает распознанные строки. Новая покупка сохраняет предыдущую: её можно открыть через раздел «Сохранённые покупки» в том же браузере. Реализованы вход и регистрация, перенос гостевого списка, живое сравнение Ленты и ВкусВилла и подготовка состава для передачи продавцу. Гостевой черновик доступен в исходном браузере до подтверждённого переноса в аккаунт. Настройки предназначены исключительно для локальной разработки.
+
+Полный прогон в WSL из корня проекта — `bash scripts/check.sh`.
 
 Проверка сайта: `.\site\.venv\Scripts\python.exe site/manage.py test storefront --pattern="case_*.py"`.
 

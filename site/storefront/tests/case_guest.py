@@ -3,7 +3,7 @@ from django.test import TestCase, Client
 from agregatorik.model import parse
 from storefront.catalog import CATALOG
 from storefront.models import Purchase, PurchaseConflict, PurchaseOfferChoice
-from storefront.views import sync_lines
+from storefront.services.purchases import sync_lines
 
 
 def post_home(client, address, text, intent=None, follow=False):
@@ -151,7 +151,18 @@ class GuestPurchaseTests(TestCase):
             page = client.get(response['Location'])
             self.assertContains(page, 'Укажите улицу и дом')
             self.assertEqual(page.context['form_text'], text)
+            replay = client.get(response['Location'])
+            self.assertEqual(replay.context['form_text'], 'Хлеб')
         self.assertEqual(client.get('/').context['form_text'], 'Хлеб')
+
+    def test_address_draft_rejects_malformed_purchase_id(self):
+        client = Client()
+        response = client.post('/', {
+            'intent': 'save_address', 'purchase_id': 'invalid',
+            'new_address': '', 'text': 'молоко 1 л',
+        })
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(Purchase.objects.exists())
 
     def test_address_book_rejects_empty_and_duplicate_without_creating_purchase(self):
         client = Client()
@@ -965,7 +976,7 @@ class DemoTests(TestCase):
         need = Need('яблоки', 1000, 'г')
         short = Basket('Лента', [need], [[Offer(901, 'Яблоки тестовые', 1, 20000, 500, 'г', None)]])
         complete = Basket('ВкусВилл', [need], [[Offer(902, 'Яблоки тестовые', 1, 25000, 1000, 'г', None)]])
-        with patch('storefront.views.example', return_value=([need], short, complete)):
+        with patch('storefront.demo_views.example', return_value=([need], short, complete)):
             page = Client().get('/demo/')
 
         self.assertEqual(page.context['basket_reviews'][0]['remaining'], 0)
@@ -1067,7 +1078,7 @@ class DemoTests(TestCase):
         self.assertEqual(Purchase.objects.count(), 0)
 
     def test_demo_substitute_cost_and_savings_use_current_quantity(self):
-        from storefront.views import _apply_demo_offer_choices, _test_substitute, _test_substitute_options
+        from storefront.comparison_presentation import _apply_demo_offer_choices, _test_substitute, _test_substitute_options
         from storefront.demo import example
         needs, lenta, vv = example()
         selected = _test_substitute(needs[0], "test-sub-0", 0, "vv")
@@ -1079,7 +1090,7 @@ class DemoTests(TestCase):
 
     def test_demo_legacy_banana_choice_migrates_without_changing_fee_signature(self):
         from storefront.demo import example
-        from storefront.views import _fee_signature
+        from storefront.services.fees import _fee_signature
         client = Client()
         session = client.session
         session['demo_banana_choice'] = 'banana-b'
@@ -1158,7 +1169,7 @@ class DemoTests(TestCase):
         ]
         left = Basket('Лента', needs, offers)
         right = Basket('ВкусВилл', needs, [[], [], [], []])
-        with patch('storefront.views.example', return_value=(needs, left, right)):
+        with patch('storefront.demo_views.example', return_value=(needs, left, right)):
             page = self.client.get('/demo/')
         rows = {row['id']: row['left'] for row in page.context['rows']}
         self.assertEqual(rows[1]['actual'], '2 л')
@@ -1186,7 +1197,7 @@ class DemoTests(TestCase):
             [Offer(11, 'Молоко', 1, 10000, 1000, 'мл', None)],
             [Offer(12, 'Хлеб', 1, 10000, 1, 'уп', None)],
         ])
-        with patch('storefront.views.example', return_value=(needs, left, right)):
+        with patch('storefront.demo_views.example', return_value=(needs, left, right)):
             page = self.client.get('/demo/')
         rows = {row['id']: row['left'] for row in page.context['rows']}
         self.assertTrue(rows[1]['amount_unknown'])
@@ -1211,7 +1222,7 @@ class DemoTests(TestCase):
             [Offer(11, 'Молоко', 1, 10000, 1000, 'мл', None)],
             [Offer(12, 'Хлеб', 1, 10000, 1, 'уп', None)],
         ])
-        with patch('storefront.views.example', return_value=(needs, left, right)):
+        with patch('storefront.demo_views.example', return_value=(needs, left, right)):
             page = self.client.get('/demo/')
         rows = page.context['rows']
         self.assertEqual(rows[0]['label'], 'молоко · 1 л')
@@ -1230,7 +1241,7 @@ class DemoTests(TestCase):
         left = Basket('Лента', needs, [[Offer(9002, 'Бананы весовые', .75, 15000,
                                                750, 'г', None, weighted=True)]])
         right = Basket('ВкусВилл', needs, [[]])
-        with patch('storefront.views.example', return_value=(needs, left, right)):
+        with patch('storefront.demo_views.example', return_value=(needs, left, right)):
             page = self.client.get('/demo/')
         offer = page.context['rows'][0]['left']
         self.assertIsNone(offer['sale_count'])
@@ -1274,7 +1285,7 @@ class DemoTests(TestCase):
         available = Offer(3, 'Яйца', 1, 12000, 1, 'уп', None)
         left = Basket('Лента', needs, [[unknown], [short], [available]])
         right = Basket('ВкусВилл', needs, [[], [], []], errors={2: 'сбой'})
-        with patch('storefront.views.example', return_value=(needs, left, right)):
+        with patch('storefront.demo_views.example', return_value=(needs, left, right)):
             page = self.client.get('/demo/')
         self.assertContains(page, 'Цена не подтверждена')
         self.assertContains(page, 'Недостаточно товара')
@@ -1290,7 +1301,7 @@ class DemoTests(TestCase):
         failed = Basket('Лента', needs, [[], []], errors={0: 'timeout', 1: 'unavailable'})
         healthy = Basket('ВкусВилл', needs, [[Offer(11, 'Товар 1', 1, 15000, 1, 'уп', None)],
                                                [Offer(12, 'Товар 2', 1, 23000, 1, 'уп', None)]])
-        with patch('storefront.views.example', return_value=(needs, failed, healthy)):
+        with patch('storefront.demo_views.example', return_value=(needs, failed, healthy)):
             page = self.client.get('/demo/')
         self.assertTrue(page.context['lenta']['failed'])
         self.assertIsNone(page.context['lenta']['sum'])
@@ -1309,7 +1320,7 @@ class DemoTests(TestCase):
         needs = [Need('молоко', 1, 'уп'), Need('хлеб', 1, 'уп'), Need('яйца', 1, 'уп')]
         left = Basket('Лента', needs, [[Offer(1, 'Молоко', 1, 12000, 1, 'уп', None)], [], []])
         right = Basket('ВкусВилл', needs, [[], [], []], errors={1: 'HTTP 429'})
-        with patch('storefront.views.example', return_value=(needs, left, right)):
+        with patch('storefront.demo_views.example', return_value=(needs, left, right)):
             page = self.client.get('/demo/')
         self.assertIn('неполная проверка', page.context['vv']['coverage_label'])
         self.assertEqual(page.context['lenta']['sum'], '120 ₽')
@@ -1326,7 +1337,7 @@ class DemoTests(TestCase):
         needs = [Need('молоко', 1, 'уп'), Need('хлеб', 1, 'уп')]
         empty = Basket('Лента', needs, [[], []])
         zero = Basket('ВкусВилл', needs, [[Offer(11, 'Бесплатный тестовый товар', 1, 0, 1, 'уп', None)], []])
-        with patch('storefront.views.example', return_value=(needs, empty, zero)):
+        with patch('storefront.demo_views.example', return_value=(needs, empty, zero)):
             page = self.client.get('/demo/')
         self.assertEqual(page.context['lenta']['sum_label'], 'Товары не найдены')
         self.assertFalse(page.context['lenta']['failed'])
@@ -1568,7 +1579,7 @@ class CommonTotalsTests(TestCase):
         vv = Basket(VV, needs, [[egg_right], [milk_right]])
         post_home(self.client, 'Тверская 13', 'Яйца 10 шт\nмолоко 2 л', 'compare', follow=True)
         purchase = Purchase.objects.get()
-        with patch('storefront.views.for_list', return_value=(needs, lenta, vv)):
+        with patch('storefront.comparison_views.for_list', return_value=(needs, lenta, vv)):
             page = self.client.get(f'/purchases/{purchase.pk}/comparison/')
         short = next(row for row in page.context['rows'] if row['position'] == 1)
         self.assertTrue(short['left']['quantity_issue'])
@@ -1650,17 +1661,18 @@ class ComparisonRefreshTests(TestCase):
         from datetime import datetime, timezone as datetime_timezone
         from unittest.mock import patch
 
-        initial = datetime(2026, 12, 15, 12, 0, 1, tzinfo=datetime_timezone.utc)
-        regenerated = datetime(2026, 12, 15, 12, 7, 8, tzinfo=datetime_timezone.utc)
-        with patch('storefront.views.timezone.now', return_value=initial):
+        initial = datetime.now(datetime_timezone.utc).replace(hour=12, minute=0, second=1, microsecond=0)
+        regenerated = initial.replace(minute=7, second=8)
+        date_label = initial.strftime("%d.%m.%Y")
+        with patch('storefront.comparison_presentation.timezone.now', return_value=initial):
             page = self.client.get(f'/purchases/{self.purchase.pk}/comparison/')
-        self.assertContains(page, 'Тестовое сравнение сформировано 15.12.2026, 15:00:01 (МСК).')
+        self.assertContains(page, f'Тестовое сравнение сформировано {date_label}, 15:00:01 (МСК).')
 
         response = self.client.post(self.url, {'revision': self.purchase.revision})
         self.assertEqual(response.status_code, 302)
-        with patch('storefront.views.timezone.now', return_value=regenerated):
+        with patch('storefront.comparison_presentation.timezone.now', return_value=regenerated):
             refreshed = self.client.get(response['Location'])
-        self.assertContains(refreshed, 'Тестовое сравнение сформировано 15.12.2026, 15:07:08 (МСК).')
+        self.assertContains(refreshed, f'Тестовое сравнение сформировано {date_label}, 15:07:08 (МСК).')
         self.assertNotContains(refreshed, '15:00:01 (МСК)')
 
     def test_static_demo_does_not_claim_a_generation_time(self):
@@ -1694,7 +1706,7 @@ class ComparisonRefreshTests(TestCase):
 
     def test_local_recalculation_programming_error_is_not_converted_to_http_response(self):
         from unittest.mock import patch
-        with patch('storefront.views.for_list', side_effect=ValueError('synthetic local failure')):
+        with patch('storefront.comparison_views.for_list', side_effect=ValueError('synthetic local failure')):
             with self.assertRaisesRegex(ValueError, 'synthetic local failure'):
                 self.client.get(f'/purchases/{self.purchase.pk}/comparison/?refresh_revision={self.purchase.revision}')
         self.purchase.refresh_from_db()
