@@ -9,6 +9,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from itertools import combinations
 from math import ceil
+from django.conf import settings
 from django.core.cache import cache
 from django.core import signing
 from django.db import transaction
@@ -25,7 +26,8 @@ from .catalog import CATEGORIES, catalog_offer, catalog_pack_line, demo_catalog_
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example, for_list, x5_examples
 from .models import AccountOwner, Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .services.live_search import (
-    PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
+    PIN_UNVERIFIED, LentaAddressError, live_product_photo, search_guest_pyaterochka,
+    search_live_comparison, search_public_lenta, search_public_vkusvill, search_store,
 )
 from .services.quantities import DEMO_BASE, common_quantity_basis, common_quantity_count, effective_needs, extra_need, included_basket, pin_target_key, quantity_control, quantity_increment, removal_key, replacement_need, stored_extras
 from .services.store_searches import (
@@ -1244,7 +1246,12 @@ def refresh_live_comparison(request, purchase_id):
     current_owner = owner(request)
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
     store = request.POST.get("store")
-    if store not in LIVE_STORE_IDS or request.POST.get("revision") != str(purchase.revision):
+    if store == "5ka":
+        if not request.user.is_authenticated or current_owner not in settings.X5_GUEST_PILOT_OWNER_IDS:
+            return HttpResponse(status=409)
+    elif store not in LIVE_STORE_IDS:
+        return HttpResponse(status=409)
+    if request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
     destination = f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1"
     try:
@@ -1257,6 +1264,8 @@ def refresh_live_comparison(request, purchase_id):
     if ticket.revision != purchase.revision:
         finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
         return HttpResponse(status=409)
+    if store == "5ka":
+        return _refresh_guest_pyaterochka(purchase, ticket, current_owner)
     try:
         choices = dict(PurchaseOfferChoice.objects.filter(
                 line__purchase=purchase, revision=purchase.revision, store=PurchaseOfferChoice.LIVE_STORES[store],
@@ -1318,6 +1327,30 @@ def refresh_live_comparison(request, purchase_id):
     if not accepted:
         return HttpResponse(status=409)
     return redirect(destination)
+
+
+def _refresh_guest_pyaterochka(purchase, ticket, current_owner):
+    lookup = {"owner_id": current_owner, "purchase_id": purchase.pk, "store": ticket.store}
+    try:
+        needs = effective_needs(purchase.text, purchase.lines.all(), PurchaseOfferChoice.LIVE_STORES["5ka"])
+        basket, sap = search_guest_pyaterochka(needs, purchase.address)
+    except (ValueError, StoreError):
+        accepted = finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
+    else:
+        accepted = finish_store_search(owner_id=current_owner, ticket=ticket, basket=basket)
+    if not accepted:
+        return HttpResponse(status=409)
+    status = read_store_search_status(**lookup)
+    if status is None or status.ticket != ticket:
+        return HttpResponse(status=409)
+    if status.status == "failed":
+        return JsonResponse({"store": "5ka", "status": "failed", "error": status.failure_code}, status=502)
+    snapshot = _fresh_live_snapshot(current_owner, purchase, ticket.store)
+    if snapshot is None or snapshot.ticket != ticket:
+        return HttpResponse(status=409)
+    return JsonResponse({"store": "5ka", "status": "ready", "sap": sap,
+                         "choices": [[asdict(offer) for offer in row] for row in snapshot.basket.choices],
+                         "errors": snapshot.basket.errors})
 
 
 @require_POST

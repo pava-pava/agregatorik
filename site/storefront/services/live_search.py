@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from html import unescape
 from math import isfinite
 import re
+from threading import BoundedSemaphore
 
 from agregatorik.model import AMOUNT, PACK, Basket, Need, catalog_photo_url, parse
 from agregatorik.service import Market
@@ -33,6 +34,7 @@ class LiveStoreSearchResult:
 _PACK_IN_NAME = re.compile(r"\d\s*(?:кг|г|мл|л|шт)\b", re.IGNORECASE)
 _MOSCOW = re.compile(r"\bмосква\b", re.IGNORECASE)
 PIN_UNVERIFIED = "Не удалось подтвердить выбранный товар."
+_X5_GUEST_SLOTS = BoundedSemaphore(2)
 
 
 class LentaAddressError(ValueError):
@@ -237,6 +239,30 @@ def search_store(text: str, store: str, *, address=None, market_factory=None, in
         basket = replace(basket, store=store)
     adapter = getattr(market, "adapters", {}).get(spec.id)
     return LiveStoreSearchResult(tuple(needs), basket, resolved_address, store_id, adapter)
+
+
+def search_guest_pyaterochka(needs, address):
+    """Run one private pilot request in its own short-lived browser context."""
+    try:
+        from camoucat.sync_api import Camoucat
+        from playwright.sync_api import Error as BrowserError
+    except ImportError as exc:
+        raise StoreError("Гостевой транспорт Пятёрочки не установлен") from exc
+    from agregatorik.x5_pilot import CamoufoxGuestClient
+
+    if not _X5_GUEST_SLOTS.acquire(blocking=False):
+        raise StoreError("Гостевой транспорт Пятёрочки занят")
+    try:
+        with Camoucat(headless=False) as browser:
+            page = browser.new_context().new_page()
+            market = Market(pyaterochka_pilot_client=CamoufoxGuestClient(page, BrowserError))
+            basket = market.search_store("5ka", needs, address=address)
+            resolved = market.resolved_stores.get("5ka")
+            return basket, resolved[0] if resolved else None
+    except (BrowserError, OSError) as exc:
+        raise StoreError("Сбой соединения с гостевым транспортом Пятёрочки") from exc
+    finally:
+        _X5_GUEST_SLOTS.release()
 
 
 def search_live_comparison(text, store, address, *, pinned=None, needs=None, alternative_needs=None):

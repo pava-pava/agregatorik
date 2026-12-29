@@ -40,3 +40,7 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
+X5_GUEST_PILOT_OWNER_IDS = frozenset(
+    owner.strip() for owner in os.getenv("AGREGATORIK_X5_GUEST_PILOT_OWNER_IDS", "").split(",")
+    if owner.strip()
+)

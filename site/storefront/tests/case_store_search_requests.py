@@ -1,10 +1,12 @@
 import uuid
+from unittest.mock import patch
 
-from django.test import Client, TestCase
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase, override_settings
 
 from agregatorik.model import Basket, Offer, parse
-from agregatorik.stores import STORES, LIVE_CHOICE_KEYS
-from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
+from agregatorik.stores import STORES, LIVE_CHOICE_KEYS, StoreError
+from storefront.models import AccountOwner, Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from storefront.services.store_searches import (
     begin_store_search,
     finish_store_search,
@@ -155,6 +157,41 @@ class StoreSearchRequestTests(TestCase):
             })
             self.assertEqual(response.status_code, 409)
         self.assertFalse(PurchaseStoreSearch.objects.filter(purchase=purchase).exists())
+
+    def test_guest_x5_pilot_requires_allowlisted_account_and_current_purchase(self):
+        client = Client()
+        user = get_user_model().objects.create_user(username="closed-x5-pilot")
+        current_owner = AccountOwner.objects.create(user=user).owner_id
+        client.force_login(user)
+        purchase = Purchase.objects.create(owner=current_owner, address="Тверская 13", text="молоко 1 л")
+        url = f"/purchases/{purchase.pk}/comparison/live/refresh/"
+        form = {"store": "5ka", "revision": purchase.revision}
+        needs = parse(purchase.text)
+        offers = [[Offer(70709, "Молоко 1 л", 1, 12999, 1000, "мл", None)]]
+        with patch("storefront.views.search_guest_pyaterochka",
+                   return_value=(Basket("5ka", needs, offers), "34JW")) as search:
+            with override_settings(X5_GUEST_PILOT_OWNER_IDS=frozenset()):
+                self.assertEqual(client.post(url, form).status_code, 409)
+            with override_settings(X5_GUEST_PILOT_OWNER_IDS={str(current_owner)}):
+                guest, other_purchase = self.create_purchase()
+                guest_url = f"/purchases/{other_purchase.pk}/comparison/live/refresh/"
+                self.assertEqual(guest.post(guest_url, form).status_code, 409)
+                self.assertEqual(client.post(guest_url, form).status_code, 404)
+                self.assertEqual(client.post(url, {**form, "revision": -1}).status_code, 409)
+                search.assert_not_called()
+                response = client.post(url, form)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["sap"], "34JW")
+                self.assertEqual(response.json()["choices"][0][0]["pid"], 70709)
+                search.assert_called_once_with(needs, "Тверская 13")
+                self.assertEqual(read_store_search(
+                    owner_id=current_owner, purchase_id=purchase.pk, store="5ka"
+                ).basket.at(0).pid, 70709)
+                search.side_effect = StoreError("Сбой соединения с гостевым транспортом")
+                response = client.post(url, form)
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.json(), {"store": "5ka", "status": "failed", "error": "unavailable"})
+        self.assertFalse(STORES["5ka"].live_search)
 
     def test_new_request_for_same_store_supersedes_old_request_and_duplicate_finish_is_noop(self):
         client, purchase = self.create_purchase()
