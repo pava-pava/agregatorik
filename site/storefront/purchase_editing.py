@@ -1,23 +1,21 @@
-import hashlib
 import re
-import secrets
 import uuid
 from dataclasses import dataclass
 
 from django.db import transaction
-from django.db.models import F
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
-from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from agregatorik.model import parse, split_list
 
-from .models import Purchase, PurchaseConflict, PurchaseLine, PurchaseOfferChoice
+from .models import Purchase, PurchaseConflict, PurchaseLine
 from .services.address_book import address_problem, store_address_draft, take_address_draft, update_address_book
 from .services.ownership import owner
-from .services.purchases import current_purchase, save_catalog_choices, sync_lines
+from .services.purchases import (
+    create_purchase, current_purchase, update_purchase_at_revision, update_purchase_line,
+)
 
 
 def load_editor_purchase(request, current_owner):
@@ -79,6 +77,13 @@ def validate_purchase_input(address, text):
     return parse(text), [], "", ""
 
 
+def _posted_revision(request):
+    try:
+        return int(request.POST.get("revision", ""))
+    except (TypeError, ValueError):
+        return None
+
+
 def handle_purchase_conflict(request, current_owner, posted_id, action):
     if not posted_id.isdecimal():
         return HttpResponse(status=404)
@@ -101,27 +106,18 @@ def handle_purchase_conflict(request, current_owner, posted_id, action):
     if address_problem(proposed_address) and not address_problem(purchase.address):
         return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={draft.pk}&invalid_conflict_address=1#conflicts")
 
-    try:
-        expected_revision = int(request.POST.get("revision", ""))
-    except (TypeError, ValueError):
-        expected_revision = None
+    expected_revision = _posted_revision(request)
     changed = 0
     if expected_revision is not None:
         with transaction.atomic():
-            changed = Purchase.objects.filter(
-                pk=purchase.pk, owner=current_owner, revision=expected_revision
-            ).update(address=draft.address, text=draft.text,
-                     revision=F("revision") + 1, updated=timezone.now())
+            changed = update_purchase_at_revision(
+                purchase, current_owner, expected_revision, address=draft.address, text=draft.text,
+                load_choices=lambda: draft.catalog_choices or request.session.pop(
+                    f"site_conflict_catalog_choices_{draft.pk}", [],
+                ),
+            )
             if changed:
-                purchase.address, purchase.text = draft.address, draft.text
-                purchase.revision = expected_revision + 1
-                save_catalog_choices(
-                    draft.catalog_choices or request.session.pop(f"site_conflict_catalog_choices_{draft.pk}", []),
-                    purchase, sync_lines(purchase),
-                )
                 draft.delete()
-            else:
-                purchase.refresh_from_db()
     if changed:
         _, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
         invalid = bool(address_error or line_errors or list_error)
@@ -181,32 +177,21 @@ def save_purchase_editor(request, current_owner, purchase, *, posted_id, action,
     elif Purchase.objects.filter(owner=current_owner).exists():
         target = Purchase.objects.filter(owner=current_owner).first()
 
+    changed = False
     if target is None:
         if posted_id or request.POST.get("revision", ""):
             error = "Не удалось определить сохранённую покупку. Откройте её заново и повторите ввод."
         else:
-            with transaction.atomic():
-                purchase = Purchase.objects.create(owner=current_owner, address=form_address, text=form_text, revision=1)
-                save_catalog_choices(request.POST.getlist("catalog_choice"), purchase, sync_lines(purchase))
+            purchase = create_purchase(
+                current_owner, address=form_address, text=form_text,
+                catalog_choices=request.POST.getlist("catalog_choice"),
+            )
             request.session["site_purchase"] = purchase.pk
-            if action in ("save_address", "select_address"):
-                return redirect("home")
-            needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
-            if address_error or line_errors or list_error:
-                error = address_error or list_error or "Исправьте отмеченные строки списка."
-            if action == "compare" and not error:
-                return redirect_to_purchase_comparison(purchase)
+            changed = True
     else:
         purchase = target
         request.session["site_purchase"] = purchase.pk
-        expected_revision = request.POST.get("revision", "")
-        try:
-            expected_revision = int(expected_revision)
-        except (TypeError, ValueError):
-            expected_revision = None
-        if not posted_id:
-            expected_revision = None
-        changed = 0
+        expected_revision = _posted_revision(request) if posted_id else None
         invalid_address = (expected_revision == purchase.revision
                            and address_problem(form_address)
                            and not address_problem(purchase.address))
@@ -215,27 +200,11 @@ def save_purchase_editor(request, current_owner, purchase, *, posted_id, action,
             error = address_error
             form_catalog_choices = request.POST.getlist("catalog_choice")[:30]
         elif expected_revision is not None:
-            with transaction.atomic():
-                changed = Purchase.objects.filter(
-                    pk=purchase.pk, owner=current_owner, revision=expected_revision
-                ).update(address=form_address, text=form_text, revision=F("revision") + 1,
-                         updated=timezone.now())
-                if changed:
-                    purchase.address = form_address
-                    purchase.text = form_text
-                    purchase.revision = expected_revision + 1
-                    save_catalog_choices(request.POST.getlist("catalog_choice"), purchase, sync_lines(purchase))
-                else:
-                    purchase.refresh_from_db()
-        if changed:
-            if action in ("save_address", "select_address"):
-                return redirect("home")
-            needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
-            if address_error or line_errors or list_error:
-                error = address_error or list_error or "Исправьте отмеченные строки списка."
-            if action == "compare" and not error:
-                return redirect_to_purchase_comparison(purchase)
-        elif not invalid_address:
+            changed = update_purchase_at_revision(
+                purchase, current_owner, expected_revision, address=form_address, text=form_text,
+                load_choices=lambda: request.POST.getlist("catalog_choice"),
+            )
+        if not changed and not invalid_address:
             purchase.refresh_from_db()
             # Persist each conflict independently: concurrent requests with the
             # same Django session cookie can overwrite session snapshots.
@@ -243,6 +212,14 @@ def save_purchase_editor(request, current_owner, purchase, *, posted_id, action,
                 purchase, address=form_address, text=form_text,
                 base_revision=expected_revision, catalog_choices=request.POST.getlist("catalog_choice")[:30],
             )
+    if changed:
+        if action in ("save_address", "select_address"):
+            return redirect("home")
+        needs, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
+        if address_error or line_errors or list_error:
+            error = address_error or list_error or "Исправьте отмеченные строки списка."
+        if action == "compare" and not error:
+            return redirect_to_purchase_comparison(purchase)
     return PurchaseEditorResult(
         purchase, needs, line_errors, error, list_error, address_error, form_catalog_choices,
     )
@@ -299,15 +276,13 @@ def handle_address_book_post(request, current_owner, account, action, address_bo
 
 @require_POST
 def change_line(request, purchase_id, line_id):
-    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
+    current_owner = owner(request)
+    purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
     line = get_object_or_404(PurchaseLine, pk=line_id, purchase=purchase)
     submitted = request.POST.get("line_text", "").strip()
     action = request.POST.get("action", "")
     expected = request.POST.get("snapshot", "")
-    try:
-        expected_revision = int(request.POST.get("revision", ""))
-    except (TypeError, ValueError):
-        expected_revision = None
+    expected_revision = _posted_revision(request)
     error = ""
     if action not in ("save", "delete"):
         error = "Неизвестное действие."
@@ -319,37 +294,13 @@ def change_line(request, purchase_id, line_id):
         except ValueError as exc:
             error = str(exc)
     return_to_comparison = request.POST.get("return_to") == "comparison"
+    if not error:
+        error = update_purchase_line(
+            purchase, line, current_owner, text=submitted, delete=action == "delete",
+            snapshot=expected, revision=expected_revision,
+        )
     if error:
         request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": error}
-    else:
-        with transaction.atomic():
-            rows = list(purchase.lines.all())
-            texts = [submitted if row.pk == line.pk else row.text for row in rows if action != "delete" or row.pk != line.pk]
-            new_text = "\n".join(texts)
-            if len(new_text) > 4000:
-                request.session["line_feedback"] = {"id": str(line.pk), "value": submitted, "error": "Список слишком длинный."}
-            else:
-                updated = False
-                if (expected_revision is not None
-                        and secrets.compare_digest(expected, hashlib.sha256(purchase.text.encode()).hexdigest())):
-                    updated = Purchase.objects.filter(
-                        pk=purchase.pk, owner=owner(request), text=purchase.text,
-                        revision=expected_revision,
-                    ).update(text=new_text, revision=F("revision") + 1, updated=timezone.now()) == 1
-                if not updated:
-                    request.session["line_feedback"] = {"id": str(line.pk), "value": submitted,
-                        "error": "Список или адрес изменился в другой вкладке. Проверьте сохранённое состояние и повторите действие."}
-                else:
-                    if action == "delete":
-                        line.delete()
-                    else:
-                        if line.text != submitted:
-                            line.quantities = {}
-                            PurchaseOfferChoice.objects.filter(line=line).delete()
-                        line.text = submitted
-                        line.save(update_fields=["text", "quantities"])
-                    purchase.refresh_from_db()
-                    sync_lines(purchase, retain_all_choices=True)
     request.session["site_purchase"] = purchase.pk
     if return_to_comparison:
         destination = reverse("purchase_comparison", kwargs={"purchase_id": purchase.pk})

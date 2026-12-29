@@ -14,8 +14,8 @@ from django.views.decorators.http import require_GET, require_POST
 from agregatorik.model import Offer, parse, split_list
 from agregatorik.stores import LIVE_STORE_IDS, STORES, StoreError
 
-from .comparison_presentation import _analog_card
 from .models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
+from .offer_presentation import analog_card
 from .services.live_search import PIN_UNVERIFIED, live_product_photo, search_guest_pyaterochka, search_live_comparison, search_store
 from .services.ownership import owner
 from .services.quantities import effective_needs, extra_need, pin_target_key, removal_key, replacement_need, stored_extras
@@ -220,7 +220,7 @@ def search_live_analog(request, purchase_id):
             continue
         if store == "vv":
             candidate = replace(candidate, stock=None)
-        alternatives.append({**_analog_card(candidate),
+        alternatives.append({**analog_card(candidate),
                              "token": signing.dumps([scope, asdict(candidate)], salt="comparison-analog", compress=True)})
     return render(request, "storefront/_analog_cards.html", {
         "substitute_options": alternatives, "purchase": purchase, "store": store,

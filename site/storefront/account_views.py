@@ -4,18 +4,16 @@ from django.contrib.auth import login, logout
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import F
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
 from agregatorik.model import split_list
 from .models import Purchase
 from .services.ownership import owner
-from .services.purchases import current_purchase, save_catalog_choices, sync_lines
+from .services.purchases import create_purchase, current_purchase, transfer_guest_purchase
 
 
 _PENDING = "guest_import"
@@ -45,9 +43,7 @@ def _guest_snapshot(request):
 
     if purchase is None:
         # Give an unsaved draft a guest-owned identity before the session changes.
-        with transaction.atomic():
-            purchase = Purchase.objects.create(owner=guest_owner, text=text, address=address, revision=1)
-            sync_lines(purchase)
+        purchase = create_purchase(guest_owner, address=address, text=text)
     return {
         "id": purchase.pk, "owner": guest_owner, "revision": purchase.revision,
         "text": text, "address": address,
@@ -149,16 +145,7 @@ def import_guest_purchase(request):
     if request.POST.get("decision") != "add":
         return render(request, "storefront/account_import.html", context, status=400)
 
-    account_owner = owner(request)
-    with transaction.atomic():
-        moved = Purchase.objects.filter(
-            pk=snapshot["id"], owner=snapshot["owner"], revision=snapshot["revision"],
-        ).update(owner=account_owner, text=snapshot["text"], address=snapshot["address"],
-                 revision=F("revision") + 1, updated=timezone.now())
-        purchase = Purchase.objects.filter(pk=snapshot["id"], owner=account_owner).first()
-        if moved:
-            lines = sync_lines(purchase, retain_all_choices=True)
-            save_catalog_choices(snapshot["choices"], purchase, lines)
+    purchase = transfer_guest_purchase(snapshot, owner(request))
 
     if purchase is None:
         return render(request, "storefront/account_import.html", {**context, "error": _STALE}, status=409)

@@ -16,8 +16,9 @@ from agregatorik.model import Basket, parse, rub, split_list
 from agregatorik.stores import LENTA, VV
 
 from .catalog import catalog_offer
-from .comparison_presentation import _test_substitute, _test_substitute_options, render_demo
-from .demo import for_list
+from .comparison_presentation import render_demo
+from .demo_comparison import test_substitute_options
+from .demo import for_list, test_substitute
 from .models import Purchase, PurchaseLine, PurchaseOfferChoice
 from .services.ownership import owner
 from .services.purchases import current_purchase
@@ -116,7 +117,7 @@ def purchase_comparison(request, purchase_id):
                 original = quantities.get(DEMO_BASE)
                 base_need = (replace(needs[pos], amount=original[0], unit=original[1])
                              if original and original[1] == needs[pos].unit else needs[pos])
-                option = _test_substitute(base_need, key, pos, store)
+                option = test_substitute(base_need, key, pos, store)
                 if option:
                     count = common_quantity_count(needs[pos], common_quantity_basis(needs[pos], quantities))
                     original_count = common_quantity_count(base_need, common_quantity_basis(base_need, quantities))
@@ -169,7 +170,7 @@ def purchase_comparison(request, purchase_id):
         for store in ("lenta", "vv"):
             key = choices_by_position.get((pos, store))
             if key and key != "test-bread" and not key.startswith("catalog-"):
-                option = _test_substitute(needs[pos], key, pos, store)
+                option = test_substitute(needs[pos], key, pos, store)
                 alternative_rows[(pos, store)] = {"key": key, "selected": True, **option}
     return render_demo(request, needs, lenta, vv, purchase=purchase,
                        line_ids=line_ids, edit_line=edit_line, line_feedback=feedback,
@@ -227,7 +228,7 @@ def choose_test_offer(request, purchase_id):
         return HttpResponse(status=400)
     if len(needs) != len(lines) or line.text != split_list(purchase.text)[line.position]:
         return HttpResponse(status=400)
-    eligible = {option["key"] for option in _test_substitute_options(
+    eligible = {option["key"] for option in test_substitute_options(
         needs[line.position], line.position, store, line.position == len(lines) - 1
     )}
     if not undo and offer_key not in eligible:

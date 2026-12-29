@@ -10,22 +10,23 @@ from django.views.decorators.http import require_GET, require_POST
 
 from agregatorik.stores import STORES
 
-from .comparison_presentation import (
-    _demo_baskets, _demo_common_count, _demo_fee_choices, _demo_offer_choices,
-    _demo_quantities, _demo_weight_need, _test_substitute_options, render_demo,
+from .comparison_presentation import render_demo
+from .demo_comparison import (
+    demo_baskets, demo_common_count, load_demo_offer_choices,
+    demo_quantities, demo_weight_need, test_substitute_options,
 )
 from .demo import DEMO_BANANA_CHOICES, DEMO_OFFER_METADATA, example
-from .services.fees import _fee_signature
+from .services.fees import demo_fee_signature
 from .services.quantities import quantity_increment
 
 
 @require_GET
 def demo(request):
     needs, lenta, vv = example()
-    choices = _demo_offer_choices(request, needs)
+    choices = load_demo_offer_choices(request, needs)
     base_needs = needs
     original_lenta = lenta
-    needs, baskets = _demo_baskets(request, needs, lenta, vv, choices)
+    needs, baskets = demo_baskets(request, needs, lenta, vv, choices)
     failed = set(request.session.get("demo_failed_stores", []))
     if request.GET.get("failure") in STORES:
         failed.add(request.GET["failure"])
@@ -66,7 +67,7 @@ def choose_demo_banana(request):
         return HttpResponse("Выберите один из предложенных вариантов.", status=400)
     request.session["demo_banana_choice"] = choice_key
     needs, _, _ = example()
-    choices = _demo_offer_choices(request, needs)
+    choices = load_demo_offer_choices(request, needs)
     banana_pos = next(i for i, need in enumerate(needs) if need.query.casefold() == "бананы")
     choices["vv"][str(banana_pos)] = choice_key
     request.session["demo_offer_choices"] = choices
@@ -82,17 +83,17 @@ def choose_demo_test_offer(request):
     if store not in STORES or not position.isdecimal() or int(position) >= len(needs):
         return HttpResponse(status=400)
     pos = int(position)
-    eligible = {option["key"] for option in _test_substitute_options(needs[pos], pos, store, pos == len(needs) - 1)}
+    eligible = {option["key"] for option in test_substitute_options(needs[pos], pos, store, pos == len(needs) - 1)}
     if not undo and offer_key not in eligible:
         return HttpResponse(status=400)
-    choices = _demo_offer_choices(request, needs)
-    current_signature = _fee_signature("Демонстрационный адрес", ";".join(need.label() for need in needs), _demo_fee_choices(choices, store, needs, _demo_quantities(request)))
+    choices = load_demo_offer_choices(request, needs)
+    current_signature = demo_fee_signature(needs, store, choices, demo_quantities(request))
     if request.POST.get("signature") != current_signature:
         return HttpResponse("Состав тестовой корзины изменился. Откройте её заново.", status=409)
-    quantities = _demo_quantities(request)
+    quantities = demo_quantities(request)
     override = quantities.get(store, {}).get(position)
     if override is not None and override != 0:
-        _, before = _demo_baskets(request, needs, lenta, vv, choices)
+        _, before = demo_baskets(request, needs, lenta, vv, choices)
         previous = before[store].at(pos)
     else:
         previous = None
@@ -102,7 +103,7 @@ def choose_demo_test_offer(request):
         choices[store][position] = offer_key
     if previous is not None:
         quantities[store].pop(position, None)
-        _, after = _demo_baskets(request, needs, lenta, vv, choices)
+        _, after = demo_baskets(request, needs, lenta, vv, choices)
         candidate = after[store].at(pos)
         if candidate and candidate.amount and previous.unit == candidate.unit:
             if candidate.weighted:
@@ -127,12 +128,12 @@ def change_demo_quantity(request):
     if scope not in (*STORES, "all") or not position.isdecimal() or int(position) >= len(base):
         return HttpResponse(status=400)
     i = int(position)
-    quantities = _demo_quantities(request)
-    _, baskets = _demo_baskets(request, base, lenta, vv, _demo_offer_choices(request, base))
-    weighted = _demo_weight_need(base[i])
+    quantities = demo_quantities(request)
+    _, baskets = demo_baskets(request, base, lenta, vv, load_demo_offer_choices(request, base))
+    weighted = demo_weight_need(base[i])
     increment = 100 if weighted else 1
     if scope == "all":
-        count = quantities.get("all", {}).get(position, _demo_common_count(lenta, i))
+        count = quantities.get("all", {}).get(position, demo_common_count(lenta, i))
     else:
         offer = baskets[scope].at(i)
         if offer is None and position not in quantities.get(scope, {}):

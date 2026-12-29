@@ -17,7 +17,7 @@ from .models import Purchase, PurchaseStoreSearch
 from .services.handoff import SELLERS, recheck
 from .services.quantities import included_basket
 from .services.ownership import owner
-from .services.fees import _fee_key, _fee_signature, _live_fee_choices
+from .services.fees import _fee_key, live_fee_signature
 from .services.store_searches import fresh_live_snapshot
 
 
@@ -39,7 +39,7 @@ def seller_handoff(request, purchase_id, store):
     fee_key = _fee_key(purchase, store, True)
     session_key = fee_key + ":handoff"
     fee_info = request.session.get(fee_key, {})
-    signature = _fee_signature(purchase.address, purchase.text, _live_fee_choices(snapshot))
+    signature = live_fee_signature(purchase, snapshot)
     has_fees = fee_info.get("signature") == signature
     fees = fee_info["fees"] if has_fees else [None, None, None]
     fee_version = fee_info.get("version") if has_fees else None

@@ -1,8 +1,12 @@
+import hashlib
 import re
+import secrets
 from difflib import SequenceMatcher
 from itertools import combinations
 
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import F, Q
+from django.utils import timezone
 
 from agregatorik.model import parse, split_list
 
@@ -142,3 +146,73 @@ def save_catalog_choices(values, purchase, lines):
             line=line, store=store,
             defaults={"offer_key": key, "revision": purchase.revision},
         )
+
+
+def sync_lines_and_save_catalog_choices(purchase, values, *, retain_all_choices=False):
+    """Save choices against the rows synchronized within the caller's transaction."""
+    lines = sync_lines(purchase, retain_all_choices=retain_all_choices)
+    save_catalog_choices(values, purchase, lines)
+
+
+def create_purchase(owner_id, *, address, text, catalog_choices=()):
+    with transaction.atomic():
+        purchase = Purchase.objects.create(owner=owner_id, address=address, text=text, revision=1)
+        sync_lines_and_save_catalog_choices(purchase, catalog_choices)
+    return purchase
+
+
+def transfer_guest_purchase(snapshot, account_owner):
+    with transaction.atomic():
+        moved = Purchase.objects.filter(
+            pk=snapshot["id"], owner=snapshot["owner"], revision=snapshot["revision"],
+        ).update(owner=account_owner, text=snapshot["text"], address=snapshot["address"],
+                 revision=F("revision") + 1, updated=timezone.now())
+        purchase = Purchase.objects.filter(pk=snapshot["id"], owner=account_owner).first()
+        if moved:
+            sync_lines_and_save_catalog_choices(purchase, snapshot["choices"], retain_all_choices=True)
+    return purchase
+
+
+def update_purchase_at_revision(purchase, owner_id, revision, *, address, text, load_choices):
+    """Update the list and choices together, reading choices only after claiming the revision."""
+    with transaction.atomic():
+        changed = Purchase.objects.filter(pk=purchase.pk, owner=owner_id, revision=revision).update(
+            address=address, text=text, revision=F("revision") + 1, updated=timezone.now(),
+        )
+        if not changed:
+            purchase.refresh_from_db()
+            return False
+        purchase.address, purchase.text = address, text
+        purchase.revision = revision + 1
+        sync_lines_and_save_catalog_choices(purchase, load_choices())
+        return True
+
+
+def update_purchase_line(purchase, line, owner_id, *, text, delete, snapshot, revision):
+    """Update the list and its rows together. Return a message if the edit is rejected."""
+    with transaction.atomic():
+        rows = list(purchase.lines.all())
+        texts = [text if row.pk == line.pk else row.text for row in rows if not delete or row.pk != line.pk]
+        new_text = "\n".join(texts)
+        if len(new_text) > 4000:
+            return "Список слишком длинный."
+
+        updated = False
+        if revision is not None and secrets.compare_digest(snapshot, hashlib.sha256(purchase.text.encode()).hexdigest()):
+            updated = Purchase.objects.filter(
+                pk=purchase.pk, owner=owner_id, text=purchase.text, revision=revision,
+            ).update(text=new_text, revision=F("revision") + 1, updated=timezone.now()) == 1
+        if not updated:
+            return "Список или адрес изменился в другой вкладке. Проверьте сохранённое состояние и повторите действие."
+
+        if delete:
+            line.delete()
+        else:
+            if line.text != text:
+                line.quantities = {}
+                PurchaseOfferChoice.objects.filter(line=line).delete()
+            line.text = text
+            line.save(update_fields=["text", "quantities"])
+        purchase.refresh_from_db()
+        sync_lines(purchase, retain_all_choices=True)
+    return ""

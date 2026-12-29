@@ -88,3 +88,21 @@ def x5_examples(needs):
             rows.append([offer])
         baskets[key] = Basket(STORES[key].label, needs, rows)
     return baskets
+
+
+def test_substitute(need, key, position, store):
+    if key == "test-bread":
+        return {"name": "Вымышленное тестовое предложение «Хлеб»", "cost": 26000, "packaging": "1 уп"}
+    if key in ("banana-a", "banana-b") and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г":
+        option = DEMO_BANANA_CHOICES[key]
+        return {"name": option["name"], "cost": option["cost"], "packaging": option["packaging"]}
+    if key not in tuple(f"test-sub-{i}" for i in range(6)):
+        return None
+    if key in ("test-sub-0", "test-sub-1") and need.query.casefold() == "бананы" and need.amount == 1000 and need.unit == "г" and store == "vv":
+        return test_substitute(need, ("banana-a", "banana-b")[int(key[-1])], position, store)
+    from agregatorik.model import size
+    pack = size(need.amount, need.unit)
+    index = int(key.removeprefix("test-sub-"))
+    suffix = chr(ord("А") + index)
+    price = (18000 + position * 7000) + (0, 4000, 7500, 10000, 12500, 15000)[index]
+    return {"name": f"{need.query.capitalize()} · вариант {suffix}", "cost": price, "packaging": pack}
