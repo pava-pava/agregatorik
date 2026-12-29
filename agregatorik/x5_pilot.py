@@ -1,4 +1,4 @@
-"""Local, single-operator Camoufox pilot for the Pyaterochka catalog."""
+"""Local Camoufox pilot for the Pyaterochka delivery catalog."""
 
 import argparse
 import re
@@ -75,8 +75,15 @@ class CamoufoxPilotClient(PyaterochkaClient):
         self.page = page
         self.browser_error = browser_error
 
+    def _selected_address(self, requested):
+        return _address_button(self.page, requested)
+
+    def _check_session(self):
+        if not self.page.locator(_ACCOUNT_LINK).count():
+            raise StoreError("X5 не подтвердила вход после обновления страницы")
+
     def resolve_delivery(self, requested):
-        # 5ka.ru already resolves the operator's selected address in the browser.
+        # 5ka.ru resolves the selected address in the browser.
         store_endpoint = API + "/orders/v1/orders/stores/"
         try:
             with self.page.expect_response(
@@ -86,9 +93,8 @@ class CamoufoxPilotClient(PyaterochkaClient):
             ) as lookup:
                 self.page.reload(wait_until="domcontentloaded", timeout=15000)
             response = lookup.value
-            _address_button(self.page, requested).wait_for(state="visible", timeout=10000)
-            if not self.page.locator(_ACCOUNT_LINK).count():
-                raise StoreError("X5 не подтвердила вход после обновления страницы")
+            self._selected_address(requested).wait_for(state="visible", timeout=10000)
+            self._check_session()
             if not response.ok:
                 raise StoreError(f"HTTP {response.status} при определении магазина доставки")
             mime = response.header_value("content-type") or ""
@@ -104,8 +110,93 @@ class CamoufoxPilotClient(PyaterochkaClient):
         return _sap(store.get("sap_code")), requested
 
 
+def _guest_address_pattern(address):
+    street, house, corp, building = _address_parts(address)
+    street = re.sub(r"^(?:улица|ул\.?)\s+|\s+(?:улица|ул\.?)$", "", street, flags=re.I)
+    label = (rf"(?:Москва,\s*)?(?:(?:улица|ул\.?)\s+)?{re.escape(street)}"
+             rf"(?:\s+(?:улица|ул\.?))?[,]?\s+{re.escape(house)}")
+    if corp:
+        label += rf"\s*,?\s*(?:корпус|корп\.?|к\.?)\s*{re.escape(corp)}"
+    if building:
+        label += rf"\s*,?\s*(?:строение|стр\.?|с\.?)\s*{re.escape(building)}"
+    return re.compile(rf"^{label}(?:\s*,?\s*Москва)?$", re.I)
+
+
+class CamoufoxGuestClient(CamoufoxPilotClient):
+    """Resolve and search delivery in a fresh guest browser context."""
+
+    def _selected_address(self, requested):
+        return self.page.get_by_role("button", name=_guest_address_pattern(requested)).first
+
+    def _check_session(self):
+        if self.page.locator(_ACCOUNT_LINK).count():
+            raise StoreError("В гостевом профиле обнаружен вход X5")
+
+    def resolve_delivery(self, requested):
+        try:
+            response = self.page.goto(WEB, wait_until="domcontentloaded", timeout=30000)
+            if response is None or not response.ok:
+                status = response.status if response else "неизвестен"
+                raise StoreError(f"Пятёрочка не открылась в гостевом профиле (HTTP {status})")
+            self._check_session()
+            if not self._selected_address(requested).is_visible():
+                self._choose_address(requested)
+                self._selected_address(requested).wait_for(state="visible", timeout=12000)
+        except self.browser_error:
+            raise StoreError("Пятёрочка не подтвердила адрес в гостевом профиле Camoufox") from None
+        return super().resolve_delivery(requested)
+
+    def _choose_address(self, requested):
+        page = self.page
+        selector = page.get_by_role("button", name=re.compile(r"уточните адрес|выберите адрес", re.I)).first
+        field = page.get_by_placeholder("Введите ваш адрес", exact=True).first
+        street, house, corp, building = _address_parts(requested)
+        street = re.sub(r"^(?:улица|ул\.?)\s+|\s+(?:улица|ул\.?)$", "", street, flags=re.I)
+        query = _format_address((street, house, corp, building))
+        for attempt in range(3):
+            if not field.is_visible():
+                selector.click(timeout=12000)
+            try:
+                field.wait_for(state="visible", timeout=5000)
+                field.fill("", timeout=3000)
+                field.press_sequentially(query, delay=65, timeout=15000)
+                if field.is_visible():
+                    break
+            except self.browser_error:
+                if field.is_visible() or attempt == 2:
+                    raise
+        pattern = _guest_address_pattern(requested).pattern
+        page.wait_for_function(
+            """pattern => document.body.innerText.split('\\n').some(
+                line => new RegExp(pattern, 'i').test(line.trim()))""",
+            arg=pattern,
+            timeout=8500,
+        )
+        confirm = page.locator("button:visible").filter(has_text=re.compile(r"^Доставить сюда$")).first
+        confirm.wait_for(state="visible", timeout=7000)
+        if not confirm.is_enabled():
+            selected = page.evaluate(
+                """pattern => {
+                    const match = new RegExp(pattern, 'i');
+                    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                    for (let node; (node = walker.nextNode());) {
+                        const element = node.parentElement;
+                        if (element.getClientRects().length && match.test(node.textContent.trim())) {
+                            element.click();
+                            return true;
+                        }
+                    }
+                    return false;
+                }""", pattern
+            )
+            if not selected:
+                raise StoreError("Пятёрочка не предложила точный адрес доставки")
+        confirm.click(timeout=6500)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--guest", action="store_true", help="Выбрать адрес без входа в X5")
     parser.add_argument("--address", required=True, help="Адрес доставки в Москве")
     parser.add_argument("query", help="Список покупок в обычном формате Agregatorik")
     args = parser.parse_args()
@@ -125,14 +216,18 @@ def main():
     try:
         with Camoucat(headless=False) as browser:
             page = browser.new_context().new_page()
-            home = page.goto(WEB, wait_until="domcontentloaded", timeout=30000)
-            if home is None or not home.ok:
-                raise StoreError("Не открылась страница Пятёрочки для входа")
-            print(f"Войдите вручную в X5 и выберите адрес «{address}».", flush=True)
-            page.locator(_ACCOUNT_LINK).first.wait_for(state="attached", timeout=600000)
-            _address_button(page, address).wait_for(state="visible", timeout=600000)
-            print("Вход и выбранный адрес подтверждены. Выполняю поиск Agregatorik.", flush=True)
-            client = CamoufoxPilotClient(page, BrowserError)
+            if args.guest:
+                print("Выбираю адрес и выполняю гостевой поиск Agregatorik.", flush=True)
+                client = CamoufoxGuestClient(page, BrowserError)
+            else:
+                home = page.goto(WEB, wait_until="domcontentloaded", timeout=30000)
+                if home is None or not home.ok:
+                    raise StoreError("Не открылась страница Пятёрочки для входа")
+                print(f"Войдите вручную в X5 и выберите адрес «{address}».", flush=True)
+                page.locator(_ACCOUNT_LINK).first.wait_for(state="attached", timeout=600000)
+                _address_button(page, address).wait_for(state="visible", timeout=600000)
+                print("Вход и выбранный адрес подтверждены. Выполняю поиск Agregatorik.", flush=True)
+                client = CamoufoxPilotClient(page, BrowserError)
             market = Market(pyaterochka_pilot_client=client)
             basket = market.search_store("5ka", needs, address=address)
             if "5ka" in market.resolved_stores:

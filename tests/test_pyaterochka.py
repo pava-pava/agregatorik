@@ -18,7 +18,7 @@ from agregatorik.model import Basket, parse
 from agregatorik.pyaterochka import PyaterochkaCatalogAdapter, PyaterochkaClient, normalize_offer
 from agregatorik.service import Market
 from agregatorik.stores import STORES, StoreError
-from agregatorik.x5_pilot import CamoufoxCatalogOpener, CamoufoxPilotClient
+from agregatorik.x5_pilot import CamoufoxCatalogOpener, CamoufoxGuestClient, CamoufoxPilotClient
 
 
 ADDRESS = "Москва, Тверская улица, 13"
@@ -340,3 +340,24 @@ class PyaterochkaTests(TestCase):
         page.locator.return_value.count.return_value = 0
         with self.assertRaisesRegex(StoreError, "не подтвердила вход"):
             client.resolve_delivery(ADDRESS)
+
+    def test_guest_client_resolves_only_in_guest_context(self):
+        page = MagicMock()
+        response = page.expect_response.return_value.__enter__.return_value.value
+        response.header_value.return_value = "application/json"
+        response.json.return_value = {"sap_code": "34JW", "has_delivery": True}
+        page.locator.return_value.count.return_value = 0
+        client = CamoufoxGuestClient(page, RuntimeError)
+        with patch.object(client, "_choose_address") as choose:
+            page.get_by_role.return_value.first.is_visible.return_value = False
+            self.assertEqual(client.resolve_delivery(ADDRESS), ("34JW", ADDRESS))
+            choose.assert_called_once_with(ADDRESS)
+            self.assertEqual(page.get_by_role.return_value.first.wait_for.call_count, 2)
+            page.locator.return_value.count.return_value = 1
+            with self.assertRaisesRegex(StoreError, "обнаружен вход X5"):
+                client.resolve_delivery(ADDRESS)
+            choose.assert_called_once_with(ADDRESS)
+        address_label = page.get_by_role.call_args.kwargs["name"]
+        self.assertIsNotNone(address_label.fullmatch("Тверская улица, 13"))
+        self.assertIsNone(address_label.fullmatch("Тверская улица, 130"))
+        self.assertIsNone(address_label.fullmatch("Тверская улица, 13, корпус 2"))
