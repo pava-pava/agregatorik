@@ -14,10 +14,9 @@ from .models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .offer_presentation import analog_card
 from .services.live_purchase_search import (
     apply_live_offer_choice, refresh_saved_live_basket, saved_live_product_photo, search_saved_live_analogs,
+    saved_live_analog_target,
 )
-from .services.live_search import PIN_UNVERIFIED
 from .services.ownership import owner
-from .services.store_searches import fresh_live_snapshot
 
 
 @require_POST
@@ -68,22 +67,16 @@ def search_live_analog(request, purchase_id):
     store = request.POST.get("store", "")
     if store not in LIVE_STORE_IDS or not STORES[store].substitutes or request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
-    snapshot = fresh_live_snapshot(purchase.owner, purchase, store)
-    lines = list(purchase.lines.all())
-    line_ids = [str(line.pk) for line in lines]
     line_id = request.POST.get("line_id", "")
-    if not snapshot or str(snapshot.ticket.request_id) != request.POST.get("request_id") or line_id not in line_ids:
+    target = saved_live_analog_target(purchase, store, request.POST.get("request_id"), line_id)
+    if target is None:
         return HttpResponse(status=409)
-    index = line_ids.index(line_id)
-    if snapshot.basket.picks.get(index, 0) is None or (
-        index in snapshot.basket.errors and snapshot.basket.errors[index] != PIN_UNVERIFIED
-    ):
-        return HttpResponse(status=409)
+    snapshot, index, line = target
     query = " ".join(request.POST.get("q", "").split()).casefold()
     if not query or len(query) > 70:
         return HttpResponse(status=400)
     candidates = search_saved_live_analogs(
-        purchase, store, query, snapshot.basket.needs[index], lines[index].quantities,
+        purchase, store, query, snapshot.basket.needs[index], line.quantities,
     )
     if candidates is None:
         return HttpResponse(status=502)

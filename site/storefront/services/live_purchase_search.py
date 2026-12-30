@@ -126,6 +126,20 @@ def _refresh_guest_pyaterochka(purchase, ticket, current_owner):
                          "errors": snapshot.basket.errors})
 
 
+def saved_live_analog_target(purchase, store, request_id, line_id):
+    snapshot = fresh_live_snapshot(purchase.owner, purchase, store)
+    lines = list(purchase.lines.all())
+    line_ids = [str(line.pk) for line in lines]
+    if not snapshot or str(snapshot.ticket.request_id) != request_id or line_id not in line_ids:
+        return None
+    index = line_ids.index(line_id)
+    if snapshot.basket.picks.get(index, 0) is None or (
+        index in snapshot.basket.errors and snapshot.basket.errors[index] != PIN_UNVERIFIED
+    ):
+        return None
+    return snapshot, index, lines[index]
+
+
 def search_saved_live_analogs(purchase, store, query, saved_need, quantities):
     address = purchase.address
     spec = STORES[store]
