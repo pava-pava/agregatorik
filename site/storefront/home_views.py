@@ -69,10 +69,6 @@ def home(request):
         form_text = request.POST.get("text", "")[:4000]
         if action in ("select_address", "save_address"):
             form_address = current_address
-            form_text = request.POST.get("text", "")[:4000]
-        elif action == "set_primary":
-            form_address = request.POST.get("address", "")[:200]
-            form_text = request.POST.get("text", "")[:4000]
         elif action == "" and form_address == "" and primary_address and not address_problem(primary_address):
             # An explicitly empty ordinary editor uses the selected default address.
             form_address = primary_address

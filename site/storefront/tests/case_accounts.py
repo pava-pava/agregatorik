@@ -28,6 +28,17 @@ class IssuedAccountTests(TestCase):
         })
         return Purchase.objects.get(owner=self.client.session["site_owner"]), result["Location"].split("?", 1)[0]
 
+    def test_rejected_address_deletion_preserves_account_address_book(self):
+        self.client.force_login(self.user)
+        foreign_purchase = Purchase.objects.create(owner="11111111-1111-4111-8111-111111111111")
+        for purchase_id in ("invalid", foreign_purchase.pk, foreign_purchase.pk + 1):
+            with self.subTest(purchase_id=purchase_id):
+                response = self.client.post("/", {"delete_address": "Арбат, 15", "purchase_id": purchase_id})
+                self.assertEqual(response.status_code, 404)
+                self.account.refresh_from_db()
+                self.assertEqual(self.account.addresses, [{"address": "Арбат, 15", "label": "Работа"}])
+                self.assertEqual(self.account.primary_address, "Арбат, 15")
+
     def test_import_moves_current_list_once_and_restores_it_in_a_second_session(self):
         purchase, url = self.guest_purchase()
         old_guest_cookie = self.client.session.session_key

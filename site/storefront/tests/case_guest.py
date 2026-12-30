@@ -164,6 +164,21 @@ class GuestPurchaseTests(TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertFalse(Purchase.objects.exists())
 
+    def test_rejected_address_deletion_preserves_guest_address_book(self):
+        client = Client()
+        addresses = [{'address': 'Мира, 1', 'label': 'Дом'}]
+        session = client.session
+        session['site_addresses'] = addresses
+        session['site_primary_address'] = 'Мира, 1'
+        session.save()
+        foreign_purchase = Purchase.objects.create(owner='11111111-1111-4111-8111-111111111111')
+        for purchase_id in ('invalid', foreign_purchase.pk, foreign_purchase.pk + 1):
+            with self.subTest(purchase_id=purchase_id):
+                response = client.post('/', {'delete_address': 'Мира, 1', 'purchase_id': purchase_id})
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(client.session['site_addresses'], addresses)
+                self.assertEqual(client.session['site_primary_address'], 'Мира, 1')
+
     def test_address_book_rejects_empty_and_duplicate_without_creating_purchase(self):
         client = Client()
         client.post('/', {'intent': 'save_address', 'new_address': '', 'label': 'Дом', 'address': '', 'text': 'молоко 1 л'})

@@ -205,7 +205,6 @@ def save_purchase_editor(request, current_owner, purchase, *, posted_id, action,
                 load_choices=lambda: request.POST.getlist("catalog_choice"),
             )
         if not changed and not invalid_address:
-            purchase.refresh_from_db()
             # Persist each conflict independently: concurrent requests with the
             # same Django session cookie can overwrite session snapshots.
             return create_purchase_conflict(
@@ -251,15 +250,19 @@ def handle_address_book_post(request, current_owner, account, action, address_bo
         return None
 
     form = request.POST
+    purchase_id = form.get("purchase_id", "")
+    if purchase_id:
+        if not re.fullmatch("[0-9]{1,18}", purchase_id):
+            return HttpResponse(status=404)
+        if not Purchase.objects.filter(pk=int(purchase_id), owner=current_owner).exists():
+            return HttpResponse(status=404)
+
     text = form.get("text", "")[:4000]
     address_book, primary_address, address, error = update_address_book(
         request, account, action, address_book, primary_address,
     )
     keep_draft = bool(error) or action in ("set_primary", "rename_address", "delete_address")
-    purchase_id = form.get("purchase_id", "")
     if keep_draft and purchase_id:
-        if not re.fullmatch("[0-9]{1,18}", purchase_id):
-            return HttpResponse(status=404)
         draft_id = store_address_draft(
             current_owner, purchase_id, form, address=address, text=text, error=error,
         )
