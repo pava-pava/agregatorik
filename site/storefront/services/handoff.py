@@ -218,6 +218,21 @@ def _sale_limit_issue(seller, basket, articles, issue):
     return issue
 
 
+def _recheck_result(address, rows, basket, fees, issue):
+    # Fees were checked for the original composition. A price change can change the tariff.
+    fees_current = not any(row["changed"] or row["issue"] for row in rows)
+    return {
+        "address": address,
+        "rows": rows,
+        "issue": issue,
+        "subtotal": rub(basket.subtotal) if any(row["price"] for row in rows) else "",
+        "fees": [rub(value) if fees_current and value is not None else "" for value in fees],
+        "total": rub(basket.total) if fees_current and not issue and basket.total is not None else "",
+        "stock_unknown": any(item.stock is None for item in basket.selected),
+        "offers": [asdict(item) for item in basket.selected] if not issue else [],
+    }
+
+
 def recheck(purchase, source, fees):
     """Reprice the exact chosen articles. A different pack needs a new choice."""
     seller = SELLERS[source.store]
@@ -246,15 +261,4 @@ def recheck(purchase, source, fees):
     _apply_rechecked_prices(rows, source, basket)
     issue = basket.issue or next((row["issue"] for row in rows if row["issue"]), "")
     issue = _sale_limit_issue(seller, basket, articles, issue)
-    # Fees were checked for the original composition. A price change can change the tariff.
-    fees_current = not any(row["changed"] or row["issue"] for row in rows)
-    return {
-        "address": address,
-        "rows": rows,
-        "issue": issue,
-        "subtotal": rub(basket.subtotal) if any(row["price"] for row in rows) else "",
-        "fees": [rub(value) if fees_current and value is not None else "" for value in fees],
-        "total": rub(basket.total) if fees_current and not issue and basket.total is not None else "",
-        "stock_unknown": any(item.stock is None for item in basket.selected),
-        "offers": [asdict(item) for item in basket.selected] if not issue else [],
-    }
+    return _recheck_result(address, rows, basket, fees, issue)
