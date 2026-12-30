@@ -1,14 +1,17 @@
 import re
+import uuid
 from dataclasses import asdict, dataclass, replace
 
-from agregatorik.model import parse, split_list
+from django.core import signing
+
+from agregatorik.model import Offer, parse, split_list
 from agregatorik.stores import STORES, StoreError
 
 from ..models import Purchase, PurchaseOfferChoice
 from .live_search import PIN_UNVERIFIED, search_guest_pyaterochka, search_live_comparison, search_store
 from .quantities import effective_needs, extra_need, pin_target_key, removal_key, replacement_need, stored_extras
 from .store_searches import (
-    StaleStoreSearch, begin_store_search, finish_store_search, fresh_live_snapshot, read_store_search_status,
+    StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search, fresh_live_snapshot, read_store_search_status,
 )
 
 
@@ -146,3 +149,25 @@ def search_saved_live_analogs(purchase, store, query, saved_need, quantities):
     if result.errors:
         return None
     return result.choices[0]
+
+
+def apply_live_offer_choice(purchase, current_owner, store, form):
+    searched = None
+    try:
+        request_id = uuid.UUID(form.get("request_id", ""))
+        line_id = uuid.UUID(form.get("line_id", ""))
+        if token := form.get("searched_offer"):
+            scope, data = signing.loads(token, salt="comparison-analog", max_age=900)
+            if scope != [purchase.pk, store, str(request_id), str(line_id)]:
+                return "wrong_scope", None
+            searched = Offer(**data)
+            product_id = searched.pid
+        else:
+            product_id = None if form.get("action") == "undo" else int(form.get("offer_key", ""))
+    except (ValueError, signing.BadSignature, TypeError):
+        return "invalid", None
+    if not choose_store_offer(owner_id=current_owner, purchase_id=purchase.pk, revision=purchase.revision,
+                              store=store, request_id=request_id, line_id=line_id, product_id=product_id, searched=searched,
+                              add=form.get("action") == "add"):
+        return "stale", None
+    return "selected", line_id

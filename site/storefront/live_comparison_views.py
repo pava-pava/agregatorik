@@ -1,4 +1,3 @@
-import uuid
 from dataclasses import asdict, replace
 
 from django.conf import settings
@@ -10,15 +9,14 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from agregatorik.model import Offer
 from agregatorik.stores import LIVE_STORE_IDS, STORES
 
 from .models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .offer_presentation import analog_card
-from .services.live_purchase_search import refresh_saved_live_basket, search_saved_live_analogs
+from .services.live_purchase_search import apply_live_offer_choice, refresh_saved_live_basket, search_saved_live_analogs
 from .services.live_search import PIN_UNVERIFIED, live_product_photo
 from .services.ownership import owner
-from .services.store_searches import choose_store_offer, fresh_live_snapshot
+from .services.store_searches import fresh_live_snapshot
 
 
 @require_POST
@@ -52,23 +50,12 @@ def choose_live_offer(request, purchase_id):
     store = request.POST.get("store")
     if store not in LIVE_STORE_IDS or request.POST.get("revision") != str(purchase.revision):
         return HttpResponse(status=409)
-    searched = None
-    try:
-        request_id = uuid.UUID(request.POST.get("request_id", ""))
-        line_id = uuid.UUID(request.POST.get("line_id", ""))
-        if token := request.POST.get("searched_offer"):
-            scope, data = signing.loads(token, salt="comparison-analog", max_age=900)
-            if scope != [purchase.pk, store, str(request_id), str(line_id)]:
-                return HttpResponse(status=409)
-            searched = Offer(**data)
-            product_id = searched.pid
-        else:
-            product_id = None if request.POST.get("action") == "undo" else int(request.POST.get("offer_key", ""))
-    except (ValueError, signing.BadSignature, TypeError):
+    status, line_id = apply_live_offer_choice(purchase, current_owner, store, request.POST)
+    if status == "invalid":
         return HttpResponse(status=400)
-    if not choose_store_offer(owner_id=current_owner, purchase_id=purchase.pk, revision=purchase.revision,
-                              store=store, request_id=request_id, line_id=line_id, product_id=product_id, searched=searched,
-                              add=request.POST.get("action") == "add"):
+    if status == "wrong_scope":
+        return HttpResponse(status=409)
+    if status == "stale":
         return HttpResponse("Выдача изменилась. Обновите предложения.", status=409)
     return redirect(f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1#product-{line_id}")
 
