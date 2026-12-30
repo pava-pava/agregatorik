@@ -19,12 +19,27 @@ HTTP-маршруты собраны в `site/siteconfig/urls.py`. В табли
 |---|---|---|
 | Главная и сохранение покупки | `home_views.py`, `home_presentation.py`, `purchase_editing.py` | `services/ownership.py`, `services/purchases.py` |
 | Конфликты и адресная книга | `purchase_conflicts.py`, `purchase_address_drafts.py`, `purchase_editor_forms.py` | `PurchaseConflict` в `models.py`, адреса и кэш черновиков в `services/address_book.py` |
-| Сохранённое и демонстрационное сравнение | `comparison_views.py`, `saved_comparison.py`, `demo_views.py`, `comparison_presentation.py` | Модули подготовки строк, корзин, итогов, тарифов и обратной связи |
+| Сохранённое и демонстрационное сравнение | `comparison_views.py`, `saved_comparison.py`, `demo_views.py`, `comparison_presentation.py` | `demo.py`, `demo_comparison.py` и модули подготовки контекста ниже |
 | Живой поиск, выбор, аналоги и фото | `live_comparison_views.py`, `offer_presentation.py` | `services/live_purchase_search.py`, `services/store_searches.py`, `services/basket_snapshot.py`, `services/store_offer_choices.py` |
 | Количество и тарифы | `quantity_views.py`, `fee_views.py` | `services/purchase_quantities.py`, `services/quantities.py`, `services/fees.py` |
 | Передача состава | `handoff_views.py` | `services/handoff.py` проверяет актуальность, сверяет состав, подтверждает передачу и сохраняет ссылку |
 | Вход и перенос гостевой покупки | `account_views.py` | `services/ownership.py`, `services/purchases.py` |
+| Подсказки адреса и каталоги | `search_views.py` | `services/live_search.py` и `agregatorik/stores.py` |
 | Проверка доступности | `health_views.py` | Маршрут `/healthz` |
+
+### Контекст сравнения
+
+- `comparison_presentation.py` собирает итоговый контекст для шаблона.
+- `comparison_rows.py` готовит строки и варианты замен. `basket_presentation.py` собирает состав и обзоры корзин.
+- `comparison_totals.py` считает итоги по сетям и сумму по общим позициям. `comparison_fee_presentation.py` готовит тарифы, кешбэк и подписи тарифов для демо.
+- `comparison_feedback.py` определяет фокус, ошибки редактирования и сообщения после изменения количества.
+
+### Снимки живой выдачи
+
+- `services/store_searches.py` открывает и завершает поиск, читает состояние и проверяет актуальность записи.
+- `services/basket_snapshot.py` кодирует и восстанавливает снимок корзины.
+- `services/live_purchase_search.py` получает выдачу сети, включая закрытый пилот Пятёрочки, координирует выбор, поиск аналогов и загрузку фото. `offer_presentation.py` готовит карточки и подписывает токены аналогов.
+- `services/store_offer_choices.py` применяет выбор, добавляет товар и восстанавливает исходное предложение. `services/purchase_quantities.py` обновляет количество и сохраняет затронутые снимки через общую проверку актуальности.
 
 ## Сохранение и актуальность
 
@@ -45,6 +60,6 @@ HTTP-маршруты собраны в `site/siteconfig/urls.py`. В табли
 
 ## Проверки
 
-Запускайте `bash scripts/check.sh` из корня репозитория в WSL. Скрипт выполняет общий unittest, проверку миграций Django, тесты сценариев `case_*.py`, тесты JavaScript и `git diff --check`.
+Запускайте `bash scripts/check.sh` из корня репозитория в WSL. Этот же скрипт запускает `.github/workflows/check.yml` при push и pull request. Скрипт выполняет общий unittest, проверку миграций Django, тесты сценариев `case_*.py`, тесты JavaScript и `git diff --check`.
 
 Для проверки отдельных сценариев смотрите `site/storefront/tests/case_guest.py` и `case_accounts.py` для покупки и адресной книги, `case_store_search_requests.py` и `case_live_substitutes.py` для живой выдачи, `case_seller_handoff.py` для передачи. Остальные проверки по типу правки перечислены в [[PLAN#Проверка каждой задачи|PLAN]].
