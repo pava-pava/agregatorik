@@ -133,6 +133,44 @@ def confirm_handoff(session, store, source, handoff, review_id):
     return ""
 
 
+def _recheck_article(client, seller, store_id, articles, need, chosen):
+    current = None
+    issue = "Позиция не подобрана."
+    if chosen:
+        if chosen.pid not in articles:
+            try:
+                articles[chosen.pid] = (
+                    client.details(chosen.pid, store_id) if seller == LENTA
+                    else client.call("vkusvill_product_details", id=chosen.pid)
+                )
+            except (StoreError, KeyError, TypeError, ValueError):
+                articles[chosen.pid] = {}
+        raw = articles[chosen.pid]
+        issue = "Не удалось подтвердить выбранный товар, его цену или количество."
+        try:
+            if isinstance(raw, dict) and type(raw.get("id")) is int and raw["id"] == chosen.pid:
+                if seller == VV and raw["price"].get("currency") != "RUB":
+                    raise ValueError("unexpected currency")
+                if seller == VV:
+                    raw = {**raw, "available_quantity": None}
+                target = extra_need(need, chosen) if chosen.unit != need.unit else need
+                current = offer(seller, target, raw)
+        except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+            current = None
+        if current and (current.count, current.amount, current.unit, current.weighted) != (
+            chosen.count, chosen.amount, chosen.unit, chosen.weighted
+        ):
+            current = None
+            issue = "Фасовка или единица продажи изменилась. Выберите товар заново."
+        if current and chosen.stock is not None and current.count > chosen.stock:
+            issue = "Недостаточно товара для выбранного количества."
+            current = replace(current, cost=None)
+        if current and seller == VV and chosen.promotion and not current.promotion:
+            issue = "Условия прежней скидки не подтверждены."
+            current = replace(current, cost=None)
+    return current, issue
+
+
 def recheck(purchase, source, fees):
     """Reprice the exact chosen articles. A different pack needs a new choice."""
     seller = SELLERS[source.store]
@@ -140,6 +178,7 @@ def recheck(purchase, source, fees):
     address = purchase.address.strip()
     if not address:
         raise StoreError("Сохраните адрес списка.")
+    store_id = None
     if seller == LENTA:
         lookup = address if "москва" in address.casefold() else f"Москва, {address}"
         store_id, address = client.resolve(lookup)
@@ -151,40 +190,7 @@ def recheck(purchase, source, fees):
     choices = []
     for index, need in enumerate(source.needs):
         chosen = source.at(index)
-        current = None
-        issue = "Позиция не подобрана."
-        if chosen:
-            if chosen.pid not in articles:
-                try:
-                    articles[chosen.pid] = (
-                        client.details(chosen.pid, store_id) if seller == LENTA
-                        else client.call("vkusvill_product_details", id=chosen.pid)
-                    )
-                except (StoreError, KeyError, TypeError, ValueError):
-                    articles[chosen.pid] = {}
-            raw = articles[chosen.pid]
-            issue = "Не удалось подтвердить выбранный товар, его цену или количество."
-            try:
-                if isinstance(raw, dict) and type(raw.get("id")) is int and raw["id"] == chosen.pid:
-                    if seller == VV and raw["price"].get("currency") != "RUB":
-                        raise ValueError("unexpected currency")
-                    if seller == VV:
-                        raw = {**raw, "available_quantity": None}
-                    target = extra_need(need, chosen) if chosen.unit != need.unit else need
-                    current = offer(seller, target, raw)
-            except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
-                current = None
-            if current and (current.count, current.amount, current.unit, current.weighted) != (
-                chosen.count, chosen.amount, chosen.unit, chosen.weighted
-            ):
-                current = None
-                issue = "Фасовка или единица продажи изменилась. Выберите товар заново."
-            if current and chosen.stock is not None and current.count > chosen.stock:
-                issue = "Недостаточно товара для выбранного количества."
-                current = replace(current, cost=None)
-            if current and seller == VV and chosen.promotion and not current.promotion:
-                issue = "Условия прежней скидки не подтверждены."
-                current = replace(current, cost=None)
+        current, issue = _recheck_article(client, seller, store_id, articles, need, chosen)
 
         choices.append([current] if current else [])
         amount = ""
