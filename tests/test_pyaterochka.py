@@ -347,6 +347,7 @@ class PyaterochkaTests(TestCase):
         response.header_value.return_value = "application/json"
         response.json.return_value = {"sap_code": "34JW", "has_delivery": True}
         page.locator.return_value.count.return_value = 0
+        page.get_by_text.return_value.first.is_visible.return_value = False
         client = CamoufoxGuestClient(page, RuntimeError)
         with patch.object(client, "_choose_address") as choose:
             page.get_by_role.return_value.first.is_visible.return_value = False
@@ -361,3 +362,38 @@ class PyaterochkaTests(TestCase):
         self.assertIsNotNone(address_label.fullmatch("Тверская улица, 13"))
         self.assertIsNone(address_label.fullmatch("Тверская улица, 130"))
         self.assertIsNone(address_label.fullmatch("Тверская улица, 13, корпус 2"))
+
+    def test_guest_client_reports_verification_instead_of_address_error(self):
+        for prompt_visibility in ([True], [False, True]):
+            with self.subTest(prompt_visibility=prompt_visibility):
+                page = MagicMock()
+                page.goto.return_value.status = 200
+                page.locator.return_value.count.return_value = 0
+                page.get_by_role.return_value.first.is_visible.return_value = False
+                verification = Mock()
+                verification.first.is_visible.side_effect = prompt_visibility
+                block = Mock()
+                block.first.is_visible.return_value = False
+                page.get_by_text.side_effect = lambda text, *, exact=False: verification if exact else block
+                client = CamoufoxGuestClient(page, RuntimeError)
+                with patch.object(client, "_choose_address", side_effect=RuntimeError) as choose:
+                    with self.assertRaisesRegex(StoreError, "Пятёрочка запросила проверку браузера"):
+                        client.resolve_delivery(ADDRESS)
+                    self.assertEqual(choose.call_count, len(prompt_visibility) - 1)
+                page.expect_response.assert_not_called()
+
+    def test_guest_client_reports_access_block_after_successful_navigation(self):
+        page = MagicMock()
+        page.goto.return_value.status = 200
+        page.locator.return_value.count.return_value = 0
+        page.get_by_role.return_value.first.is_visible.return_value = False
+        verification = Mock()
+        verification.first.is_visible.return_value = False
+        block = Mock()
+        block.first.is_visible.side_effect = [False, True]
+        page.get_by_text.side_effect = lambda text, *, exact=False: verification if exact else block
+        client = CamoufoxGuestClient(page, RuntimeError)
+        with patch.object(client, "_choose_address", side_effect=RuntimeError):
+            with self.assertRaisesRegex(StoreError, "Пятёрочка ограничила доступ к гостевой странице"):
+                client.resolve_delivery(ADDRESS)
+        page.expect_response.assert_not_called()

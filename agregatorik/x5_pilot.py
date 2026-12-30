@@ -2,6 +2,7 @@
 
 import argparse
 import re
+from contextlib import suppress
 from email.message import Message
 from io import BytesIO
 from urllib.error import HTTPError
@@ -128,7 +129,20 @@ class CamoufoxGuestClient(CamoufoxPilotClient):
     def _selected_address(self, requested):
         return self.page.get_by_role("button", name=_guest_address_pattern(requested)).first
 
+    def _check_page_access(self):
+        prompt = self.page.get_by_text(
+            "Пожалуйста, пройдите проверку, чтобы получить доступ к сайту.", exact=True
+        ).first
+        if prompt.is_visible():
+            raise StoreError("Пятёрочка запросила проверку браузера")
+        denied = self.page.get_by_text(
+            re.compile(r"проблемы со связью|проверьте настройки интернета и vpn|access denied", re.I)
+        ).first
+        if denied.is_visible():
+            raise StoreError("Пятёрочка ограничила доступ к гостевой странице")
+
     def _check_session(self):
+        self._check_page_access()
         if self.page.locator(_ACCOUNT_LINK).count():
             raise StoreError("В гостевом профиле обнаружен вход X5")
 
@@ -143,6 +157,8 @@ class CamoufoxGuestClient(CamoufoxPilotClient):
                 self._choose_address(requested)
                 self._selected_address(requested).wait_for(state="visible", timeout=12000)
         except self.browser_error:
+            with suppress(self.browser_error):
+                self._check_page_access()
             raise StoreError("Пятёрочка не подтвердила адрес в гостевом профиле Camoufox") from None
         return super().resolve_delivery(requested)
 
