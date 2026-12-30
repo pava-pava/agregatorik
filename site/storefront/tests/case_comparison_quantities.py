@@ -927,7 +927,7 @@ class ComparisonQuantityTests(TestCase):
         self.assertContains(preview, "Упаковок: 2")
         self.assertContains(preview, "Подтвердить состав")
 
-    @patch("storefront.handoff_views.Market")
+    @patch("storefront.services.handoff.Market")
     @patch("storefront.services.handoff.Client")
     def test_seller_receives_new_pack_count(self, retailer, market):
         self.refresh("vv")

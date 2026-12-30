@@ -26,7 +26,7 @@ class SellerHandoffTests(TestCase):
         self.details.return_value = {
             "id": 2, "name": offers[1].name, "price": {"current": 70, "currency": "RUB"}, "unit": "шт",
         }
-        self.share = self.enterContext(patch("storefront.handoff_views.Market")).return_value.share
+        self.share = self.enterContext(patch("storefront.services.handoff.Market")).return_value.share
         self.share.return_value = "https://vkusvill.ru/shared-preview/"
         self.choose(2)
 

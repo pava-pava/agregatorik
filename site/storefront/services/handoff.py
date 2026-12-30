@@ -6,7 +6,8 @@ from decimal import Decimal
 from django.db.models import F, QuerySet
 from django.utils import timezone
 
-from agregatorik.model import Basket, offer, rub, size
+from agregatorik.model import Basket, Offer, offer, rub, size
+from agregatorik.service import Market
 from agregatorik.stores import Client, LENTA, VV, STORES, StoreError
 from ..models import PurchaseStoreSearch
 from .fees import _fee_key, live_fee_signature
@@ -93,6 +94,32 @@ def review_handoff(session, purchase, source, handoff):
     checked = {**pending, **data, "status": "reviewed", "created": timezone.now().timestamp()}
     if not slots.filter(handoff=pending).update(handoff=checked):
         return "Состав изменился во время проверки. Вернитесь к сравнению."
+    return ""
+
+
+def confirm_handoff(session, store, source, handoff, review_id):
+    """Claim the review before requesting a seller link and save it for this session."""
+    state, current, now = handoff.state, handoff.current, handoff.now
+    slots, fees, session_key = handoff.slots, handoff.fees, handoff.session_key
+    if not current or review_id != state["id"]:
+        return "Подтверждение устарело. Проверьте состав заново."
+    if state["status"] in ("sending", "sent", "failed"):
+        return ""
+    if state["status"] != "reviewed" or state["issue"] or not state["offers"]:
+        return "Состав пока нельзя передать."
+
+    sending = {**state, "status": "sending", "started": now}
+    if not slots.filter(handoff=state).update(handoff=sending):
+        return ""
+    selected = [Offer(**item) for item in state["offers"]]
+    basket = Basket(SELLERS[store], source.needs, [[item] for item in selected], fees=fees)
+    try:
+        link = Market().share(basket)
+    except (StoreError, AttributeError, KeyError, TypeError, ValueError):
+        slots.filter(handoff=sending).update(handoff={**sending, "status": "failed"})
+    else:
+        if slots.filter(handoff=sending).update(handoff={**sending, "status": "sent"}):
+            session[session_key] = {"id": state["id"], "link": link}
     return ""
 
 
