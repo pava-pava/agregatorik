@@ -1,10 +1,11 @@
+import re
 from dataclasses import asdict, dataclass, replace
 
-from agregatorik.model import split_list
-from agregatorik.stores import StoreError
+from agregatorik.model import parse, split_list
+from agregatorik.stores import STORES, StoreError
 
 from ..models import Purchase, PurchaseOfferChoice
-from .live_search import PIN_UNVERIFIED, search_guest_pyaterochka, search_live_comparison
+from .live_search import PIN_UNVERIFIED, search_guest_pyaterochka, search_live_comparison, search_store
 from .quantities import effective_needs, extra_need, pin_target_key, removal_key, replacement_need, stored_extras
 from .store_searches import (
     StaleStoreSearch, begin_store_search, finish_store_search, fresh_live_snapshot, read_store_search_status,
@@ -119,3 +120,29 @@ def _refresh_guest_pyaterochka(purchase, ticket, current_owner):
     return StoreRefreshResult(accepted=True, pilot_payload={"store": "5ka", "status": "ready", "sap": sap,
                          "choices": [[asdict(offer) for offer in row] for row in snapshot.basket.choices],
                          "errors": snapshot.basket.errors})
+
+
+def search_saved_live_analogs(purchase, store, query, saved_need, quantities):
+    address = purchase.address
+    spec = STORES[store]
+    if spec.address_catalog and not re.search(r"\bмосква\b", address, re.I):
+        address = f"Москва, {address}"
+    need = replacement_need(saved_need, quantities, store)
+    need = replace(need, query=query)
+    try:
+        seller = spec.label
+        lookup = {"address": address if spec.address_catalog else None, "include_images": spec.photos}
+        result = search_store(purchase.text, seller, needs=[need], **lookup).basket
+        if not result.errors and not result.choices[0]:
+            try:
+                parsed = parse(query)
+            except ValueError:
+                parsed = []
+            fallback = parsed[0] if len(parsed) == 1 else replace(need, amount=1, unit="уп")
+            if fallback != need:
+                result = search_store(purchase.text, seller, needs=[fallback], **lookup).basket
+    except (StoreError, ValueError):
+        return None
+    if result.errors:
+        return None
+    return result.choices[0]

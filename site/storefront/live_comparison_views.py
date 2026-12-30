@@ -1,4 +1,3 @@
-import re
 import uuid
 from dataclasses import asdict, replace
 
@@ -11,15 +10,14 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from agregatorik.model import Offer, parse
-from agregatorik.stores import LIVE_STORE_IDS, STORES, StoreError
+from agregatorik.model import Offer
+from agregatorik.stores import LIVE_STORE_IDS, STORES
 
 from .models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .offer_presentation import analog_card
-from .services.live_purchase_search import refresh_saved_live_basket
-from .services.live_search import PIN_UNVERIFIED, live_product_photo, search_store
+from .services.live_purchase_search import refresh_saved_live_basket, search_saved_live_analogs
+from .services.live_search import PIN_UNVERIFIED, live_product_photo
 from .services.ownership import owner
-from .services.quantities import replacement_need
 from .services.store_searches import choose_store_offer, fresh_live_snapshot
 
 
@@ -96,27 +94,10 @@ def search_live_analog(request, purchase_id):
     query = " ".join(request.POST.get("q", "").split()).casefold()
     if not query or len(query) > 70:
         return HttpResponse(status=400)
-    address = purchase.address
-    spec = STORES[store]
-    if spec.address_catalog and not re.search(r"\bмосква\b", address, re.I):
-        address = f"Москва, {address}"
-    need = replacement_need(snapshot.basket.needs[index], lines[index].quantities, store)
-    need = replace(need, query=query)
-    try:
-        seller = spec.label
-        lookup = {"address": address if spec.address_catalog else None, "include_images": spec.photos}
-        result = search_store(purchase.text, seller, needs=[need], **lookup).basket
-        if not result.errors and not result.choices[0]:
-            try:
-                parsed = parse(query)
-            except ValueError:
-                parsed = []
-            fallback = parsed[0] if len(parsed) == 1 else replace(need, amount=1, unit="уп")
-            if fallback != need:
-                result = search_store(purchase.text, seller, needs=[fallback], **lookup).basket
-    except (StoreError, ValueError):
-        return HttpResponse(status=502)
-    if result.errors:
+    candidates = search_saved_live_analogs(
+        purchase, store, query, snapshot.basket.needs[index], lines[index].quantities,
+    )
+    if candidates is None:
         return HttpResponse(status=502)
     if not PurchaseStoreSearch.objects.filter(
         purchase__owner=purchase.owner, purchase__revision=purchase.revision,
@@ -126,7 +107,7 @@ def search_live_analog(request, purchase_id):
     scope = [purchase.pk, store, str(snapshot.ticket.request_id), line_id]
     alternatives = []
     selected_ids = {item.pid for item in snapshot.basket.all_at(index)}
-    for candidate in result.choices[0]:
+    for candidate in candidates:
         if candidate.pid in selected_ids:
             continue
         if store == "vv":
