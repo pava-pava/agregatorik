@@ -1,3 +1,4 @@
+import uuid
 from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
@@ -68,6 +69,31 @@ def load_handoff_context(session, purchase, buyer, store):
         snapshot=snapshot, slots=slots, slot=slot, session_key=session_key,
         fees=fees, fee_version=fee_version, state=state, now=now, current=current, busy=busy,
     )
+
+
+def review_handoff(session, purchase, source, handoff):
+    """Return a conflict message if the review cannot be started or saved."""
+    busy, now = handoff.busy, handoff.now
+    fees, fee_version = handoff.fees, handoff.fee_version
+    slots, state, session_key = handoff.slots, handoff.state, handoff.session_key
+    if busy:
+        return "Проверка или передача уже выполняется. Обновите страницу через несколько секунд."
+    pending = {
+        "id": uuid.uuid4().hex, "status": "checking", "created": now, "started": now,
+        "fees_at_check": fees, "fee_version": fee_version,
+    }
+    claim = slots.filter(handoff=state) if state else slots.filter(handoff__isnull=True)
+    if not claim.update(handoff=pending):
+        return "Состав изменился. Вернитесь к сравнению и повторите проверку."
+    session.pop(session_key, None)
+    try:
+        data = recheck(purchase, source, fees)
+    except (StoreError, AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+        data = {"issue": "Сеть не подтвердила состав. Повторите проверку.", "rows": []}
+    checked = {**pending, **data, "status": "reviewed", "created": timezone.now().timestamp()}
+    if not slots.filter(handoff=pending).update(handoff=checked):
+        return "Состав изменился во время проверки. Вернитесь к сравнению."
+    return ""
 
 
 def recheck(purchase, source, fees):

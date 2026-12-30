@@ -1,9 +1,6 @@
-import uuid
-
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -11,7 +8,7 @@ from agregatorik.model import Basket, Offer
 from agregatorik.service import Market
 from agregatorik.stores import StoreError
 from .models import Purchase
-from .services.handoff import SELLERS, load_handoff_context, recheck
+from .services.handoff import SELLERS, load_handoff_context, review_handoff
 from .services.quantities import included_basket
 from .services.ownership import owner
 
@@ -26,7 +23,7 @@ def seller_handoff(request, purchase_id, store):
     destination = reverse("seller_handoff", args=[purchase.pk, store])
     handoff = load_handoff_context(request.session, purchase, buyer, store)
     snapshot, slots, slot = handoff.snapshot, handoff.slots, handoff.slot
-    session_key, fees, fee_version = handoff.session_key, handoff.fees, handoff.fee_version
+    session_key, fees = handoff.session_key, handoff.fees
     state, now, current, busy = handoff.state, handoff.now, handoff.current, handoff.busy
 
     def page(message="", status=200):
@@ -46,23 +43,9 @@ def seller_handoff(request, purchase_id, store):
     if not source.needs:
         return page("В этой корзине нет товаров для передачи.", 409)
     if request.POST.get("action") == "review":
-        if busy:
-            return page("Проверка или передача уже выполняется. Обновите страницу через несколько секунд.", 409)
-        pending = {
-            "id": uuid.uuid4().hex, "status": "checking", "created": now, "started": now,
-            "fees_at_check": fees, "fee_version": fee_version,
-        }
-        claim = slots.filter(handoff=state) if state else slots.filter(handoff__isnull=True)
-        if not claim.update(handoff=pending):
-            return page("Состав изменился. Вернитесь к сравнению и повторите проверку.", 409)
-        request.session.pop(session_key, None)
-        try:
-            data = recheck(purchase, source, fees)
-        except (StoreError, AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
-            data = {"issue": "Сеть не подтвердила состав. Повторите проверку.", "rows": []}
-        checked = {**pending, **data, "status": "reviewed", "created": timezone.now().timestamp()}
-        if not slots.filter(handoff=pending).update(handoff=checked):
-            return page("Состав изменился во время проверки. Вернитесь к сравнению.", 409)
+        error = review_handoff(request.session, purchase, source, handoff)
+        if error:
+            return page(error, 409)
         return redirect(destination)
     if request.POST.get("action") != "confirm":
         return page("Неизвестное действие.", 400)
