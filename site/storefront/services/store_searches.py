@@ -8,13 +8,14 @@ from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
 import uuid
 
-from agregatorik.model import Basket, Need, Offer, parse, split_list
+from agregatorik.model import Basket, Offer, parse, split_list
 from agregatorik.stores import STORES, LIVE_CHOICE_KEYS, StoreError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
 from storefront.models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
+from .basket_snapshot import decode_basket, encode_basket, search_error_code
 from .live_search import PIN_UNVERIFIED, search_live_comparison
 from .quantities import effective_needs, extra_key, extra_need, offer_matches_need, pin_target_key, replacement_need, undo_target_key
 
@@ -106,60 +107,6 @@ def begin_store_search(*, owner_id, purchase_id, store, first_only=False) -> Sto
     return StoreSearchTicket(purchase.pk, purchase.revision, store, request_id)
 
 
-def _error_code(message) -> str:
-    text = str(message).casefold()
-    if text == PIN_UNVERIFIED.casefold():
-        return "pinned_unverified"
-    if "429" in text:
-        return "rate_limited"
-    if text.startswith("http "):
-        return "http_error"
-    if "соедин" in text or "тайм-аут" in text or "timeout" in text or "сбой" in text:
-        return "unavailable"
-    return "search_error"
-
-
-_ERROR_MESSAGES = {
-    "pinned_unverified": PIN_UNVERIFIED,
-    "rate_limited": "Сервис ограничил частоту запросов.",
-    "http_error": "Сервис вернул ошибку.",
-    "unavailable": "Не удалось связаться с сервисом.",
-    "search_error": "Не удалось проверить эту позицию.",
-}
-_OFFER_FIELDS = {
-    "pid", "name", "count", "cost", "amount", "unit", "stock",
-    "weighted", "ean", "promotion", "promo_unit_cost",
-}
-_OFFER_REQUIRED_FIELDS = _OFFER_FIELDS - {"promo_unit_cost"}
-_OFFER_FIELDS |= {"available", "stock_limit", "max_qty_per_order", "sale_step", "min_sale_qty",
-                  "initial_sale_qty", "regular_unit_cost", "promo_min_qty"}
-
-
-def _encode_basket(basket: Basket, base_needs=None) -> dict:
-    choices = []
-    for row in basket.choices:
-        if not isinstance(row, (list, tuple)) or any(not isinstance(offer, Offer) for offer in row):
-            raise ValueError("корзина содержит некорректный результат")
-        choices.append([asdict(offer) for offer in row])
-    errors = {}
-    for index, message in basket.errors.items():
-        if type(index) is not int or index < 0 or index >= len(choices):
-            raise ValueError("корзина содержит некорректный индекс ошибки")
-        errors[str(index)] = _error_code(message)
-    quantities = {str(i): [need.amount, need.unit] for i, need in enumerate(basket.needs)
-                  if base_needs is not None and need != base_needs[i]}
-    payload = {"choices": choices, "errors": errors}
-    if quantities:
-        payload["quantities"] = quantities
-    if basket.picks:
-        payload["picks"] = {str(index): value for index, value in basket.picks.items()}
-    if basket.extras:
-        payload["extras"] = {str(index): [asdict(item) for item in items] for index, items in basket.extras.items() if items}
-    if basket.originals:
-        payload["originals"] = {str(index): pid for index, pid in basket.originals.items()}
-    return payload
-
-
 def _is_full_failure(basket: Basket) -> bool:
     """Market reports a total network refusal as errors for every empty row."""
     size = len(basket.needs)
@@ -169,94 +116,20 @@ def _is_full_failure(basket: Basket) -> bool:
         and all(not row for row in basket.choices)
         and not any(item.cost is not None for item in basket.selected)
         and set(basket.errors) == set(range(size))
-        and all(_error_code(message) != "pinned_unverified" for message in basket.errors.values())
+        and all(search_error_code(message) != "pinned_unverified" for message in basket.errors.values())
     )
 
 
-def _decode_basket(store: str, needs: list[Need], payload) -> Basket | None:
-    if not isinstance(payload, dict) or set(payload) - {"choices", "errors", "picks", "quantities", "extras", "originals"}:
-        return None
-    choices_payload = payload.get("choices")
-    errors_payload = payload.get("errors")
-    if not isinstance(choices_payload, list) or len(choices_payload) != len(needs):
-        return None
-    if not isinstance(errors_payload, dict):
-        return None
-    choices = []
-    for row in choices_payload:
-        if not isinstance(row, list):
-            return None
-        decoded_row = []
-        for item in row:
-            if not isinstance(item, dict) or not _OFFER_REQUIRED_FIELDS <= set(item) <= _OFFER_FIELDS | {"image"}:
-                return None
-            try:
-                offer = Offer(**item)
-            except (TypeError, ValueError):
-                return None
-            if offer.promotion and offer.promo_unit_cost is None:
-                return None
-            decoded_row.append(offer)
-        choices.append(decoded_row)
-    errors = {}
-    for raw_index, code in errors_payload.items():
-        if not isinstance(raw_index, str) or not raw_index.isdecimal() or code not in _ERROR_MESSAGES:
-            return None
-        index = int(raw_index)
-        if str(index) != raw_index or index >= len(needs):
-            return None
-        errors[index] = _ERROR_MESSAGES[code]
-    picks = {}
-    picks_payload = payload.get("picks", {})
-    if not isinstance(picks_payload, dict):
-        return None
-    for position, index in picks_payload.items():
-        if not position.isascii() or not position.isdecimal() or len(position) > 2:
-            return None
-        position = int(position)
-        if position >= len(choices) or index is not None and (type(index) is not int or not 0 < index < len(choices[position])):
-            return None
-        picks[position] = index
-    quantities = payload.get("quantities", {})
-    if not isinstance(quantities, dict):
-        return None
-    effective = list(needs)
-    for position, quantity in quantities.items():
-        if (not position.isascii() or not position.isdecimal() or len(position) > 2
-                or int(position) >= len(effective) or not isinstance(quantity, list) or len(quantity) != 2):
-            return None
-        amount, unit = quantity
-        if type(amount) is not int or not 1 <= amount <= 100000 or unit not in ("г", "мл", "шт", "уп"):
-            return None
-        effective[int(position)] = replace(effective[int(position)], amount=amount, unit=unit)
-    extras = {}
-    extras_payload = payload.get("extras", {})
-    if not isinstance(extras_payload, dict):
-        return None
-    for raw_index, items in extras_payload.items():
-        if not isinstance(raw_index, str) or not raw_index.isascii() or not raw_index.isdecimal() or len(raw_index) > 2:
-            return None
-        index = int(raw_index)
-        if index >= len(choices) or not isinstance(items, list):
-            return None
-        if any(not isinstance(item, dict) or not _OFFER_REQUIRED_FIELDS <= set(item) <= _OFFER_FIELDS | {"image"} for item in items):
-            return None
-        try:
-            extras[index] = [Offer(**item) for item in items]
-        except (TypeError, ValueError):
-            return None
-        if any(item.promotion and item.promo_unit_cost is None for item in extras[index]):
-            return None
-    originals = payload.get("originals", {})
-    if not isinstance(originals, dict):
-        return None
-    try:
-        originals = {int(index): pid for index, pid in originals.items()
-                     if index.isascii() and index.isdecimal() and int(index) < len(choices)
-                     and type(pid) is int and pid >= 0}
-    except (AttributeError, ValueError):
-        return None
-    return Basket(store, effective, choices, errors=errors, picks=picks, extras=extras, originals=originals)
+def replace_saved_snapshot(slots, saved, payload, ticket, *, revision=None):
+    updates = {
+        "request_id": ticket,
+        "last_success_request_id": ticket,
+        "last_success_payload": payload,
+        "handoff": None,
+    }
+    if revision is not None:
+        updates.update(revision=revision, last_success_revision=revision)
+    return slots.filter(last_success_payload=saved).update(**updates)
 
 
 def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, line_id, product_id, searched=None, add=False):
@@ -274,7 +147,7 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     if line_id not in line_ids or [line.text for line in lines] != split_list(slot.purchase.text):
         return False
     position = line_ids.index(line_id)
-    basket = _decode_basket(store, parse(slot.purchase.text), slot.last_success_payload)
+    basket = decode_basket(store, parse(slot.purchase.text), slot.last_success_payload)
     if basket is None or position >= len(basket.choices):
         return False
     recovering = basket.errors.get(position) == PIN_UNVERIFIED
@@ -288,13 +161,11 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
             return False
         basket.extras.setdefault(position, []).append(candidate)
         payload = slot.last_success_payload
-        update = _encode_basket(basket, parse(slot.purchase.text))
+        update = encode_basket(basket, parse(slot.purchase.text))
         line = lines[position]
         with transaction.atomic():
             ticket = uuid.uuid4()
-            if slots.filter(last_success_payload=payload).update(
-                request_id=ticket, last_success_request_id=ticket, last_success_payload=update, handoff=None,
-            ) != 1:
+            if replace_saved_snapshot(slots, payload, update, ticket) != 1:
                 return False
             line.refresh_from_db()
             line.quantities[extra_key(store)] = [asdict(item) for item in basket.extras[position]]
@@ -325,10 +196,8 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
         basket.errors.pop(position, None)
         with transaction.atomic():
             ticket = uuid.uuid4()
-            if slots.filter(last_success_payload=payload).update(
-                request_id=ticket, last_success_request_id=ticket,
-                last_success_payload=_encode_basket(basket, parse(slot.purchase.text)), handoff=None,
-            ) != 1:
+            update = encode_basket(basket, parse(slot.purchase.text))
+            if replace_saved_snapshot(slots, payload, update, ticket) != 1:
                 return False
             line.refresh_from_db()
             line.quantities.pop(original_key, None)
@@ -439,12 +308,10 @@ def choose_store_offer(*, owner_id, purchase_id, revision, store, request_id, li
     else:
         target = need
         basket.needs[position] = need
-    update = _encode_basket(basket, base_needs)
+    update = encode_basket(basket, base_needs)
     with transaction.atomic():
         ticket = uuid.uuid4()
-        if slots.filter(last_success_payload=payload).update(
-            request_id=ticket, last_success_request_id=ticket, last_success_payload=update, handoff=None,
-        ) != 1:
+        if replace_saved_snapshot(slots, payload, update, ticket) != 1:
             return False
         line = lines[position]
         line.refresh_from_db()
@@ -497,7 +364,7 @@ def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:
     failure_code = ""
     if status == "failed":
         if isinstance(basket, Basket):
-            codes = {_error_code(message) for message in basket.errors.values()}
+            codes = {search_error_code(message) for message in basket.errors.values()}
             failure_code = codes.pop() if len(codes) == 1 else "network_error"
         else:
             failure_code = "unavailable"
@@ -515,7 +382,7 @@ def finish_store_search(*, owner_id, ticket, basket=None, failed=False) -> bool:
         if basket.store != ticket.store or basket.needs != needs or len(basket.choices) != len(needs):
             return False
         if status == "ready":
-            payload = _encode_basket(basket, parse(purchase.text))
+            payload = encode_basket(basket, parse(purchase.text))
     updates = {"status": status, "failure_code": failure_code, "finished_at": timezone.now()}
     if status == "ready":
         updates.update(
@@ -559,7 +426,7 @@ def read_store_search(*, owner_id, purchase_id, store) -> StoreSearchSnapshot | 
         needs = parse(slot.purchase.text)
     except ValueError:
         return None
-    basket = _decode_basket(store, needs, slot.last_success_payload)
+    basket = decode_basket(store, needs, slot.last_success_payload)
     if basket is None:
         return None
     ticket = StoreSearchTicket(

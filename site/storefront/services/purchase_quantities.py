@@ -8,8 +8,8 @@ from agregatorik.stores import LIVE_STORE_IDS
 from ..models import Purchase, PurchaseLine, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import search_live_comparison
 from .quantities import COMMON_BASE, DEMO_BASE, common_quantity_basis, common_quantity_count, extra_key, extra_need, pin_target_key, parse_quantity, quantity_increment, removal_key, replacement_need, step_quantity, undo_target_key
-from .store_searches import _decode_basket, _encode_basket
-from .store_searches import fresh_live_snapshot
+from .basket_snapshot import decode_basket, encode_basket
+from .store_searches import fresh_live_snapshot, replace_saved_snapshot
 
 
 _STORES = PurchaseOfferChoice.LIVE_STORES
@@ -20,18 +20,6 @@ def _preserved_quantity_metadata(quantities):
     return {key: value for key, value in quantities.items() if key.startswith(prefixes)}
 
 
-def _replace_quantity_snapshot(slots, saved, payload, ticket, *, revision=None):
-    updates = {
-        "request_id": ticket,
-        "last_success_request_id": ticket,
-        "last_success_payload": payload,
-        "handoff": None,
-    }
-    if revision is not None:
-        updates.update(revision=revision, last_success_revision=revision)
-    return slots.filter(last_success_payload=saved).update(**updates)
-
-
 def _carry_forward_live_choices(purchase, lines, needs, revision):
     # Capture the selected articles from the old baskets before the new revision is searched.
     PurchaseOfferChoice.objects.filter(line__purchase=purchase, revision=purchase.revision).update(revision=revision)
@@ -39,7 +27,7 @@ def _carry_forward_live_choices(purchase, lines, needs, revision):
         purchase=purchase, last_success_revision=purchase.revision, last_success_payload__isnull=False,
     )
     for slot in slots:
-        basket = _decode_basket(slot.store, needs, slot.last_success_payload)
+        basket = decode_basket(slot.store, needs, slot.last_success_payload)
         if basket is None:
             continue
         for index, row in enumerate(lines):
@@ -114,7 +102,7 @@ def _save_common_quantity(purchase, lines, position, count, basis, *, live=False
             if original_id is not None:
                 basket.originals[position] = original_id
                 store_quantities[undo_target_key(store)] = [target.amount, target.unit]
-            updated_slots.append((store, snapshot.ticket.request_id, saved, _encode_basket(basket, updated_needs)))
+            updated_slots.append((store, snapshot.ticket.request_id, saved, encode_basket(basket, updated_needs)))
 
     with transaction.atomic():
         if not Purchase.objects.filter(pk=purchase.pk, owner=purchase.owner, revision=purchase.revision).update(
@@ -129,7 +117,7 @@ def _save_common_quantity(purchase, lines, position, count, basis, *, live=False
                 purchase=purchase, store=store, revision=purchase.revision,
                 request_id=request_id, last_success_request_id=request_id, status="ready",
             )
-            if _replace_quantity_snapshot(current_slot, saved, payload, ticket, revision=revision) != 1:
+            if replace_saved_snapshot(current_slot, saved, payload, ticket, revision=revision) != 1:
                 transaction.set_rollback(True)
                 return False
         original = line.quantities.get(DEMO_BASE, [needs[position].amount, unit])
@@ -249,7 +237,7 @@ def refresh_single_quantity(purchase, line, position, store, request_id, raw_qua
     if saved is None:
         return False
     base_needs = parse(purchase.text)
-    basket = _decode_basket(store, base_needs, saved)
+    basket = decode_basket(store, base_needs, saved)
     if basket is None or basket.needs != snapshot.basket.needs:
         return False
     if (is_extra and chosen not in basket.extras.get(position, [])) or (not is_extra and basket.at(position) != chosen):
@@ -258,10 +246,10 @@ def refresh_single_quantity(purchase, line, position, store, request_id, raw_qua
         purchase, line, position, store, basket, chosen,
         is_extra=is_extra, step=step, amount=amount, unit=unit,
     )
-    payload = _encode_basket(basket, base_needs)
+    payload = encode_basket(basket, base_needs)
     ticket = uuid.uuid4()
     with transaction.atomic():
-        if not _replace_quantity_snapshot(slots, saved, payload, ticket):
+        if not replace_saved_snapshot(slots, saved, payload, ticket):
             return False
         current = PurchaseLine.objects.get(pk=line.pk)
         flag = removal_key(_STORES[store])
