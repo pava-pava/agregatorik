@@ -1,8 +1,5 @@
 import uuid
-from dataclasses import asdict
-from datetime import timedelta
 
-from django.db.models import F
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -13,12 +10,10 @@ from django.views.decorators.http import require_http_methods
 from agregatorik.model import Basket, Offer
 from agregatorik.service import Market
 from agregatorik.stores import StoreError
-from .models import Purchase, PurchaseStoreSearch
-from .services.handoff import SELLERS, recheck
+from .models import Purchase
+from .services.handoff import SELLERS, load_handoff_context, recheck
 from .services.quantities import included_basket
 from .services.ownership import owner
-from .services.fees import _fee_key, live_fee_signature
-from .services.store_searches import fresh_live_snapshot
 
 
 @never_cache
@@ -29,39 +24,10 @@ def seller_handoff(request, purchase_id, store):
     buyer = owner(request)
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=buyer)
     destination = reverse("seller_handoff", args=[purchase.pk, store])
-    snapshot = fresh_live_snapshot(buyer, purchase, store)
-    slots = PurchaseStoreSearch.objects.filter(
-        purchase_id=purchase.pk, purchase__owner=buyer, purchase__revision=purchase.revision,
-        store=store, status="ready", revision=purchase.revision,
-        request_id=F("last_success_request_id"), last_success_revision=purchase.revision,
-        last_success_at__gte=timezone.now() - timedelta(minutes=15),
-    )
-    fee_key = _fee_key(purchase, store, True)
-    session_key = fee_key + ":handoff"
-    fee_info = request.session.get(fee_key, {})
-    signature = live_fee_signature(purchase, snapshot)
-    has_fees = fee_info.get("signature") == signature
-    fees = fee_info["fees"] if has_fees else [None, None, None]
-    fee_version = fee_info.get("version") if has_fees else None
-    slot = slots.filter(request_id=snapshot.ticket.request_id).first() if snapshot else None
-    if slot:
-        # A concurrent offer choice can change the payload without changing the search UUID.
-        if slot.last_success_payload.get("picks", {}) != {
-            str(index): pick for index, pick in snapshot.basket.picks.items()
-        } or slot.last_success_payload.get("extras", {}) != {
-            str(index): [asdict(item) for item in items] for index, items in snapshot.basket.extras.items()
-        }:
-            slot = None
-        else:
-            slots = slots.filter(pk=slot.pk, last_success_payload=slot.last_success_payload)
-    state = slot.handoff if slot else None
-    now = timezone.now().timestamp()
-    current = (state and state.get("fee_version") == fee_version and state["fees_at_check"] == fees
-               and now - state["created"] < 900)
-    busy = state and (
-        state["status"] == "checking" and now - state["started"] < 480
-        or state["status"] == "sending" and now - state["started"] < 120
-    )
+    handoff = load_handoff_context(request.session, purchase, buyer, store)
+    snapshot, slots, slot = handoff.snapshot, handoff.slots, handoff.slot
+    session_key, fees, fee_version = handoff.session_key, handoff.fees, handoff.fee_version
+    state, now, current, busy = handoff.state, handoff.now, handoff.current, handoff.busy
 
     def page(message="", status=200):
         review = state if current else None
