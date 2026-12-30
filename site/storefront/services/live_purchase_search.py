@@ -3,12 +3,13 @@ import uuid
 from dataclasses import asdict, dataclass, replace
 
 from django.core import signing
+from django.core.cache import cache
 
 from agregatorik.model import Offer, parse, split_list
-from agregatorik.stores import STORES, StoreError
+from agregatorik.stores import LIVE_STORE_IDS, STORES, StoreError
 
 from ..models import Purchase, PurchaseOfferChoice
-from .live_search import PIN_UNVERIFIED, search_guest_pyaterochka, search_live_comparison, search_store
+from .live_search import PIN_UNVERIFIED, live_product_photo, search_guest_pyaterochka, search_live_comparison, search_store
 from .quantities import effective_needs, extra_need, pin_target_key, removal_key, replacement_need, stored_extras
 from .store_searches import (
     StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search, fresh_live_snapshot, read_store_search_status,
@@ -171,3 +172,13 @@ def apply_live_offer_choice(purchase, current_owner, store, form):
                               add=form.get("action") == "add"):
         return "stale", None
     return "selected", line_id
+
+
+def saved_live_product_photo(purchase, current_owner, store, product_id):
+    if store not in LIVE_STORE_IDS or not STORES[store].photos:
+        return None
+    snapshot = fresh_live_snapshot(current_owner, purchase, store)
+    if not snapshot or not any(item.pid == product_id for item in snapshot.basket.selected):
+        return None
+    key = f"catalog-photo:{purchase.pk}:{purchase.revision}:{store}:{product_id}"
+    return cache.get_or_set(key, lambda: live_product_photo(store, product_id, purchase.address), timeout=300)

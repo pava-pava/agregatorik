@@ -2,7 +2,6 @@ from dataclasses import asdict, replace
 
 from django.conf import settings
 from django.core import signing
-from django.core.cache import cache
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -13,8 +12,10 @@ from agregatorik.stores import LIVE_STORE_IDS, STORES
 
 from .models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .offer_presentation import analog_card
-from .services.live_purchase_search import apply_live_offer_choice, refresh_saved_live_basket, search_saved_live_analogs
-from .services.live_search import PIN_UNVERIFIED, live_product_photo
+from .services.live_purchase_search import (
+    apply_live_offer_choice, refresh_saved_live_basket, saved_live_product_photo, search_saved_live_analogs,
+)
+from .services.live_search import PIN_UNVERIFIED
 from .services.ownership import owner
 from .services.store_searches import fresh_live_snapshot
 
@@ -112,11 +113,5 @@ def search_live_analog(request, purchase_id):
 def comparison_product_photo(request, purchase_id, store, product_id):
     current_owner = owner(request)
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
-    if store not in LIVE_STORE_IDS or not STORES[store].photos:
-        return HttpResponse(status=404)
-    snapshot = fresh_live_snapshot(current_owner, purchase, store)
-    if not snapshot or not any(item.pid == product_id for item in snapshot.basket.selected):
-        return HttpResponse(status=404)
-    key = f"catalog-photo:{purchase.pk}:{purchase.revision}:{store}:{product_id}"
-    url = cache.get_or_set(key, lambda: live_product_photo(store, product_id, purchase.address), timeout=300)
+    url = saved_live_product_photo(purchase, current_owner, store, product_id)
     return redirect(url) if url else HttpResponse(status=404)
