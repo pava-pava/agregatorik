@@ -171,6 +171,39 @@ def _recheck_article(client, seller, store_id, articles, need, chosen):
     return current, issue
 
 
+def _recheck_row(seller, need, chosen, current, issue):
+    amount = ""
+    if current:
+        if current.weighted:
+            amount = size(current.amount, current.unit)
+            if seller == LENTA:
+                amount += f" · порций: {current.count:g}"
+        else:
+            amount = f"Упаковок: {current.count:g}"
+            if current.unit != "уп":
+                amount += f" · всего {size(current.amount, current.unit)}"
+    return {
+        "need": need.label(),
+        "name": current.name if current else chosen.name if chosen else "",
+        "amount": amount,
+        "old_price": rub(chosen.cost) if chosen and chosen.cost is not None else "",
+        "price": rub(current.cost) if current and current.cost is not None else "",
+        "changed": bool(current and chosen.cost != current.cost),
+        "issue": issue if issue and (current is None or current.cost is None) else "",
+    }
+
+
+def _apply_rechecked_prices(rows, source, basket):
+    for index, row in enumerate(rows):
+        current = basket.at(index)
+        row["price"] = rub(current.cost) if current and current.cost is not None else ""
+        row["changed"] = bool(current and source.at(index).cost != current.cost)
+        if current and current.cost is not None:
+            row["issue"] = ""
+        elif current:
+            row["issue"] = "Цена не подтверждена."
+
+
 def recheck(purchase, source, fees):
     """Reprice the exact chosen articles. A different pack needs a new choice."""
     seller = SELLERS[source.store]
@@ -193,35 +226,10 @@ def recheck(purchase, source, fees):
         current, issue = _recheck_article(client, seller, store_id, articles, need, chosen)
 
         choices.append([current] if current else [])
-        amount = ""
-        if current:
-            if current.weighted:
-                amount = size(current.amount, current.unit)
-                if seller == LENTA:
-                    amount += f" · порций: {current.count:g}"
-            else:
-                amount = f"Упаковок: {current.count:g}"
-                if current.unit != "уп":
-                    amount += f" · всего {size(current.amount, current.unit)}"
-        rows.append({
-            "need": need.label(),
-            "name": current.name if current else chosen.name if chosen else "",
-            "amount": amount,
-            "old_price": rub(chosen.cost) if chosen and chosen.cost is not None else "",
-            "price": rub(current.cost) if current and current.cost is not None else "",
-            "changed": bool(current and chosen.cost != current.cost),
-            "issue": issue if issue and (current is None or current.cost is None) else "",
-        })
+        rows.append(_recheck_row(seller, need, chosen, current, issue))
 
     basket = Basket(seller, source.needs, choices, fees=fees)
-    for index, row in enumerate(rows):
-        current = basket.at(index)
-        row["price"] = rub(current.cost) if current and current.cost is not None else ""
-        row["changed"] = bool(current and source.at(index).cost != current.cost)
-        if current and current.cost is not None:
-            row["issue"] = ""
-        elif current:
-            row["issue"] = "Цена не подтверждена."
+    _apply_rechecked_prices(rows, source, basket)
     issue = basket.issue or next((row["issue"] for row in rows if row["issue"]), "")
     if seller == LENTA:
         for article_id, count in basket.quantities.items():
