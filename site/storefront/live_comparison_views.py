@@ -7,11 +7,11 @@ from django.views.decorators.http import require_GET, require_POST
 
 from agregatorik.stores import LIVE_STORE_IDS, STORES
 
-from .models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
+from .models import Purchase
 from .offer_presentation import signed_analog_cards
 from .services.live_purchase_search import (
     apply_live_offer_choice, refresh_saved_live_basket, saved_live_product_photo, search_saved_live_analogs,
-    saved_live_analog_target,
+    saved_live_analog_snapshot_is_current, saved_live_analog_target,
 )
 from .services.ownership import owner
 
@@ -77,10 +77,7 @@ def search_live_analog(request, purchase_id):
     )
     if candidates is None:
         return HttpResponse(status=502)
-    if not PurchaseStoreSearch.objects.filter(
-        purchase__owner=purchase.owner, purchase__revision=purchase.revision,
-        purchase=purchase, store=store, request_id=snapshot.ticket.request_id, status="ready",
-    ).exists():
+    if not saved_live_analog_snapshot_is_current(purchase, store, snapshot.ticket.request_id):
         return HttpResponse(status=409)
     alternatives = signed_analog_cards(purchase.pk, store, snapshot, index, line_id, candidates)
     return render(request, "storefront/_analog_cards.html", {

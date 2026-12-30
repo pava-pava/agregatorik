@@ -8,7 +8,7 @@ from django.core.cache import cache
 from agregatorik.model import Offer, parse, split_list
 from agregatorik.stores import LIVE_STORE_IDS, STORES, StoreError
 
-from ..models import Purchase, PurchaseOfferChoice
+from ..models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED, live_product_photo, search_guest_pyaterochka, search_live_comparison, search_store
 from .quantities import effective_needs, extra_need, pin_target_key, removal_key, replacement_need, stored_extras
 from .store_searches import (
@@ -138,6 +138,13 @@ def saved_live_analog_target(purchase, store, request_id, line_id):
     ):
         return None
     return snapshot, index, lines[index]
+
+
+def saved_live_analog_snapshot_is_current(purchase, store, request_id):
+    return PurchaseStoreSearch.objects.filter(
+        purchase__owner=purchase.owner, purchase__revision=purchase.revision,
+        purchase=purchase, store=store, request_id=request_id, status="ready",
+    ).exists()
 
 
 def search_saved_live_analogs(purchase, store, query, saved_need, quantities):
