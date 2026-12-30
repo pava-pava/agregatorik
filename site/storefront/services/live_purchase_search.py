@@ -97,9 +97,7 @@ def refresh_saved_live_basket(purchase, store, current_owner, *, first_only):
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
     else:
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, basket=basket)
-    if not accepted:
-        return StoreRefreshResult(accepted=False)
-    return StoreRefreshResult(accepted=True)
+    return StoreRefreshResult(accepted=accepted)
 
 
 def _refresh_guest_pyaterochka(purchase, ticket, current_owner):

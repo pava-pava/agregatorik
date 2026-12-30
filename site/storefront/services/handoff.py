@@ -16,6 +16,9 @@ from .store_searches import StoreSearchSnapshot, fresh_live_snapshot
 
 
 SELLERS = {spec.id: spec.label for spec in STORES.values() if spec.handoff}
+_REVIEW_TTL_SECONDS = 15 * 60
+_CHECKING_TIMEOUT_SECONDS = 8 * 60
+_SENDING_TIMEOUT_SECONDS = 2 * 60
 
 
 @dataclass(frozen=True)
@@ -61,10 +64,10 @@ def load_handoff_context(session, purchase, buyer, store):
     state = slot.handoff if slot else None
     now = timezone.now().timestamp()
     current = (state and state.get("fee_version") == fee_version and state["fees_at_check"] == fees
-               and now - state["created"] < 900)
+               and now - state["created"] < _REVIEW_TTL_SECONDS)
     busy = state and (
-        state["status"] == "checking" and now - state["started"] < 480
-        or state["status"] == "sending" and now - state["started"] < 120
+        state["status"] == "checking" and now - state["started"] < _CHECKING_TIMEOUT_SECONDS
+        or state["status"] == "sending" and now - state["started"] < _SENDING_TIMEOUT_SECONDS
     )
     return HandoffContext(
         snapshot=snapshot, slots=slots, slot=slot, session_key=session_key,

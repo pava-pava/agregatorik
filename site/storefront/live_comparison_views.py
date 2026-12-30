@@ -16,6 +16,10 @@ from .services.live_purchase_search import (
 from .services.ownership import owner
 
 
+def _matches_purchase_revision(request, purchase):
+    return request.POST.get("revision") == str(purchase.revision)
+
+
 @require_POST
 def refresh_live_comparison(request, purchase_id):
     current_owner = owner(request)
@@ -26,7 +30,7 @@ def refresh_live_comparison(request, purchase_id):
             return HttpResponse(status=409)
     elif store not in LIVE_STORE_IDS:
         return HttpResponse(status=409)
-    if request.POST.get("revision") != str(purchase.revision):
+    if not _matches_purchase_revision(request, purchase):
         return HttpResponse(status=409)
     destination = f"{reverse('purchase_comparison', args=[purchase.pk])}?live=1"
     result = refresh_saved_live_basket(
@@ -45,7 +49,7 @@ def choose_live_offer(request, purchase_id):
     current_owner = owner(request)
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=current_owner)
     store = request.POST.get("store")
-    if store not in LIVE_STORE_IDS or request.POST.get("revision") != str(purchase.revision):
+    if store not in LIVE_STORE_IDS or not _matches_purchase_revision(request, purchase):
         return HttpResponse(status=409)
     status, line_id = apply_live_offer_choice(purchase, current_owner, store, request.POST)
     if status == "invalid":
@@ -62,7 +66,7 @@ def choose_live_offer(request, purchase_id):
 def search_live_analog(request, purchase_id):
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=owner(request))
     store = request.POST.get("store", "")
-    if store not in LIVE_STORE_IDS or not STORES[store].substitutes or request.POST.get("revision") != str(purchase.revision):
+    if store not in LIVE_STORE_IDS or not STORES[store].substitutes or not _matches_purchase_revision(request, purchase):
         return HttpResponse(status=409)
     line_id = request.POST.get("line_id", "")
     target = saved_live_analog_target(purchase, store, request.POST.get("request_id"), line_id)
