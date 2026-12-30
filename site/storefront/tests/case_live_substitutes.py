@@ -399,7 +399,7 @@ class LiveSubstituteTests(TestCase):
 
     @patch("storefront.services.live_purchase_search.search_store")
     @patch("storefront.services.live_purchase_search.search_live_comparison")
-    @patch("storefront.quantity_views.search_live_comparison")
+    @patch("storefront.services.purchase_quantities.search_live_comparison")
     def test_undo_unavailable_same_unit_alternative_keeps_store_quantity(self, quantity_search, compare, search):
         needs = parse(self.purchase.text)
         milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
@@ -586,7 +586,7 @@ class LiveSubstituteTests(TestCase):
 
     @patch("storefront.services.live_purchase_search.search_store")
     @patch("storefront.services.live_purchase_search.search_live_comparison")
-    @patch("storefront.quantity_views.search_live_comparison")
+    @patch("storefront.services.purchase_quantities.search_live_comparison")
     def test_undo_remains_available_after_single_store_quantity_change(self, quantity_search, compare, search):
         needs = parse(self.purchase.text)
         milk = Offer(11, "Milk 1 L", 1, 10000, 1000, needs[0].unit, 5)

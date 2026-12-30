@@ -139,6 +139,7 @@ Django 5.2.20 обслуживает формы, сессии, авториза�
 | storefront/services/live_purchase_search.py | Живой поиск для сохранённой покупки, проверка выбора, количеств и дополнительных товаров |
 | storefront/services/store_searches.py | Регистрация запросов, кодирование/декодирование результата, выбор и добавление товара, защита от устаревания |
 | storefront/services/quantities.py | Единицы и шаги, общая порция, отдельные количества, дополнительные товары, состав для проверки |
+| storefront/services/purchase_quantities.py | Изменение количества в сохранённой покупке, перепроверка товара и запись результата |
 | storefront/services/handoff.py | Повторная сверка выбранных артикулов, цен, остатков и лимитов |
 
 Файлы __init__.py отмечают Python-пакеты. Общие модули продавцов находятся вне site/: [agregatorik/stores.py](../agregatorik/stores.py) реализует MCP-клиент, [service.py](../agregatorik/service.py) — Market, [model.py](../agregatorik/model.py) — распознавание, расчёт и корзины.
