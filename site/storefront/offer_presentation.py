@@ -1,5 +1,7 @@
+from dataclasses import asdict, replace
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.core import signing
 from django.urls import reverse
 
 from agregatorik.model import LABEL, rub, size
@@ -145,3 +147,17 @@ def analog_card(candidate):
             "unit_price": _offer_unit_price(candidate), "price_unit": "кг" if candidate.weighted else "шт",
             "availability_unknown": candidate.stock is None, "promotion": candidate.promotion,
             "image": candidate.image}
+
+
+def signed_analog_cards(purchase_id, store, snapshot, index, line_id, candidates):
+    scope = [purchase_id, store, str(snapshot.ticket.request_id), line_id]
+    alternatives = []
+    selected_ids = {item.pid for item in snapshot.basket.all_at(index)}
+    for candidate in candidates:
+        if candidate.pid in selected_ids:
+            continue
+        if store == "vv":
+            candidate = replace(candidate, stock=None)
+        alternatives.append({**analog_card(candidate),
+                             "token": signing.dumps([scope, asdict(candidate)], salt="comparison-analog", compress=True)})
+    return alternatives

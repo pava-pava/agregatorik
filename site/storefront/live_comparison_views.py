@@ -1,7 +1,4 @@
-from dataclasses import asdict, replace
-
 from django.conf import settings
-from django.core import signing
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -11,7 +8,7 @@ from django.views.decorators.http import require_GET, require_POST
 from agregatorik.stores import LIVE_STORE_IDS, STORES
 
 from .models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
-from .offer_presentation import analog_card
+from .offer_presentation import signed_analog_cards
 from .services.live_purchase_search import (
     apply_live_offer_choice, refresh_saved_live_basket, saved_live_product_photo, search_saved_live_analogs,
     saved_live_analog_target,
@@ -85,16 +82,7 @@ def search_live_analog(request, purchase_id):
         purchase=purchase, store=store, request_id=snapshot.ticket.request_id, status="ready",
     ).exists():
         return HttpResponse(status=409)
-    scope = [purchase.pk, store, str(snapshot.ticket.request_id), line_id]
-    alternatives = []
-    selected_ids = {item.pid for item in snapshot.basket.all_at(index)}
-    for candidate in candidates:
-        if candidate.pid in selected_ids:
-            continue
-        if store == "vv":
-            candidate = replace(candidate, stock=None)
-        alternatives.append({**analog_card(candidate),
-                             "token": signing.dumps([scope, asdict(candidate)], salt="comparison-analog", compress=True)})
+    alternatives = signed_analog_cards(purchase.pk, store, snapshot, index, line_id, candidates)
     return render(request, "storefront/_analog_cards.html", {
         "substitute_options": alternatives, "purchase": purchase, "store": store,
         "can_add": snapshot.basket.at(index) is not None, "row": {"line_id": line_id}, "ticket": snapshot.ticket, "offer_revision": purchase.revision,
