@@ -72,6 +72,16 @@ def load_handoff_context(session, purchase, buyer, store):
     )
 
 
+def handoff_page_context(session, purchase, store, handoff, *, message=""):
+    review = handoff.state if handoff.current else None
+    saved = session.get(handoff.session_key, {})
+    link = saved.get("link") if review and review["status"] == "sent" and saved.get("id") == review["id"] else ""
+    return {
+        "purchase": purchase, "store": store, "seller": SELLERS[store], "review": review,
+        "link": link, "available": handoff.slot is not None, "busy": handoff.busy, "message": message,
+    }
+
+
 def review_handoff(session, purchase, source, handoff):
     """Return a conflict message if the review cannot be started or saved."""
     busy, now = handoff.busy, handoff.now

@@ -5,7 +5,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .models import Purchase
-from .services.handoff import SELLERS, confirm_handoff, load_handoff_context, review_handoff
+from .services.handoff import (
+    SELLERS, confirm_handoff, handoff_page_context, load_handoff_context, review_handoff,
+)
 from .services.quantities import included_basket
 from .services.ownership import owner
 
@@ -19,24 +21,15 @@ def seller_handoff(request, purchase_id, store):
     purchase = get_object_or_404(Purchase, pk=purchase_id, owner=buyer)
     destination = reverse("seller_handoff", args=[purchase.pk, store])
     handoff = load_handoff_context(request.session, purchase, buyer, store)
-    snapshot, slot = handoff.snapshot, handoff.slot
-    session_key = handoff.session_key
-    state, current, busy = handoff.state, handoff.current, handoff.busy
-
     def page(message="", status=200):
-        review = state if current else None
-        saved = request.session.get(session_key, {})
-        link = saved.get("link") if review and review["status"] == "sent" and saved.get("id") == review["id"] else ""
-        return render(request, "storefront/handoff.html", {
-            "purchase": purchase, "store": store, "seller": SELLERS[store], "review": review,
-            "link": link, "available": slot is not None, "busy": busy, "message": message,
-        }, status=status)
+        context = handoff_page_context(request.session, purchase, store, handoff, message=message)
+        return render(request, "storefront/handoff.html", context, status=status)
 
     if request.method == "GET":
         return page()
-    if not slot or request.POST.get("revision") != str(purchase.revision):
+    if not handoff.slot or request.POST.get("revision") != str(purchase.revision):
         return page("Список, адрес или выдача изменились. Обновите предложения в сравнении.", 409)
-    source = included_basket(snapshot.basket, check_quantity=True)
+    source = included_basket(handoff.snapshot.basket, check_quantity=True)
     if not source.needs:
         return page("В этой корзине нет товаров для передачи.", 409)
     if request.POST.get("action") == "review":
