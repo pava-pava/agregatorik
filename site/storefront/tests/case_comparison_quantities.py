@@ -16,7 +16,7 @@ class ComparisonQuantityTests(TestCase):
         self.line = self.purchase.lines.get()
         self.base = f"/purchases/{self.purchase.pk}/comparison/"
         self.endpoint = f"/purchases/{self.purchase.pk}/lines/{self.line.pk}/quantity/"
-        self.search = self.enterContext(patch("storefront.live_comparison_views.search_live_comparison"))
+        self.search = self.enterContext(patch("storefront.services.live_purchase_search.search_live_comparison"))
         self.single = self.enterContext(patch("storefront.quantity_views.search_live_comparison"))
         self.search.side_effect = self.single.side_effect = self.result
 

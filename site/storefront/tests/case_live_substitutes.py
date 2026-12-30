@@ -20,7 +20,7 @@ class LiveSubstituteTests(TestCase):
     def refresh(self, store):
         return self.client.post(self.base + "live/refresh/", {"store": store, "revision": self.revision})
 
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_saving_an_old_home_tab_does_not_restore_the_previous_article(self, compare):
         choice = PurchaseOfferChoice.objects.create(
             line=self.line, store="lv-vv", offer_key="live-102", revision=self.purchase.revision,
@@ -63,7 +63,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(choice.offer_key, "live-102")
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_search_replacement_outside_suggestions_preserves_quantity(self, compare, search):
         needs = parse(self.purchase.text)
         first = Offer(1, "Молоко 1 л", 1, 11500, 1000, "мл", None)
@@ -85,7 +85,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(response.context["live_stores"]["vv"]["snapshot"].basket.quantities, {900: 1})
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_missing_offer_can_be_found_in_either_store(self, compare, search):
         needs = parse(self.purchase.text)
         original = Offer(1, "Молоко 1 л", 1, 11500, 1000, "мл", 5)
@@ -128,7 +128,7 @@ class LiveSubstituteTests(TestCase):
                 self.assertEqual(self.client.post(self.base + "live/choose/", {**data, "searched_offer": token}).status_code, 409)
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_undo_first_manual_selection_returns_missing(self, compare, search):
         needs = parse(self.purchase.text)
         compare.return_value = Basket("vv", needs, [[]])
@@ -149,7 +149,7 @@ class LiveSubstituteTests(TestCase):
         self.assertFalse(PurchaseOfferChoice.objects.filter(line=self.line).exists())
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_undo_manual_selection_promotes_extra(self, compare, search):
         needs = parse(self.purchase.text)
         primary = Offer(900, "Milk 1 L", 1, 10000, 1000, needs[0].unit, 5)
@@ -197,7 +197,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(review.context["review"]["offers"][0]["count"], 2)
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_removed_manual_selection_has_no_composition_actions(self, compare, search):
         needs = parse(self.purchase.text)
         compare.return_value = Basket("vv", needs, [[]])
@@ -218,7 +218,7 @@ class LiveSubstituteTests(TestCase):
         self.assertNotContains(page, 'data-substitute-open')
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_add_from_search_accepts_a_product_with_different_pack_unit(self, compare, search):
         needs = parse(self.purchase.text)
         milk = Offer(1, "Молоко 1 л", 1, 11500, 1000, "мл", 5)
@@ -244,7 +244,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(response.context["vv"]["sum"], "245 ₽")
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_replacement_and_undo_preserve_volume_need(self, compare, search):
         from math import ceil
         def offers(text, store, address, *, needs=None, pinned=None):
@@ -288,7 +288,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(self.line.quantities["lv-vv"], [1000, "мл"])
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_manual_return_to_original_keeps_canonical_volume_after_refresh(self, compare, search):
         needs = parse(self.purchase.text)
         milk = Offer(11, "Молоко 500 мл", 2, 20000, 1000, "мл", 5)
@@ -326,7 +326,7 @@ class LiveSubstituteTests(TestCase):
         self.assertFalse(refreshed.context["rows"][0]["right"]["quantity_issue"])
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_incompatible_pack_replacement_has_same_status_before_and_after_refresh(self, compare, search):
         needs = parse(self.purchase.text)
         milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
@@ -352,7 +352,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(after["unresolved"], before["unresolved"])
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_second_replacement_keeps_quantity_after_refresh(self, compare, search):
         needs = parse(self.purchase.text)
         milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
@@ -398,7 +398,7 @@ class LiveSubstituteTests(TestCase):
         self.assertFalse(included_basket(basket, check_quantity=True).issue)
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     @patch("storefront.quantity_views.search_live_comparison")
     def test_undo_unavailable_same_unit_alternative_keeps_store_quantity(self, quantity_search, compare, search):
         needs = parse(self.purchase.text)
@@ -441,7 +441,7 @@ class LiveSubstituteTests(TestCase):
         self.assertFalse(undone.context["rows"][0]["right"]["quantity_issue"])
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_undo_weighted_substitute_uses_original_request_unit(self, compare, search):
         needs = parse(self.purchase.text)
         milk = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
@@ -469,7 +469,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(undone.context["live_stores"]["vv"]["snapshot"].basket.quantities, {11: 1})
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_new_replacement_undoes_to_manually_restored_article(self, compare, search):
         needs = parse(self.purchase.text)
         article_a = Offer(11, "Молоко A 1 л", 1, 10000, 1000, "мл", 5)
@@ -518,7 +518,7 @@ class LiveSubstituteTests(TestCase):
         self.assertEqual(basket.quantities, {11: 1})
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_unavailable_pinned_article_can_be_replaced_or_undone(self, compare, search):
         needs = parse(self.purchase.text)
         original = Offer(11, "Молоко 1 л", 1, 10000, 1000, "мл", 5)
@@ -557,7 +557,7 @@ class LiveSubstituteTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.context["live_stores"]["vv"]["snapshot"].basket.quantities, {11: 1})
 
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_undo_hidden_when_original_unavailable_or_extra(self, compare):
         needs = parse(self.purchase.text)
         initial = Offer(11, "Milk 1 L", 1, 10000, 1000, needs[0].unit, 5)
@@ -585,7 +585,7 @@ class LiveSubstituteTests(TestCase):
         self.assertFalse(page.context["rows"][0]["right_demo_selected_key"])
 
     @patch("storefront.live_comparison_views.search_store")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     @patch("storefront.quantity_views.search_live_comparison")
     def test_undo_remains_available_after_single_store_quantity_change(self, quantity_search, compare, search):
         needs = parse(self.purchase.text)
@@ -617,7 +617,7 @@ class LiveSubstituteTests(TestCase):
         self.assertContains(self.client.get(self.base), "catalog-product-image--milk-liter")
 
     @patch("storefront.services.live_search.Client")
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_photo_fallback_looks_up_the_exact_selected_article(self, search, retailer):
         needs = parse(self.purchase.text)
         item = Offer(4275, "Молоко 3,2%, 1 л", 1, 11500, 1000, "мл", None)
@@ -633,7 +633,7 @@ class LiveSubstituteTests(TestCase):
         self.assertRedirects(self.client.get(path), url, fetch_redirect_response=False)
         retailer.return_value.call.assert_called_once_with("vkusvill_product_details", id=4275)
 
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_initial_state_then_independent_check_failure_and_retry(self, search):
         page = self.client.get(self.base + "?live=1")
         self.assertContains(page, 'data-live-state="idle"', count=2)
@@ -662,7 +662,7 @@ class LiveSubstituteTests(TestCase):
         page = self.client.get(self.base + "?live=1")
         self.assertContains(page, 'data-live-state="ready"', count=2)
 
-    @patch("storefront.live_comparison_views.search_live_comparison")
+    @patch("storefront.services.live_purchase_search.search_live_comparison")
     def test_choice_and_undo_stay_in_one_store_and_invalidate_its_fees(self, search):
         needs = parse(self.purchase.text)
         first = Offer(1, "Молоко 3,2%, 1 л", 1, 11500, 1000, "мл", None)

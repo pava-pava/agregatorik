@@ -1454,9 +1454,28 @@ class LineEditingTests(TestCase):
         self.purchase.refresh_from_db()
         self.assertEqual(self.purchase.text, 'молоко 4 л\nмолоко 2 л')
 
+    def test_comparison_opens_substitutes_only_for_matching_saved_rows(self):
+        url = f'/purchases/{self.purchase.pk}/comparison/'
+        query = {"substitute": str(self.second.pk), "store": "vv"}
+        page = self.client.get(url, query)
+        self.assertEqual((page.context["substitute_store"], page.context["substitute_line"]), ("vv", str(self.second.pk)))
+
+        bad_store = self.client.get(url, {**query, "store": "unknown"})
+        self.assertEqual((bad_store.context["substitute_store"], bad_store.context["substitute_line"]), ("", ""))
+
+        self.first.text = "молоко 4 л"
+        self.first.save(update_fields=["text"])
+        outdated = self.client.get(url, {**query, "edit_line": str(self.second.pk)})
+        self.assertFalse(outdated.context["edit_available"])
+        self.assertEqual((outdated.context["substitute_store"], outdated.context["substitute_line"]), ("", ""))
+        self.assertEqual(outdated.context["line_feedback"]["error"], "Строка не совпала с текущим списком. Обновите список перед правкой.")
+
     def test_comparison_is_owner_scoped_and_demo_has_no_edit_actions(self):
         url = f'/purchases/{self.purchase.pk}/comparison/'
         self.assertEqual(self.client.get(url + '?edit_line=not-a-uuid').status_code, 404)
+        another_purchase = Purchase.objects.create(owner=self.purchase.owner)
+        another_line = another_purchase.lines.create(text=self.first.text, position=0)
+        self.assertEqual(self.client.get(f'{url}?edit_line={another_line.pk}').status_code, 404)
         self.assertEqual(Client().get(url).status_code, 404)
         self.assertEqual(Client().get(f'{url}?edit_line={self.first.pk}').status_code, 404)
         page = self.client.get('/demo/')
@@ -1580,7 +1599,7 @@ class CommonTotalsTests(TestCase):
         vv = Basket(VV, needs, [[egg_right], [milk_right]])
         post_home(self.client, 'Тверская 13', 'Яйца 10 шт\nмолоко 2 л', 'compare', follow=True)
         purchase = Purchase.objects.get()
-        with patch('storefront.comparison_views.for_list', return_value=(needs, lenta, vv)):
+        with patch('storefront.saved_comparison.for_list', return_value=(needs, lenta, vv)):
             page = self.client.get(f'/purchases/{purchase.pk}/comparison/')
         short = next(row for row in page.context['rows'] if row['position'] == 1)
         self.assertTrue(short['left']['quantity_issue'])
@@ -1635,6 +1654,22 @@ class ComparisonRefreshTests(TestCase):
         response = self.client.post(self.url, {'revision': stale})
         self.assertEqual(response.status_code, 409)
         self.assertContains(response, 'изменился', status_code=409)
+
+    def test_open_comparison_validates_refresh_revision_before_redirecting_for_invalid_input(self):
+        url = f'/purchases/{self.purchase.pk}/comparison/'
+        Purchase.objects.filter(pk=self.purchase.pk).update(address=" ")
+        self.assertEqual(self.client.get(url, {"refresh_revision": "invalid"}).status_code, 400)
+        stale = self.client.get(url, {"refresh_revision": self.purchase.revision - 1})
+        self.assertContains(stale, "Список изменился. Откройте актуальную покупку и сравните её снова.", status_code=409)
+
+        missing_address = self.client.get(url, follow=True)
+        self.assertEqual(missing_address.redirect_chain, [("/", 302)])
+        self.assertContains(missing_address, "Сначала сохраните адрес.")
+
+        Purchase.objects.filter(pk=self.purchase.pk).update(address="Тверская, 13", text="123")
+        invalid_list = self.client.get(url, follow=True)
+        self.assertEqual(invalid_list.redirect_chain, [("/", 302)])
+        self.assertContains(invalid_list, "Проверьте сохранённый список: в нём есть ошибка.")
 
     def test_refresh_form_enforces_csrf(self):
         from re import search
@@ -1707,7 +1742,7 @@ class ComparisonRefreshTests(TestCase):
 
     def test_local_recalculation_programming_error_is_not_converted_to_http_response(self):
         from unittest.mock import patch
-        with patch('storefront.comparison_views.for_list', side_effect=ValueError('synthetic local failure')):
+        with patch('storefront.saved_comparison.for_list', side_effect=ValueError('synthetic local failure')):
             with self.assertRaisesRegex(ValueError, 'synthetic local failure'):
                 self.client.get(f'/purchases/{self.purchase.pk}/comparison/?refresh_revision={self.purchase.revision}')
         self.purchase.refresh_from_db()
