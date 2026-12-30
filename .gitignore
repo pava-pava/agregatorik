@@ -5,3 +5,6 @@ __pycache__/
 *.sqlite*
 .venv/
 .venv-legacy/
+.venv-wsl/
+
+/debug.log

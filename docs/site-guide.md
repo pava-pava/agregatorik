@@ -217,26 +217,24 @@ Django 5.2.20 обслуживает формы, сессии, авториза�
 
 ## 6. Запуск и проверка
 
-Команды выполняются из корня репозитория в PowerShell.
+Команды выполняются из корня репозитория в WSL. Подготовка окружения описана в [README.md](../README.md#сайт-локально).
 
-```powershell
-python -m venv site/.venv
-.\site\.venv\Scripts\python.exe -m pip install -r site/requirements-site.txt
-.\site\.venv\Scripts\python.exe site/manage.py migrate
-.\site\.venv\Scripts\python.exe site/manage.py runserver 127.0.0.1:8090
+```bash
+site/.venv-wsl/bin/python site/manage.py migrate
+site/.venv-wsl/bin/python site/manage.py runserver 127.0.0.1:8090
 ```
 
 Открыть http://127.0.0.1:8090/. Проверить доступность /healthz. Остановить локальный runserver клавишами Ctrl+C в терминале запуска.
 
-```powershell
-python -W error -m unittest -q
-.\site\.venv\Scripts\python.exe site/manage.py test storefront --pattern="case_*.py"
+```bash
+python3 -W error -m unittest -q
+site/.venv-wsl/bin/python site/manage.py test storefront --pattern="case_*.py"
 node --test tests/*.cjs
 ```
 
 После изменения моделей также выполнить makemigrations --check --dry-run. Интерфейс проверять на 360 и 1280 px, при мобильной правке ещё на 320 и 390 px.
 
-Публичный макет запускается через Waitress и Microsoft Dev Tunnel. Инструкция и параметры находятся в [HANDOFF.md](../HANDOFF.md#публикация-макета). Локальная БД site/.local/site.sqlite и публичная site/.local/public-preview/preview.sqlite изолированы. В site/.local/ находятся также секреты, журналы, тестовые сценарии и конфигурация туннеля; они исключены из Git.
+Microsoft Dev Tunnel запущен в Windows. Временный Waitress из WSL ответил на `/healthz` из WSL и Windows, а статика отдалась из WSL. Публичный HTTPS через этот временный экземпляр не проверялся. Инструкция и параметры находятся в [HANDOFF.md](../HANDOFF.md#публикация-макета). Локальная БД site/.local/site.sqlite и публичная site/.local/public-preview/preview.sqlite изолированы. В site/.local/ находятся также секреты, журналы, тестовые сценарии и конфигурация туннеля; они исключены из Git.
 
 Браузерный сценарий `scripts/verify_preview.cjs` проверяет стили, замену и отмену, сохранение гостевой покупки и защиту от доступа из другого браузерного контекста. Он создаёт тестовую покупку, поэтому запускайте его с отдельной тестовой базой. Нужны Chromium или Edge и доступный для Node пакет `puppeteer-core` (проверяемая версия 26.1.0; путь к внешнему каталогу пакетов можно передать через `NODE_PATH`).
 
