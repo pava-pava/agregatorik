@@ -204,6 +204,20 @@ def _apply_rechecked_prices(rows, source, basket):
             row["issue"] = "Цена не подтверждена."
 
 
+def _sale_limit_issue(seller, basket, articles, issue):
+    if seller == LENTA:
+        for article_id, count in basket.quantities.items():
+            limits = articles[article_id].get("saleLimit") or {}
+            minimum, maximum, step = limits.get("min"), limits.get("max"), limits.get("step")
+            if ((minimum is not None and count < minimum) or (maximum is not None and count > maximum)
+                    or (step and Decimal(str(count)) % Decimal(str(step)))):
+                issue = "Суммарное количество одного из товаров выходит за лимит продажи."
+                break
+    if len(basket.quantities) > 100:
+        issue = "В ссылке продавца может быть до 100 разных товаров."
+    return issue
+
+
 def recheck(purchase, source, fees):
     """Reprice the exact chosen articles. A different pack needs a new choice."""
     seller = SELLERS[source.store]
@@ -231,16 +245,7 @@ def recheck(purchase, source, fees):
     basket = Basket(seller, source.needs, choices, fees=fees)
     _apply_rechecked_prices(rows, source, basket)
     issue = basket.issue or next((row["issue"] for row in rows if row["issue"]), "")
-    if seller == LENTA:
-        for article_id, count in basket.quantities.items():
-            limits = articles[article_id].get("saleLimit") or {}
-            minimum, maximum, step = limits.get("min"), limits.get("max"), limits.get("step")
-            if ((minimum is not None and count < minimum) or (maximum is not None and count > maximum)
-                    or (step and Decimal(str(count)) % Decimal(str(step)))):
-                issue = "Суммарное количество одного из товаров выходит за лимит продажи."
-                break
-    if len(basket.quantities) > 100:
-        issue = "В ссылке продавца может быть до 100 разных товаров."
+    issue = _sale_limit_issue(seller, basket, articles, issue)
     # Fees were checked for the original composition. A price change can change the tariff.
     fees_current = not any(row["changed"] or row["issue"] for row in rows)
     return {
