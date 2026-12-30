@@ -43,34 +43,40 @@ def search_saved_live_basket(purchase, store):
     basket = search_live_comparison(purchase.text, store, purchase.address, **custom)
     if matching_lines:
         for index, line in enumerate(lines):
-            stored_need = stored_needs[index]
-            fallback = line.quantities.get(pin_target_key(store))
-            if line.quantities.get(store_key) or fallback:
-                basket.needs[index] = stored_need
-            if basket.errors.get(index) == PIN_UNVERIFIED and fallback and index in pinned:
-                target = replace(basket.needs[index], amount=fallback[0], unit=fallback[1])
-                current = _find_saved_offer(line.text, store, purchase.address, pinned[index], target)
-                if current and current.pid == pinned[index]:
-                    basket.choices[index] = [current, *(item for item in basket.choices[index] if item.pid != current.pid)]
-                    basket.errors.pop(index, None)
-            if line.quantities.get(removal_key(store_key)):
-                basket.picks[index] = None
-            for extra in stored_extras(line, store):
-                target = extra_need(basket.needs[index], extra)
-                current = _find_saved_offer(line.text, store, purchase.address, extra.pid, target)
-                if not current or current.pid != extra.pid:
-                    # A stale promotion must not turn a failed lookup into a known price.
-                    current = replace(extra, cost=None, promotion="", promo_unit_cost=None)
-                basket.extras.setdefault(index, []).append(current)
+            _restore_saved_line(
+                basket, index, line, store, store_key, purchase.address, stored_needs[index], pinned.get(index),
+            )
     return basket
+
+
+def _restore_saved_line(basket, index, line, store, store_key, address, stored_need, pinned_id):
+    fallback = line.quantities.get(pin_target_key(store))
+    if line.quantities.get(store_key) or fallback:
+        basket.needs[index] = stored_need
+    if basket.errors.get(index) == PIN_UNVERIFIED and fallback and pinned_id is not None:
+        target = replace(basket.needs[index], amount=fallback[0], unit=fallback[1])
+        current = _find_saved_offer(line.text, store, address, pinned_id, target)
+        if current:
+            basket.choices[index] = [current, *(item for item in basket.choices[index] if item.pid != current.pid)]
+            basket.errors.pop(index, None)
+    if line.quantities.get(removal_key(store_key)):
+        basket.picks[index] = None
+    for extra in stored_extras(line, store):
+        target = extra_need(basket.needs[index], extra)
+        current = _find_saved_offer(line.text, store, address, extra.pid, target)
+        if not current:
+            # A stale promotion must not turn a failed lookup into a known price.
+            current = replace(extra, cost=None, promotion="", promo_unit_cost=None)
+        basket.extras.setdefault(index, []).append(current)
 
 
 def _find_saved_offer(text, store, address, product_id, need):
     try:
         result = search_live_comparison(text, store, address, pinned={0: product_id}, needs=[need])
-        return result.at(0)
+        current = result.at(0)
     except (StoreError, ValueError):
         return None
+    return current if current and current.pid == product_id else None
 
 
 @dataclass(frozen=True)
@@ -90,28 +96,24 @@ def refresh_saved_live_basket(purchase, store, current_owner, *, first_only):
     if ticket.revision != purchase.revision:
         finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
         return StoreRefreshResult(accepted=False)
-    if store == "5ka":
-        return _refresh_guest_pyaterochka(purchase, ticket, current_owner)
+    sap = None
     try:
-        basket = search_saved_live_basket(purchase, store)
+        if store == "5ka":
+            needs = effective_needs(purchase.text, purchase.lines.all(), PurchaseOfferChoice.LIVE_STORES[store])
+            basket, sap = search_guest_pyaterochka(needs, purchase.address)
+        else:
+            basket = search_saved_live_basket(purchase, store)
     except (ValueError, StoreError):
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
     else:
         accepted = finish_store_search(owner_id=current_owner, ticket=ticket, basket=basket)
-    return StoreRefreshResult(accepted=accepted)
+    if not accepted or store != "5ka":
+        return StoreRefreshResult(accepted=accepted)
+    return _pyaterochka_refresh_result(purchase, ticket, current_owner, sap)
 
 
-def _refresh_guest_pyaterochka(purchase, ticket, current_owner):
+def _pyaterochka_refresh_result(purchase, ticket, current_owner, sap):
     lookup = {"owner_id": current_owner, "purchase_id": purchase.pk, "store": ticket.store}
-    try:
-        needs = effective_needs(purchase.text, purchase.lines.all(), PurchaseOfferChoice.LIVE_STORES["5ka"])
-        basket, sap = search_guest_pyaterochka(needs, purchase.address)
-    except (ValueError, StoreError):
-        accepted = finish_store_search(owner_id=current_owner, ticket=ticket, failed=True)
-    else:
-        accepted = finish_store_search(owner_id=current_owner, ticket=ticket, basket=basket)
-    if not accepted:
-        return StoreRefreshResult(accepted=False)
     status = read_store_search_status(**lookup)
     if status is None or status.ticket != ticket:
         return StoreRefreshResult(accepted=False)
@@ -120,23 +122,31 @@ def _refresh_guest_pyaterochka(purchase, ticket, current_owner):
     snapshot = fresh_live_snapshot(current_owner, purchase, ticket.store)
     if snapshot is None or snapshot.ticket != ticket:
         return StoreRefreshResult(accepted=False)
-    return StoreRefreshResult(accepted=True, pilot_payload={"store": "5ka", "status": "ready", "sap": sap,
-                         "choices": [[asdict(offer) for offer in row] for row in snapshot.basket.choices],
-                         "errors": snapshot.basket.errors})
+    return StoreRefreshResult(accepted=True, pilot_payload={
+        "store": "5ka",
+        "status": "ready",
+        "sap": sap,
+        "choices": [[asdict(offer) for offer in row] for row in snapshot.basket.choices],
+        "errors": snapshot.basket.errors,
+    })
 
 
 def saved_live_analog_target(purchase, store, request_id, line_id):
     snapshot = fresh_live_snapshot(purchase.owner, purchase, store)
-    lines = list(purchase.lines.all())
-    line_ids = [str(line.pk) for line in lines]
-    if not snapshot or str(snapshot.ticket.request_id) != request_id or line_id not in line_ids:
+    if not snapshot or str(snapshot.ticket.request_id) != request_id:
         return None
-    index = line_ids.index(line_id)
+    target = next(
+        ((index, line) for index, line in enumerate(purchase.lines.all()) if str(line.pk) == line_id),
+        None,
+    )
+    if target is None:
+        return None
+    index, line = target
     if snapshot.basket.picks.get(index, 0) is None or (
         index in snapshot.basket.errors and snapshot.basket.errors[index] != PIN_UNVERIFIED
     ):
         return None
-    return snapshot, index, lines[index]
+    return snapshot, index, line
 
 
 def saved_live_analog_snapshot_is_current(purchase, store, request_id):
