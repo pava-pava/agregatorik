@@ -6,10 +6,9 @@ from django.views.decorators.http import require_POST
 from .demo import example
 from .home_presentation import home_context
 from .models import AccountOwner, Purchase
-from .purchase_editing import (
-    editor_get_feedback, handle_address_book_post, handle_purchase_conflict, load_editor_purchase,
-    purchase_editor_action, restore_address_draft, save_purchase_editor,
-)
+from .purchase_address_drafts import handle_address_book_post, purchase_editor_action, restore_address_draft
+from .purchase_conflicts import handle_purchase_conflict
+from .purchase_editing import editor_get_feedback, load_editor_purchase, save_purchase_editor
 from .services.address_book import address_problem
 from .services.ownership import owner
 

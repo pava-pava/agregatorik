@@ -1,8 +1,5 @@
-import re
-import uuid
 from dataclasses import dataclass
 
-from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -10,12 +7,12 @@ from django.views.decorators.http import require_POST
 
 from agregatorik.model import parse, split_list
 
-from .models import Purchase, PurchaseConflict, PurchaseLine
-from .services.address_book import address_problem, store_address_draft, take_address_draft, update_address_book
+from .models import Purchase, PurchaseLine
+from .purchase_conflicts import create_purchase_conflict, redirect_to_purchase_comparison
+from .purchase_editor_forms import posted_revision, validate_purchase_input
+from .services.address_book import address_problem
 from .services.ownership import owner
-from .services.purchases import (
-    create_purchase, current_purchase, update_purchase_at_revision, update_purchase_line,
-)
+from .services.purchases import create_purchase, current_purchase, update_purchase_at_revision, update_purchase_line
 
 
 def load_editor_purchase(request, current_owner):
@@ -25,7 +22,6 @@ def load_editor_purchase(request, current_owner):
             return HttpResponse(status=404)
         return get_object_or_404(Purchase, pk=int(requested_purchase_id), owner=current_owner)
     return current_purchase(request, current_owner)
-
 
 
 def editor_get_feedback(request, purchase):
@@ -39,99 +35,6 @@ def editor_get_feedback(request, purchase):
     return error, needs, line_errors, list_error, address_error
 
 
-def redirect_to_purchase_comparison(purchase):
-    destination = reverse("purchase_comparison", args=[purchase.pk])
-    return redirect(f"{destination}?live=1")
-
-
-def validate_purchase_input(address, text):
-    """Validate site form rows without changing the shared bot/Mini App parser."""
-    rows = [(number, product) for number, physical in enumerate(text.splitlines(), 1)
-            for product in split_list(physical)]
-    errors = []
-    list_error = ""
-    address_error = ""
-    if not rows:
-        list_error = "Добавьте хотя бы один продукт в список."
-    elif len(rows) > 15:
-        list_error = "В списке может быть не больше 15 продуктов."
-    else:
-        for number, value in rows:
-            try:
-                parse(value)
-            except ValueError as exc:
-                message = str(exc)
-                if "одно количество" in message:
-                    message = "Укажите одно количество для продукта, например «молоко 1 л»."
-                elif "от 1 до 15" in message:
-                    message = "Уточните название продукта и количество."
-                errors.append({"line": number, "message": message})
-    if not address.strip():
-        address_error = "Укажите адрес доставки."
-    else:
-        address_error = address_problem(address)
-    if list_error or errors or address_error:
-        return [], errors, list_error, address_error
-    # Per product validation above handles line errors and split_list gives the
-    # same product boundaries as parse. Parse the entire list only once.
-    return parse(text), [], "", ""
-
-
-def _posted_revision(request):
-    try:
-        return int(request.POST.get("revision", ""))
-    except (TypeError, ValueError):
-        return None
-
-
-def handle_purchase_conflict(request, current_owner, posted_id, action):
-    if not posted_id.isdecimal():
-        return HttpResponse(status=404)
-    purchase = get_object_or_404(Purchase, pk=int(posted_id), owner=current_owner)
-    try:
-        conflict_id = uuid.UUID(request.POST.get("conflict_id", ""))
-    except (ValueError, AttributeError):
-        return HttpResponse(status=404)
-    draft = get_object_or_404(PurchaseConflict, pk=conflict_id, purchase=purchase)
-    request.session["site_purchase"] = purchase.pk
-    if action == "discard_conflict":
-        draft.delete()
-        request.session.pop(f"site_conflict_catalog_choices_{draft.pk}", None)
-        return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#conflicts")
-
-    proposed_address = request.POST.get("draft_address", draft.address)[:200]
-    if proposed_address != draft.address:
-        PurchaseConflict.objects.filter(pk=draft.pk, purchase=purchase).update(address=proposed_address)
-        draft.address = proposed_address
-    if address_problem(proposed_address) and not address_problem(purchase.address):
-        return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={draft.pk}&invalid_conflict_address=1#conflicts")
-
-    expected_revision = _posted_revision(request)
-    changed = 0
-    if expected_revision is not None:
-        with transaction.atomic():
-            changed = update_purchase_at_revision(
-                purchase, current_owner, expected_revision, address=draft.address, text=draft.text,
-                load_choices=lambda: draft.catalog_choices or request.session.pop(
-                    f"site_conflict_catalog_choices_{draft.pk}", [],
-                ),
-            )
-            if changed:
-                draft.delete()
-    if changed:
-        _, line_errors, list_error, address_error = validate_purchase_input(purchase.address, purchase.text)
-        invalid = bool(address_error or line_errors or list_error)
-        if request.POST.get("after_resolve") == "compare" and not invalid:
-            return redirect_to_purchase_comparison(purchase)
-        if invalid:
-            return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&saved_invalid=1#result")
-        return redirect(f"{reverse('home')}?purchase_id={purchase.pk}#result")
-    # The draft row is deliberately retained. The next GET shows the
-    # latest saved values and this draft so the user can confirm again.
-    return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={draft.pk}#conflicts")
-
-
-
 @dataclass
 class PurchaseEditorResult:
     purchase: Purchase | None
@@ -141,24 +44,6 @@ class PurchaseEditorResult:
     list_error: str
     address_error: str
     form_catalog_choices: list[str]
-
-
-def create_purchase_conflict(purchase, *, address, text, base_revision, catalog_choices):
-    conflict = PurchaseConflict.objects.create(
-        purchase=purchase, address=address, text=text,
-        base_revision=base_revision, catalog_choices=catalog_choices,
-    )
-    return redirect(f"{reverse('home')}?purchase_id={purchase.pk}&conflict={conflict.pk}#conflicts")
-
-
-def restore_address_draft(request, current_owner, purchase):
-    draft = take_address_draft(current_owner, purchase.pk, request.GET.get("address_draft", ""))
-    if draft and purchase.revision != draft.get("revision"):
-        return create_purchase_conflict(
-            purchase, address=draft.get("address", ""), text=draft.get("text", ""),
-            base_revision=draft.get("revision"), catalog_choices=draft.get("catalog_choices", []),
-        )
-    return draft
 
 
 def save_purchase_editor(request, current_owner, purchase, *, posted_id, action, form_address, form_text):
@@ -191,7 +76,7 @@ def save_purchase_editor(request, current_owner, purchase, *, posted_id, action,
     else:
         purchase = target
         request.session["site_purchase"] = purchase.pk
-        expected_revision = _posted_revision(request) if posted_id else None
+        expected_revision = posted_revision(request) if posted_id else None
         invalid_address = (expected_revision == purchase.revision
                            and address_problem(form_address)
                            and not address_problem(purchase.address))
@@ -224,59 +109,6 @@ def save_purchase_editor(request, current_owner, purchase, *, posted_id, action,
     )
 
 
-
-def purchase_editor_action(form):
-    for action in ("rename_address", "delete_address", "select_address", "set_primary"):
-        if form.get(action, ""):
-            return action
-    return form.get("intent", "")
-
-
-@dataclass
-class AddressBookPost:
-    address_book: list
-    primary_address: str
-    address: str
-    error: str
-    keep_draft: bool
-    text: str
-    label: str
-    new_address: str
-    catalog_choices: list[str]
-
-
-def handle_address_book_post(request, current_owner, account, action, address_book, primary_address):
-    if action not in ("save_address", "select_address", "set_primary", "rename_address", "delete_address"):
-        return None
-
-    form = request.POST
-    purchase_id = form.get("purchase_id", "")
-    if purchase_id:
-        if not re.fullmatch("[0-9]{1,18}", purchase_id):
-            return HttpResponse(status=404)
-        if not Purchase.objects.filter(pk=int(purchase_id), owner=current_owner).exists():
-            return HttpResponse(status=404)
-
-    text = form.get("text", "")[:4000]
-    address_book, primary_address, address, error = update_address_book(
-        request, account, action, address_book, primary_address,
-    )
-    keep_draft = bool(error) or action in ("set_primary", "rename_address", "delete_address")
-    if keep_draft and purchase_id:
-        draft_id = store_address_draft(
-            current_owner, purchase_id, form, address=address, text=text, error=error,
-        )
-        return redirect(f"{reverse('home')}?purchase_id={purchase_id}&address_draft={draft_id}")
-
-    # An unsaved draft stays in the submitting tab, even if another tab saved a purchase.
-    return AddressBookPost(
-        address_book, primary_address, address, error, keep_draft, text,
-        form.get("label", "Дом") if error else "Дом",
-        form.get("new_address", "") if error else "",
-        form.getlist("catalog_choice")[:30] if keep_draft else [],
-    )
-
-
 @require_POST
 def change_line(request, purchase_id, line_id):
     current_owner = owner(request)
@@ -285,7 +117,7 @@ def change_line(request, purchase_id, line_id):
     submitted = request.POST.get("line_text", "").strip()
     action = request.POST.get("action", "")
     expected = request.POST.get("snapshot", "")
-    expected_revision = _posted_revision(request)
+    expected_revision = posted_revision(request)
     error = ""
     if action not in ("save", "delete"):
         error = "Неизвестное действие."
