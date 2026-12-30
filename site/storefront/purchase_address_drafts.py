@@ -35,11 +35,13 @@ def handle_address_book_post(request, current_owner, account, action, address_bo
         return None
 
     form = request.POST
-    purchase_id = form.get("purchase_id", "")
-    if purchase_id:
-        if not re.fullmatch("[0-9]{1,18}", purchase_id):
+    raw_purchase_id = form.get("purchase_id", "")
+    purchase_id = None
+    if raw_purchase_id:
+        if not re.fullmatch("[0-9]{1,18}", raw_purchase_id):
             return HttpResponse(status=404)
-        if not Purchase.objects.filter(pk=int(purchase_id), owner=current_owner).exists():
+        purchase_id = int(raw_purchase_id)
+        if not Purchase.objects.filter(pk=purchase_id, owner=current_owner).exists():
             return HttpResponse(status=404)
 
     text = form.get("text", "")[:4000]
@@ -47,7 +49,7 @@ def handle_address_book_post(request, current_owner, account, action, address_bo
         request, account, action, address_book, primary_address,
     )
     keep_draft = bool(error) or action in ("set_primary", "rename_address", "delete_address")
-    if keep_draft and purchase_id:
+    if keep_draft and purchase_id is not None:
         draft_id = store_address_draft(
             current_owner, purchase_id, form, address=address, text=text, error=error,
         )

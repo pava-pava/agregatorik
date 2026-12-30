@@ -155,6 +155,21 @@ class GuestPurchaseTests(TestCase):
             self.assertEqual(replay.context['form_text'], 'Хлеб')
         self.assertEqual(client.get('/').context['form_text'], 'Хлеб')
 
+    def test_address_draft_uses_canonical_purchase_id(self):
+        client = Client()
+        post_home(client, 'Арбат, 1', 'Хлеб')
+        purchase = Purchase.objects.get()
+        response = client.post('/', {
+            'purchase_id': f'0{purchase.pk}', 'revision': purchase.revision,
+            'address': purchase.address, 'intent': 'save_address',
+            'new_address': '', 'text': 'Бананы 1 кг',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response['Location'].startswith(f'/?purchase_id={purchase.pk}&address_draft='))
+        page = client.get(response['Location'])
+        self.assertContains(page, 'Укажите улицу и дом')
+        self.assertEqual(page.context['form_text'], 'Бананы 1 кг')
+
     def test_address_draft_rejects_malformed_purchase_id(self):
         client = Client()
         response = client.post('/', {
