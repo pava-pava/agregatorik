@@ -119,7 +119,7 @@ flowchart TD
 Точки входа и ожидаемые области изменений:
 
 - Ядро `agregatorik/stores.py`, `agregatorik/service.py`, `agregatorik/model.py`, новые файлы клиентов X5 при необходимости. Проверить совместимость CLI и Mini App, которые могут использовать двухсетевой интерфейс.
-- Текущие модули Django, поиска и сравнения перечислены в [карте кода](obsidian/code-map.md#django-сайт). Устранить двухсетевые предположения о выборах, снимках, общем наборе товаров и передаче. Оставить текущие имена маршрутов, расширять валидные ID.
+- Текущие модули Django, поиска и сравнения перечислены в [карте кода](code-map.md#django-сайт). Устранить двухсетевые предположения о выборах, снимках, общем наборе товаров и передаче. Оставить текущие имена маршрутов, расширять валидные ID.
 - UI `site/storefront/templates/storefront/home.html`, `demo.html`, `shopping.html` и частичные шаблоны сравнения. Проверить `static/storefront/shopping.js`, `comparison.js`, `live-comparison.js`, `shopping.css` и соседние сценарии каталога.
 - Существующие тесты `tests/`, `site/storefront/tests/test_live_search.py`, `test_live_catalog.py`, `test_store_search_requests.py`, `test_comparison_quantities.py`, `test_live_substitutes.py`, `test_seller_handoff.py`, `test_accounts.py`. Расширять именно затронутые сценарии. Для нового адаптера тесты нормализации и расхождения цены выдачи с деталью.
 

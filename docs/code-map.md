@@ -1,19 +1,12 @@
----
-title: Agregatorik — карта кода
-tags:
-  - agregatorik
-  - architecture
-aliases:
-  - Карта кода Agregatorik
----
-
 # Карта кода
 
-[[project|Устройство проекта]] · [[refactoring-report|Отчёт о рефакторинге]]
+[Запуск в WSL](../README.md#сайт-локально) · [Состояние и блокеры](../HANDOFF.md) · [Очередь и проверки](../PLAN.md) · [Публикация](operations.md#публикация-макета)
+
+[Руководство по сайту](site-guide.md) описывает сценарии, шаблоны и статику. [Контракты](site-contracts.md) фиксируют правила владения и хранения данных. Сайт использует отдельную SQLite-базу. Владелец покупки определяется по гостевой сессии или аккаунту.
 
 ## Django-сайт
 
-HTTP-маршруты собраны в `site/siteconfig/urls.py`. В таблице пути модулей указаны относительно `site/storefront/`.
+[Маршруты](../site/siteconfig/urls.py) ведут в [site/storefront/](../site/storefront/). Пути в таблице указаны относительно этого каталога.
 
 | Сценарий | HTTP и представление | Правила и состояние |
 |---|---|---|
@@ -39,7 +32,7 @@ HTTP-маршруты собраны в `site/siteconfig/urls.py`. В табли
 - `services/store_searches.py` открывает и завершает поиск, читает состояние и проверяет актуальность записи.
 - `services/basket_snapshot.py` кодирует и восстанавливает снимок корзины.
 - `services/live_purchase_search.py` получает выдачу сети, включая закрытый пилот Пятёрочки, координирует выбор, поиск аналогов и загрузку фото. `offer_presentation.py` готовит карточки и подписывает токены аналогов.
-- `agregatorik/x5_pilot.py` распознаёт проверку браузера и отказ в доступе при выборе гостевого адреса. См. [[x5-pilot-wsl|проверки пилота в WSL]].
+- [Гостевой пилот Пятёрочки](../agregatorik/x5_pilot.py) распознаёт проверку браузера и отказ в доступе при выборе адреса. См. [команды запуска](operations.md#локальные-команды-пилота-пятёрочки) и [результаты проверок в Windows и WSL](../research/site-search-checks.md#закрытый-гостевой-пилот-пятёрочки).
 - `services/store_offer_choices.py` применяет выбор, добавляет товар и восстанавливает исходное предложение. `services/purchase_quantities.py` обновляет количество и сохраняет затронутые снимки через общую проверку актуальности.
 
 ### Поиск и адрес для Ленты
@@ -65,8 +58,8 @@ HTTP-маршруты собраны в `site/siteconfig/urls.py`. В табли
 
 ## Проверки
 
-Запускайте `bash scripts/check.sh` из корня репозитория в WSL. Этот же скрипт запускает `.github/workflows/check.yml` при push и pull request. Скрипт выполняет общий unittest, проверку миграций Django, тесты JavaScript и `git diff --check` для рабочего дерева. Сценарии Django используют имена `test_*.py` и находятся штатной командой `site/.venv-wsl/bin/python site/manage.py test storefront`.
+Из корня в WSL запусти `bash scripts/check.sh`. [Скрипт](../scripts/check.sh) проверяет ядро, миграции, Django, JavaScript и рабочий дифф. [GitHub Actions](../.github/workflows/check.yml) дополнительно проверяет пробельные ошибки в коммитах push и pull request.
 
-В CI отдельный шаг `Check committed changes` проверяет пробельные ошибки в коммитах. Для pull request он сравнивает ветку с общей базой, для обычного push — предыдущий и новый коммиты. При первом push ветки используется общая база с основной веткой, если она доступна. Для первой истории сравнение идёт с пустым деревом.
-
-Для проверки отдельных сценариев смотрите `site/storefront/tests/test_guest.py` и `test_accounts.py` для покупки и адресной книги, `test_store_search_requests.py` и `test_live_substitutes.py` для живой выдачи, `test_seller_handoff.py` для передачи. Остальные проверки по типу правки перечислены в [[PLAN#Проверка каждой задачи|PLAN]].
+- [Тесты ядра и JavaScript](../tests/).
+- [Тесты Django](../site/storefront/tests/) — `site/.venv-wsl/bin/python site/manage.py test storefront`. Покупки и адреса проверяют `test_guest.py` и `test_accounts.py`, выдачу и замены — `test_store_search_requests.py` и `test_live_substitutes.py`, передачу — `test_seller_handoff.py`.
+- [Проверки по типу правки](../PLAN.md#проверка-каждой-задачи) и [архив ручных проверок поиска](../research/site-search-checks.md).
