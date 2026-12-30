@@ -11,8 +11,9 @@ from agregatorik.stores import LIVE_STORE_IDS, STORES, StoreError
 from ..models import Purchase, PurchaseOfferChoice, PurchaseStoreSearch
 from .live_search import PIN_UNVERIFIED, live_product_photo, search_guest_pyaterochka, search_live_comparison, search_store
 from .quantities import effective_needs, extra_need, pin_target_key, removal_key, replacement_need, stored_extras
+from .store_offer_choices import choose_store_offer
 from .store_searches import (
-    StaleStoreSearch, begin_store_search, choose_store_offer, finish_store_search, fresh_live_snapshot, read_store_search_status,
+    StaleStoreSearch, begin_store_search, finish_store_search, fresh_live_snapshot, read_store_search_status,
 )
 
 

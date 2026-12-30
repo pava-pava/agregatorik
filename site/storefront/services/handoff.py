@@ -1,9 +1,8 @@
 import uuid
 from dataclasses import asdict, dataclass, replace
-from datetime import timedelta
 from decimal import Decimal
 
-from django.db.models import F, QuerySet
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from agregatorik.model import Basket, Offer, offer, rub, size
@@ -12,7 +11,7 @@ from agregatorik.stores import Client, LENTA, VV, STORES, StoreError
 from ..models import PurchaseStoreSearch
 from .fees import _fee_key, live_fee_signature
 from .quantities import extra_need
-from .store_searches import StoreSearchSnapshot, fresh_live_snapshot
+from .store_searches import StoreSearchSnapshot, fresh_live_snapshot, ready_store_slots
 
 
 SELLERS = {spec.id: spec.label for spec in STORES.values() if spec.handoff}
@@ -37,11 +36,8 @@ class HandoffContext:
 
 def load_handoff_context(session, purchase, buyer, store):
     snapshot = fresh_live_snapshot(buyer, purchase, store)
-    slots = PurchaseStoreSearch.objects.filter(
-        purchase_id=purchase.pk, purchase__owner=buyer, purchase__revision=purchase.revision,
-        store=store, status="ready", revision=purchase.revision,
-        request_id=F("last_success_request_id"), last_success_revision=purchase.revision,
-        last_success_at__gte=timezone.now() - timedelta(minutes=15),
+    slots = ready_store_slots(
+        owner_id=buyer, purchase_id=purchase.pk, revision=purchase.revision, store=store,
     )
     fee_key = _fee_key(purchase, store, True)
     session_key = fee_key + ":handoff"

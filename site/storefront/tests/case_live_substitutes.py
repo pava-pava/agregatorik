@@ -433,7 +433,7 @@ class LiveSubstituteTests(TestCase):
             self.assertEqual(pinned[0], 11)
             return Basket(store, needs, [[Offer(11, "Молоко 1 л", 2, 20000, 2000, "мл", 5)]])
 
-        with patch("storefront.services.store_searches.search_live_comparison", side_effect=restore):
+        with patch("storefront.services.store_offer_choices.search_live_comparison", side_effect=restore):
             undone = self.client.post(self.base + "live/choose/", {**data, "action": "undo"}, follow=True)
         self.assertEqual(undone.status_code, 200)
         basket = undone.context["live_stores"]["vv"]["snapshot"].basket
@@ -463,7 +463,7 @@ class LiveSubstituteTests(TestCase):
             self.assertEqual(pinned[0], 11)
             return Basket(store, needs, [[milk]])
 
-        with patch("storefront.services.store_searches.search_live_comparison", side_effect=restore):
+        with patch("storefront.services.store_offer_choices.search_live_comparison", side_effect=restore):
             undone = self.client.post(self.base + "live/choose/", {**data, "action": "undo"}, follow=True)
         self.assertEqual(undone.status_code, 200)
         self.assertEqual(undone.context["live_stores"]["vv"]["snapshot"].basket.quantities, {11: 1})

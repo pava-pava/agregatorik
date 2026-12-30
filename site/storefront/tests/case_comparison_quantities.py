@@ -109,7 +109,7 @@ class ComparisonQuantityTests(TestCase):
             count = (need.amount + 499) // 500
             item = Offer(11, "Молоко 500 мл", count, count * 5000, count * 500, "мл", 5)
             return Basket(store, needs, [[item]])
-        with patch("storefront.services.store_searches.search_live_comparison", side_effect=recheck_milk) as recheck:
+        with patch("storefront.services.store_offer_choices.search_live_comparison", side_effect=recheck_milk) as recheck:
             response = self.client.post(self.base + "live/choose/", {
                 "store": "vv", "revision": self.purchase.revision, "request_id": self.snapshot("vv").ticket.request_id,
                 "line_id": self.line.pk, "action": "undo",
@@ -519,7 +519,7 @@ class ComparisonQuantityTests(TestCase):
             self.assertEqual(pinned[0], milk.pid)
             return Basket(store, needs, [[Offer(11, "Молоко 500 мл", 4, 20000, 2000, "мл", 5)]])
 
-        with patch("storefront.services.store_searches.search_live_comparison", side_effect=recheck_original):
+        with patch("storefront.services.store_offer_choices.search_live_comparison", side_effect=recheck_original):
             undone = self.client.post(self.base + "live/choose/", {
                 "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
                 "line_id": self.line.pk, "action": "undo",
@@ -575,7 +575,7 @@ class ComparisonQuantityTests(TestCase):
             self.assertEqual(pinned[0], original.pid)
             return Basket(store, needs, [[Offer(11, "Молоко 500 мл", 3, 30000, 1500, "мл", 5)]])
 
-        with patch("storefront.services.store_searches.search_live_comparison", side_effect=restore):
+        with patch("storefront.services.store_offer_choices.search_live_comparison", side_effect=restore):
             undone = self.client.post(self.base + "live/choose/", {
                 "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
                 "line_id": self.line.pk, "action": "undo",
@@ -637,7 +637,7 @@ class ComparisonQuantityTests(TestCase):
             self.assertEqual(pinned[0], 11)
             return Basket(store, needs, [[Offer(11, "Молоко 500 мл", 2, 10000, 1000, "мл", 5)]])
 
-        with patch("storefront.services.store_searches.search_live_comparison", side_effect=recheck):
+        with patch("storefront.services.store_offer_choices.search_live_comparison", side_effect=recheck):
             undone = self.client.post(self.base + "live/choose/", {
                 "store": "vv", "revision": self.purchase.revision, "request_id": ticket.request_id,
                 "line_id": self.line.pk, "action": "undo",
