@@ -62,11 +62,37 @@
 
 ## Локальные команды пилота Пятёрочки
 
-Из корня репозитория в отдельном окружении с [Camoucat и Playwright](../research/requirements-x5-pilot.txt) и установленным браузером Camoufox:
+Подготовка отдельного окружения пилота из корня репозитория в WSL. Для запуска браузера с окном нужен работающий WSLg. Команды установки используют pip из [окружения сайта](../README.md#сайт-локально) и ставят [зависимости пилота](../research/requirements-x5-pilot.txt) отдельно.
 
 ```bash
-python3 -m agregatorik.x5_pilot --guest --address "Москва, улица Покрышкина, 4" "молоко 1 л"
-python3 -m agregatorik.x5_pilot --address "Москва, улица Покрышкина, 4" "молоко 1 л"
+pilot_dir="$PWD/site/.local/x5-pilot-wsl"
+python3 -m venv --without-pip "$pilot_dir"
+site/.venv-wsl/bin/python -m pip --python "$pilot_dir/bin/python" install -r research/requirements-x5-pilot.txt
+
+export XDG_CACHE_HOME="$pilot_dir/cache"
+export XDG_CONFIG_HOME="$pilot_dir/config"
+export XDG_DATA_HOME="$pilot_dir/data"
+"$pilot_dir/bin/python" -m camoucat sync
+"$pilot_dir/bin/python" -m camoucat set official/stable/159.0-beta.48
+"$pilot_dir/bin/python" -m camoucat fetch
 ```
 
-Гостевой запуск выбирает адрес в чистом временном контексте и обращается к каталогу подтверждённого SAP. Запуск без `--guest` требует ручного входа и выбора адреса. Оба режима закрывают контекст после результата. Версии пакетов взяты из локального окружения Windows. Установка и живой запуск пилота в WSL отдельно не подтверждены.
+Если Camoucat сообщает об отсутствии `libasound.so.2`, в Ubuntu 26.04 x86-64 можно распаковать пакет локально.
+
+```bash
+mkdir -p "$pilot_dir/debs"
+(
+  cd "$pilot_dir/debs" &&
+  apt-get download libasound2t64 &&
+  dpkg-deb -x ./libasound2t64_*.deb "$pilot_dir/syslibs"
+)
+export LD_LIBRARY_PATH="$pilot_dir/syslibs/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+Для запуска из того же терминала:
+
+```bash
+"$pilot_dir/bin/python" -m agregatorik.x5_pilot --guest --address "Москва, улица Покрышкина, 4" "молоко 1 л"
+```
+
+Гостевой запуск выбирает адрес в чистом временном контексте и обращается к каталогу подтверждённого SAP. Запуск без `--guest` требует ручного входа и выбора адреса. Оба режима закрывают контекст после результата.
