@@ -157,7 +157,7 @@ Windows-окружение `site/.venv` в WSL не используется. М
 
 Полный прогон из корня проекта — `bash scripts/check.sh`.
 
-Проверка сайта: `site/.venv-wsl/bin/python site/manage.py test storefront --pattern="case_*.py"`.
+Проверка сайта: `site/.venv-wsl/bin/python site/manage.py test storefront`.
 
 Пример сравнения на вымышленных товарах доступен по ссылке «Посмотреть пример сравнения» на главной или по адресу `/demo/`. Данные примера не относятся к вашему списку и не отправляются продавцам.
 

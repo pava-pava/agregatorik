@@ -207,14 +207,14 @@ Django 5.2.20 обслуживает формы, сессии, авториза�
 
 | Файл | Сценарии |
 |---|---|
-| case_guest.py | Гостевые покупки, редактирование, конфликты, демо, сборы |
-| case_accounts.py | Регистрация, вход, перенос и изоляция данных |
-| case_live_catalog.py | Живой каталог, адрес, выбор и закрепление артикула |
-| case_live_search.py | Независимые поиски и обработка ответов |
-| case_store_search_requests.py | Ревизии, UUID, ошибки, просроченные и запоздалые результаты |
-| case_live_substitutes.py | Аналоги, дополнительный поиск, добавление, выбор и фото |
-| case_comparison_quantities.py | Общие и отдельные количества, несколько товаров, удаление, сохранение, состав |
-| case_seller_handoff.py | Повторная сверка, ссылка, защита от повторного и чужого подтверждения |
+| test_guest.py | Гостевые покупки, редактирование, конфликты, демо, сборы |
+| test_accounts.py | Регистрация, вход, перенос и изоляция данных |
+| test_live_catalog.py | Живой каталог, адрес, выбор и закрепление артикула |
+| test_live_search.py | Независимые поиски и обработка ответов |
+| test_store_search_requests.py | Ревизии, UUID, ошибки, просроченные и запоздалые результаты |
+| test_live_substitutes.py | Аналоги, дополнительный поиск, добавление, выбор и фото |
+| test_comparison_quantities.py | Общие и отдельные количества, несколько товаров, удаление, сохранение, состав |
+| test_seller_handoff.py | Повторная сверка, ссылка, защита от повторного и чужого подтверждения |
 
 В корне проекта tests/test_comparison_refresh.cjs проверяет JavaScript обновления сравнения. Общий unittest проверяет также общую предметную логику и другие части проекта.
 
@@ -231,7 +231,7 @@ site/.venv-wsl/bin/python site/manage.py runserver 127.0.0.1:8090
 
 ```bash
 python3 -W error -m unittest -q
-site/.venv-wsl/bin/python site/manage.py test storefront --pattern="case_*.py"
+site/.venv-wsl/bin/python site/manage.py test storefront
 node --test tests/*.cjs
 ```
 

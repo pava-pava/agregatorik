@@ -60,6 +60,8 @@ HTTP-маршруты собраны в `site/siteconfig/urls.py`. В табли
 
 ## Проверки
 
-Запускайте `bash scripts/check.sh` из корня репозитория в WSL. Этот же скрипт запускает `.github/workflows/check.yml` при push и pull request. Скрипт выполняет общий unittest, проверку миграций Django, тесты сценариев `case_*.py`, тесты JavaScript и `git diff --check`.
+Запускайте `bash scripts/check.sh` из корня репозитория в WSL. Этот же скрипт запускает `.github/workflows/check.yml` при push и pull request. Скрипт выполняет общий unittest, проверку миграций Django, тесты JavaScript и `git diff --check` для рабочего дерева. Сценарии Django используют имена `test_*.py` и находятся штатной командой `site/.venv-wsl/bin/python site/manage.py test storefront`.
 
-Для проверки отдельных сценариев смотрите `site/storefront/tests/case_guest.py` и `case_accounts.py` для покупки и адресной книги, `case_store_search_requests.py` и `case_live_substitutes.py` для живой выдачи, `case_seller_handoff.py` для передачи. Остальные проверки по типу правки перечислены в [[PLAN#Проверка каждой задачи|PLAN]].
+В CI отдельный шаг `Check committed changes` проверяет пробельные ошибки в коммитах. Для pull request он сравнивает ветку с общей базой, для обычного push — предыдущий и новый коммиты. При первом push ветки используется общая база с основной веткой, если она доступна. Для первой истории сравнение идёт с пустым деревом.
+
+Для проверки отдельных сценариев смотрите `site/storefront/tests/test_guest.py` и `test_accounts.py` для покупки и адресной книги, `test_store_search_requests.py` и `test_live_substitutes.py` для живой выдачи, `test_seller_handoff.py` для передачи. Остальные проверки по типу правки перечислены в [[PLAN#Проверка каждой задачи|PLAN]].
