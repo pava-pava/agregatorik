@@ -6,10 +6,11 @@ from .auchan import AuchanCatalogAdapter
 from .auchan_address import AuchanDelivery
 from .kuper import KuperCatalogAdapter
 from .lavka import LavkaCatalogAdapter
+from .magnit import MagnitCatalogAdapter
 from .model import Basket, catalog_photo_url, offer, options
 from .pyaterochka import PyaterochkaCatalogAdapter
-from .stores import (AUCHAN_PILOT, KUPER_PILOT, LAVKA_PILOT, LENTA, LOCAL_PILOTS, STORES, VV, Client,
-                     StoreError, store_spec)
+from .stores import (AUCHAN_PILOT, KUPER_PILOT, LAVKA_PILOT, LENTA, LOCAL_PILOTS, MAGNIT_PILOT,
+                     STORES, VV, Client, StoreError, store_spec)
 
 
 class McpCatalogAdapter:
@@ -70,10 +71,11 @@ class VkusVillCatalogAdapter(McpCatalogAdapter):
 class Market:
     adapter_types = {"lenta": LentaCatalogAdapter, "vv": VkusVillCatalogAdapter,
                      "5ka": PyaterochkaCatalogAdapter, "auchan": AuchanCatalogAdapter,
-                     "lavka": LavkaCatalogAdapter, "kuper": KuperCatalogAdapter}
+                     "lavka": LavkaCatalogAdapter, "kuper": KuperCatalogAdapter,
+                     "magnit": MagnitCatalogAdapter}
 
     def __init__(self, *, pyaterochka_pilot_client=None, auchan_pilot_client=None,
-                 lavka_pilot_client=None, kuper_pilot_client=None):
+                 lavka_pilot_client=None, kuper_pilot_client=None, magnit_pilot_client=None):
         self.clients = {name: Client(name) for name in (LENTA, VV)}
         self._pyaterochka_pilot = pyaterochka_pilot_client is not None
         if self._pyaterochka_pilot:
@@ -84,6 +86,8 @@ class Market:
             self.clients[LAVKA_PILOT.label] = lavka_pilot_client
         if kuper_pilot_client is not None:
             self.clients[KUPER_PILOT.label] = kuper_pilot_client
+        if magnit_pilot_client is not None:
+            self.clients[MAGNIT_PILOT.label] = magnit_pilot_client
         self.place = ""
         self.sid = None
         self.resolved_stores = {}
@@ -142,7 +146,7 @@ class Market:
         """Public one-store search used by request-scoped callers.
 
         Omit the address for VkusVill's public catalog and the fixed-store
-        Auchan pilot. Kuper searches a local snapshot and optionally checks
+        Auchan and Magnit pilots. Kuper searches a local snapshot and optionally checks
         that its store delivers to the supplied address.
         """
         spec = store_spec(store)

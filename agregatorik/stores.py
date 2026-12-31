@@ -38,7 +38,8 @@ LIVE_CHOICE_KEYS = {store_id: "lv-" + store_id for store_id in STORES}
 AUCHAN_PILOT = StoreSpec("auchan", "Ашан", False)
 LAVKA_PILOT = StoreSpec("lavka", "Яндекс Лавка", True)
 KUPER_PILOT = StoreSpec("kuper", "Купер", False)
-LOCAL_PILOTS = (AUCHAN_PILOT, LAVKA_PILOT, KUPER_PILOT)
+MAGNIT_PILOT = StoreSpec("magnit", "Магнит", False)
+LOCAL_PILOTS = (AUCHAN_PILOT, LAVKA_PILOT, KUPER_PILOT, MAGNIT_PILOT)
 
 
 def store_spec(store):

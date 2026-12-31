@@ -53,6 +53,7 @@
 | `agregatorik/model.py` | Разбор списка, потребности и предложения, корзина, расчёты в копейках |
 | `agregatorik/service.py` | Операции `Market`, поиск, сравнение и работа с продавцами |
 | `agregatorik/stores.py` | Клиенты магазинов, транспорт MCP и форматы данных |
+| [agregatorik/magnit.py](../agregatorik/magnit.py) | Гостевые категории и карточки одной точки Магнита через `Market(magnit_pilot_client=...)`, [запуск и ограничения](../research/magnit-catalog-2027-01-01.md#как-повторить) |
 | [agregatorik/kuper.py](../agregatorik/kuper.py) | Выгрузки Fulfillment одной точки через `Market(kuper_pilot_client=...)`, [запуск и проверка адреса](../research/kuper-catalog-2026-12-31.md#как-повторить) |
 | [agregatorik/auchan_address.py](../agregatorik/auchan_address.py) | [Магазин доставки и ближайший каталог Ашана](../research/auchan-catalog-2026-12-31.md#выбор-магазина-по-адресу) через `AuchanDelivery` и `nearest_catalog` |
 | [agregatorik/auchan_share.py](../agregatorik/auchan_share.py) | [Локальная передача Ашана](../research/auchan-catalog-2026-12-31.md#гостевая-передача-по-ссылке) через `Market.share(basket, auchan_browser=browser)`, проверка предпросмотра в отдельном гостевом сеансе |
