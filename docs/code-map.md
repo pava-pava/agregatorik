@@ -54,6 +54,7 @@
 | `agregatorik/service.py` | Операции `Market`, поиск, сравнение и работа с продавцами |
 | `agregatorik/stores.py` | Клиенты магазинов, транспорт MCP и форматы данных |
 | [agregatorik/kuper.py](../agregatorik/kuper.py) | Выгрузки Fulfillment одной точки через `Market(kuper_pilot_client=...)`, [запуск и проверка адреса](../research/kuper-catalog-2026-12-31.md#как-повторить) |
+| [agregatorik/auchan_address.py](../agregatorik/auchan_address.py) | [Магазин доставки и ближайший каталог Ашана](../research/auchan-catalog-2026-12-31.md#выбор-магазина-по-адресу) через `AuchanDelivery` и `nearest_catalog` |
 | [agregatorik/auchan_share.py](../agregatorik/auchan_share.py) | [Локальная передача Ашана](../research/auchan-catalog-2026-12-31.md#гостевая-передача-по-ссылке) через `Market.share(basket, auchan_browser=browser)`, проверка предпросмотра в отдельном гостевом сеансе |
 | [agregatorik/auchan.py](../agregatorik/auchan.py) | Гостевой каталог заданной точки Ашана через `Market(auchan_pilot_client=...)`, [пример запуска](../research/auchan-catalog-2026-12-31.md#как-повторить) |
 | [agregatorik/lavka.py](../agregatorik/lavka.py) | Гостевой поиск и карточки Яндекс Лавки по координатам дома через `Market(lavka_pilot_client=...)`, [запуск и ограничения](../research/lavka-catalog-2026-12-31.md#как-повторить) |

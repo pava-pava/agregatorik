@@ -13,9 +13,11 @@ from playwright.sync_api import sync_playwright
 
 from agregatorik.stores import StoreError
 from agregatorik.auchan import AuchanClient
+from agregatorik.auchan_address import AuchanDelivery
 from agregatorik.model import parse
 from agregatorik.service import Market
 from tests.test_auchan import BANANAS, EGGS, MILK, page
+from tests.test_auchan_address import ADDRESS, OTHER
 
 
 ROWS = [MILK, EGGS, BANANAS]
@@ -67,7 +69,77 @@ def preview(counts):
     {rows}<p>3 товара</p><button onclick="fetch('/forbidden')">Добавить товары</button></div>"""
 
 
+FORM = """<meta charset=utf-8><header></header>
+        <button onclick="document.querySelector('section').hidden=false">Выберите адрес</button>
+        <section id="form" hidden>
+          <button>Доставка</button><input placeholder="Введите улицу и дом">
+          <button>Москва, Тверская улица, 130</button>
+          <button onclick="use(this)">Москва, Тверская улица, 13</button>
+          <button onclick="use(this)">Москва, проспект Вернадского, 86</button>
+          <button id="save" disabled onclick="store()">Сохранить</button>
+        </section><script>
+          let selected
+          function use(btn) { selected = btn.innerText; save.disabled = false }
+          function store() {
+            localStorage.setItem('address', selected)
+            document.querySelector('header').innerText = 'Доставка: ' + selected
+            document.querySelector('section').hidden = true
+          }
+        </script>"""
+
+
 class GuestBrowser(TestCase):
+    def test_delivery_is_bound_to_a_persisted_guest_address(self):
+        wrong = False
+        product = """<meta charset=utf-8><header></header><script>
+            const address = localStorage.getItem('address')
+            const merchant = address.includes('Тверская') ? 703 : 711
+            document.querySelector('header').innerText = "Доставка: " + address
+            fetch('/v1/catalog/product-detail?code=banany_ves&merchantId=' + merchant)
+        </script>"""
+
+        def intercept(route):
+            url = urlsplit(route.request.url)
+            if url.path == "/":
+                return route.fulfill(content_type="text/html", body=FORM)
+            if url.path == "/product/banany_ves/":
+                return route.fulfill(content_type="text/html", body=product)
+            if url.path == "/v1/catalog/product-detail":
+                mid = int(parse_qs(url.query)["merchantId"][0])
+                return route.fulfill(json={"code": "banany_ves", "stock": {
+                    "storeId": 3 if wrong else mid,
+                    "shops": [{"id": {703: 30, 711: 60}[mid], "applied": True}]}})
+            route.abort()
+
+        with sync_playwright() as pw, pw.chromium.launch(channel="chromium") as browser:
+            create = browser.new_context
+
+            def guest(**options):
+                context = create(**options)
+                context.route("**/*", intercept)
+                return context
+
+            market = Market(auchan_pilot_client=AuchanDelivery(browser))
+            with patch.object(browser, "new_context", side_effect=guest), patch.object(
+                    AuchanClient, "search", return_value=[]) as search:
+                for place, merchant, shop in ((ADDRESS, 703, 30), (OTHER, 711, 60)):
+                    basket = market.search_store("auchan", parse("молоко"), address=place)
+                    self.assertFalse(basket.errors, basket.errors)
+                    self.assertEqual(market.resolved_stores["auchan"], (shop, place))
+                    client = market.adapters["auchan"].client
+                    self.assertEqual((client.merchant_id, client.delivery_address), (merchant, place))
+                    self.assertFalse(browser.contexts)
+                wrong = True
+                failed = market.search_store("auchan", parse("молоко"), address=ADDRESS)
+                self.assertIn("продавца", failed.errors[0])
+                wrong = False
+                product = product.replace("Доставка: ", "Доставка недоступна: ")
+                failed = market.search_store("auchan", parse("молоко"), address=ADDRESS)
+                self.assertIn("не подтвердил адрес", failed.errors[0])
+                self.assertNotIn("auchan", market.resolved_stores)
+                self.assertEqual(search.call_count, 2)
+                self.assertFalse(browser.contexts)
+
     def test_share_and_verify_in_fresh_contexts(self):
         client = AuchanClient(merchant_id=3, store_id=18)
         market = Market(auchan_pilot_client=client)
@@ -85,6 +157,8 @@ class GuestBrowser(TestCase):
 
         def intercept(route):
             url = urlsplit(route.request.url)
+            if url.path == "/":
+                return route.fulfill(content_type="text/html", body=FORM)
             if url.path == "/sample":
                 counts.update(route.request.post_data_json)
                 return route.fulfill(json={})
@@ -113,7 +187,8 @@ class GuestBrowser(TestCase):
             else:
                 unexpected.append(url.path)
                 return route.abort()
-            html += """<script type="module">
+            html += """<header></header><script type="module">
+                document.querySelector('header').innerText = 'Доставка: ' + localStorage.getItem('address')
                 document.body.hidden = true
                 await (await fetch('ENDPOINT')).json()
                 document.body.hidden = false
@@ -134,6 +209,10 @@ class GuestBrowser(TestCase):
                 self.assertEqual(counts, {MILK["code"]: 2, EGGS["code"]: 3, BANANAS["code"]: 3})
                 self.assertEqual(len(contexts), 2)
                 self.assertFalse(browser.contexts)
+                client.delivery_address = ADDRESS
+                self.assertEqual(market.share(basket, auchan_browser=browser), LINK)
+                self.assertEqual(len(contexts), 4)
+                client.delivery_address = None
                 for bad in (preview({**counts, EGGS["code"]: 2}),
                             preview(counts).replace(MILK["code"], "wrong-sku"),
                             preview(counts).replace('href=', 'data-disabled='),

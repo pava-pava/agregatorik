@@ -11,33 +11,40 @@ from .model import Need, Offer, kopecks, pack_for_need, relevant
 from .stores import StoreError
 
 
+def _read_json(url, body=None):
+    req = request.Request(url, data=body,
+                          headers={"Accept": "application/json", "Content-Type": "application/json",
+                                   "User-Agent": "Agregatorik/0.1 (read-only catalog)"})
+    try:
+        with request.urlopen(req, timeout=12) as res:
+            if res.headers.get_content_type() != "application/json" or res.url != req.full_url:
+                raise StoreError("сбой соединения: Ашан не подтвердил ответ каталога")
+            payload = res.read(2_000_001)
+            if len(payload) > 2_000_000:
+                raise StoreError("Слишком большой ответ каталога Ашана")
+            data = json.loads(payload, parse_float=Decimal)
+    except error.HTTPError as exc:
+        exc.close()
+        raise StoreError(f"HTTP {exc.code}") from exc
+    except (OSError, HTTPException) as exc:
+        raise StoreError("сбой соединения с Ашаном") from exc
+    except (ValueError, RecursionError, InvalidOperation) as exc:
+        raise StoreError("Некорректный JSON каталога Ашана") from exc
+    return data
+
+
 class AuchanClient:
     def __init__(self, *, merchant_id, store_id):
         if any(type(n) is not int or n <= 0 for n in (merchant_id, store_id)):
             raise ValueError("Укажите номера продавца и магазина Ашана")
         self.merchant_id = merchant_id
         self.store_id = store_id
+        self.delivery_address = None
+        self.nearby = False
 
     def _read(self, path, body=None, **params):
         query = urlencode({"merchantId": self.merchant_id, **params})
-        req = request.Request("https://www.auchan.ru/v1/" + path + "?" + query, data=body,
-                              headers={"Accept": "application/json", "Content-Type": "application/json",
-                                       "User-Agent": "Agregatorik/0.1 (read-only catalog)"})
-        try:
-            with request.urlopen(req, timeout=12) as res:
-                if res.headers.get_content_type() != "application/json" or res.url != req.full_url:
-                    raise StoreError("сбой соединения: Ашан не подтвердил ответ каталога")
-                payload = res.read(2_000_001)
-                if len(payload) > 2_000_000:
-                    raise StoreError("Слишком большой ответ каталога Ашана")
-                data = json.loads(payload, parse_float=Decimal)
-        except error.HTTPError as exc:
-            exc.close()
-            raise StoreError(f"HTTP {exc.code}") from exc
-        except (OSError, HTTPException) as exc:
-            raise StoreError("сбой соединения с Ашаном") from exc
-        except (ValueError, RecursionError, InvalidOperation) as exc:
-            raise StoreError("Некорректный JSON каталога Ашана") from exc
+        data = _read_json("https://www.auchan.ru/v1/" + path + "?" + query, body)
         if not isinstance(data, dict):
             raise StoreError("Некорректный ответ каталога Ашана")
         return data
@@ -70,18 +77,24 @@ class AuchanClient:
         return row
 
     def check_detail_store(self, row):
-        # Unlike search, detail uses stock.storeId for merchantId.
-        stock = row.get("stock")
-        shops = stock.get("shops") if isinstance(stock, dict) else None
-        if (not isinstance(shops, list) or type(stock.get("storeId")) is not int
-                or stock["storeId"] != self.merchant_id):
-            raise StoreError("Ашан не подтвердил продавца в карточке")
-        selected = [s for s in shops if isinstance(s, dict) and s.get("applied") is True]
-        if (len(selected) != 1 or type(selected[0].get("id")) is not int
-                or selected[0]["id"] != self.store_id):
+        if _selected_shop(row, self.merchant_id)["id"] != self.store_id:
             raise StoreError("Ашан не подтвердил магазин в карточке")
-        if _number(selected[0].get("qty")) != _number(stock.get("qty")):
-            raise StoreError("Остатки Ашана в карточке и магазине расходятся")
+
+
+def _selected_shop(row, merchant_id):
+    # Unlike search, detail uses stock.storeId for merchantId.
+    stock = row.get("stock")
+    shops = stock.get("shops") if isinstance(stock, dict) else None
+    if (not isinstance(shops, list) or type(stock.get("storeId")) is not int
+            or stock["storeId"] != merchant_id):
+        raise StoreError("Ашан не подтвердил продавца в карточке")
+    selected = [s for s in shops if isinstance(s, dict) and s.get("applied") is True]
+    if (len(selected) != 1 or type(selected[0].get("id")) is not int
+            or selected[0]["id"] <= 0):
+        raise StoreError("Ашан не подтвердил магазин в карточке")
+    if _number(selected[0].get("qty")) != _number(stock.get("qty")):
+        raise StoreError("Остатки Ашана в карточке и магазине расходятся")
+    return selected[0]
 
 
 def _number(value):
@@ -173,12 +186,22 @@ def _offer(need, row, name):
 class AuchanCatalogAdapter:
     def __init__(self, spec, client):
         self.spec = spec
-        self.client = client
+        self.source = client
+        self.client = client if isinstance(client, AuchanClient) else None
         self._codes = {}
         self._offers = []
 
+    def resolve(self, address):
+        self._codes.clear()
+        self._offers.clear()
+        self.client = None
+        if isinstance(self.source, AuchanClient):
+            raise StoreError("Для адреса нужен поиск доставки Ашана")
+        self.client, place = self.source.resolve(address)
+        return self.client.store_id, place
+
     def offers(self, need, store_id=None, *, include_images=False):
-        if store_id is not None and store_id != self.client.store_id:
+        if self.client is None or store_id is not None and store_id != self.client.store_id:
             raise StoreError("Другой магазин Ашана")
         found = {}
         unavailable = None
@@ -208,6 +231,8 @@ class AuchanCatalogAdapter:
     def share(self, basket, browser):
         from .auchan_share import guest_link
 
+        if self.client is None or self.client.nearby:
+            raise StoreError("Доставка из ближайшего магазина Ашана не подтверждена")
         selected = basket.selected
         if not selected or any(not any(item is offer for offer in self._offers) for item in selected):
             raise StoreError("Выберите товары из текущей выдачи Ашана")
@@ -230,7 +255,7 @@ class AuchanCatalogAdapter:
         return guest_link(browser, lines, self.client)
 
     def details(self, product_id, store_id=None):
-        if store_id is not None and store_id != self.client.store_id:
+        if self.client is None or store_id is not None and store_id != self.client.store_id:
             raise StoreError("Другой магазин Ашана")
         if type(product_id) is not int or product_id not in self._codes:
             raise StoreError("Артикул не найден в выдаче Ашана")

@@ -4,11 +4,11 @@ import re
 from decimal import Decimal
 from urllib.parse import parse_qs, urljoin, urlsplit
 
+from .auchan_address import WEB, _check_header, _open, select_delivery
 from .model import kopecks
 from .stores import StoreError
 
 
-WEB = "https://www.auchan.ru"
 _CART = re.compile(r"/(?:cart|basket)/?")
 # The seller shows a unit price followed by a bullet and the shared quantity.
 _SHARED = re.compile(
@@ -31,15 +31,6 @@ def _cart_url(link, *, shared):
     return link
 
 
-def _open(page, url):
-    response = page.goto(url, wait_until="domcontentloaded", timeout=20000)
-    if response is None or not response.ok:
-        status = f"HTTP {response.status}" if response else "нет ответа"
-        raise StoreError(f"Ашан не открыл страницу гостю ({status})")
-    if urlsplit(page.url).netloc not in ("www.auchan.ru", "auchan.ru") or not page.url.startswith("https://"):
-        raise StoreError("Ашан перенаправил гостя за пределы магазина")
-
-
 def _open_guest(page, url, client, code=None):
     """Observe the storefront's own product or cart response for this navigation."""
     def relevant(response):
@@ -53,6 +44,8 @@ def _open_guest(page, url, client, code=None):
 
     with page.expect_response(relevant) as pending:
         _open(page, url)
+    if client.delivery_address:
+        _check_header(page, client.delivery_address)
     response = pending.value
     params = parse_qs(urlsplit(response.url).query, keep_blank_values=True)
     if not response.ok:
@@ -183,6 +176,8 @@ def guest_link(browser, lines, client):
         with browser.new_context(locale="ru-RU") as sender:
             sender.set_default_timeout(10000)
             page = sender.new_page()
+            if client.delivery_address:
+                select_delivery(page, client.delivery_address)
             _fill(page, lines, client)
             stage = "копирование ссылки"
             link = _copy(page)
@@ -190,6 +185,8 @@ def guest_link(browser, lines, client):
         with browser.new_context(locale="ru-RU") as recipient:
             recipient.set_default_timeout(10000)
             page = recipient.new_page()
+            if client.delivery_address:
+                select_delivery(page, client.delivery_address)
             _open_guest(page, link, client)
             _cart_url(page.url, shared=False)
             title = page.get_by_text("С вами поделились товарами", exact=True)

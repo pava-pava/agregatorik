@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 from .auchan import AuchanCatalogAdapter
+from .auchan_address import AuchanDelivery
 from .kuper import KuperCatalogAdapter
 from .lavka import LavkaCatalogAdapter
 from .model import Basket, catalog_photo_url, offer, options
@@ -104,7 +105,7 @@ class Market:
         store_id = None
         if spec == KUPER_PILOT:
             self.resolved_stores.pop(spec.id, None)
-        if spec.address_catalog or (spec == KUPER_PILOT and address):
+        if spec.address_catalog or (spec in (KUPER_PILOT, AUCHAN_PILOT) and address):
             try:
                 store_id, place = adapter.resolve(address)
                 if "москва" not in place.lower():
@@ -147,7 +148,11 @@ class Market:
         spec = store_spec(store)
         if not self._live_search_enabled(spec):
             raise StoreError(f"Живой поиск {spec.label} недоступен.")
-        if spec.address_catalog or (spec == KUPER_PILOT and address is not None):
+        delivery = spec == AUCHAN_PILOT and isinstance(self.clients.get(spec.label), AuchanDelivery)
+        if spec == AUCHAN_PILOT:
+            self.resolved_stores.pop(spec.id, None)
+            self.adapters.pop(spec.id, None)
+        if spec.address_catalog or delivery or (spec == KUPER_PILOT and address is not None):
             if not isinstance(address, str) or not address.strip():
                 raise ValueError(f"для поиска в сети {spec.label} укажите адрес")
             address = address.strip()
