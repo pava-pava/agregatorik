@@ -9,11 +9,12 @@ from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlsplit
 
-from .stores import LENTA, VV, StoreError, store_spec
+from .stores import AUCHAN_PILOT, LENTA, VV, StoreError, store_spec
 
 NUM = r"\d+(?:[.,]\d+)?"
 _VV_STORES = (VV, "vv")
 _PYATEROCHKA_STORES = (store_spec("5ka").label, "5ka")
+_REQUIRE_AVAILABILITY = (*_PYATEROCHKA_STORES, AUCHAN_PILOT.id, AUCHAN_PILOT.label)
 UNITS = r"килограмм(?:а|ов)?|кг|грамм(?:а|ов)?|гр?|миллилитр(?:а|ов)?|мл|литр(?:а|ов)?|л|штук[аи]?|шт|пач(?:ка|ки|ек)|упаков(?:ка|ки|ок)|уп|бутыл(?:ка|ки|ок)"
 AMOUNT = re.compile(rf"(?<![\w.,])({NUM})\s*({UNITS})\b\.?", re.IGNORECASE)
 PACK = re.compile(rf"(?:(\d+)\s*[*хx×]\s*)?({NUM})\s*(кг|мл|шт|гр?|л)\b", re.IGNORECASE)
@@ -533,7 +534,7 @@ class Basket:
             for p in self.selected
         ):
             return "превышено доступное количество"
-        if self.store in _PYATEROCHKA_STORES and any(p.available is not True for p in self.selected):
+        if self.store in _REQUIRE_AVAILABILITY and any(p.available is not True for p in self.selected):
             return "наличие не подтверждено"
         if any(p.cost is None for p in self.selected):
             return "часть цен не подтверждена"

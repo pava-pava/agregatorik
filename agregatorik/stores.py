@@ -34,11 +34,13 @@ LENTA = STORES["lenta"].label
 VV = STORES["vv"].label
 LIVE_STORE_IDS = tuple(store.id for store in STORES.values() if store.live_search)
 LIVE_CHOICE_KEYS = {store_id: "lv-" + store_id for store_id in STORES}
+# The site uses STORES for its demo and database choices. This pilot is local.
+AUCHAN_PILOT = StoreSpec("auchan", "Ашан", False)
 
 
 def store_spec(store):
     """Resolve a stable ID or a legacy seller label."""
-    for spec in STORES.values():
+    for spec in (*STORES.values(), AUCHAN_PILOT):
         if store in (spec.id, spec.label):
             return spec
     raise ValueError("неизвестная сеть")

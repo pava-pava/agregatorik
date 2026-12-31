@@ -53,6 +53,7 @@
 | `agregatorik/model.py` | Разбор списка, потребности и предложения, корзина, расчёты в копейках |
 | `agregatorik/service.py` | Операции `Market`, поиск, сравнение и работа с продавцами |
 | `agregatorik/stores.py` | Клиенты магазинов, транспорт MCP и форматы данных |
+| [agregatorik/auchan.py](../agregatorik/auchan.py) | Гостевой каталог заданной точки Ашана через `Market(auchan_pilot_client=...)`, [пример запуска](../research/auchan-catalog-2026-12-31.md#как-повторить) |
 | `agregatorik/chat.py`, `storage.py`, `__main__.py` в `agregatorik/` | Состояние диалога, хранение и точки входа Telegram и консоли |
 | `agregatorik/miniapp.py` и `agregatorik/web/` | Сервер и клиент Telegram Mini App |
 
