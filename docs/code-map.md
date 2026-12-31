@@ -54,6 +54,7 @@
 | `agregatorik/service.py` | Операции `Market`, поиск, сравнение и работа с продавцами |
 | `agregatorik/stores.py` | Клиенты магазинов, транспорт MCP и форматы данных |
 | [agregatorik/auchan.py](../agregatorik/auchan.py) | Гостевой каталог заданной точки Ашана через `Market(auchan_pilot_client=...)`, [пример запуска](../research/auchan-catalog-2026-12-31.md#как-повторить) |
+| [agregatorik/lavka.py](../agregatorik/lavka.py) | Гостевой поиск и карточки Яндекс Лавки по координатам дома через `Market(lavka_pilot_client=...)`, [запуск и ограничения](../research/lavka-catalog-2026-12-31.md#как-повторить) |
 | `agregatorik/chat.py`, `storage.py`, `__main__.py` в `agregatorik/` | Состояние диалога, хранение и точки входа Telegram и консоли |
 | `agregatorik/miniapp.py` и `agregatorik/web/` | Сервер и клиент Telegram Mini App |
 

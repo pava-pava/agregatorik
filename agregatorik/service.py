@@ -3,9 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 from .auchan import AuchanCatalogAdapter
+from .lavka import LavkaCatalogAdapter
 from .model import Basket, catalog_photo_url, offer, options
 from .pyaterochka import PyaterochkaCatalogAdapter
-from .stores import AUCHAN_PILOT, LENTA, STORES, VV, Client, StoreError, store_spec
+from .stores import AUCHAN_PILOT, LAVKA_PILOT, LENTA, STORES, VV, Client, StoreError, store_spec
 
 
 class McpCatalogAdapter:
@@ -65,15 +66,18 @@ class VkusVillCatalogAdapter(McpCatalogAdapter):
 
 class Market:
     adapter_types = {"lenta": LentaCatalogAdapter, "vv": VkusVillCatalogAdapter,
-                     "5ka": PyaterochkaCatalogAdapter, "auchan": AuchanCatalogAdapter}
+                     "5ka": PyaterochkaCatalogAdapter, "auchan": AuchanCatalogAdapter,
+                     "lavka": LavkaCatalogAdapter}
 
-    def __init__(self, *, pyaterochka_pilot_client=None, auchan_pilot_client=None):
+    def __init__(self, *, pyaterochka_pilot_client=None, auchan_pilot_client=None, lavka_pilot_client=None):
         self.clients = {name: Client(name) for name in (LENTA, VV)}
         self._pyaterochka_pilot = pyaterochka_pilot_client is not None
         if self._pyaterochka_pilot:
             self.clients[STORES["5ka"].label] = pyaterochka_pilot_client
         if auchan_pilot_client is not None:
             self.clients[AUCHAN_PILOT.label] = auchan_pilot_client
+        if lavka_pilot_client is not None:
+            self.clients[LAVKA_PILOT.label] = lavka_pilot_client
         self.place = ""
         self.sid = None
         self.resolved_stores = {}
@@ -81,7 +85,7 @@ class Market:
 
     def _live_search_enabled(self, spec):
         return (spec.live_search or (spec.id == "5ka" and self._pyaterochka_pilot)
-                or (spec == AUCHAN_PILOT and spec.label in self.clients))
+                or (spec in (AUCHAN_PILOT, LAVKA_PILOT) and spec.label in self.clients))
 
     def _shop(self, store, needs, address, *, include_images=False):
         spec = store_spec(store)
@@ -90,7 +94,7 @@ class Market:
         adapter = self.adapter_types[spec.id](spec, self.clients.get(spec.label))
         self.adapters[spec.id] = adapter
         basket = Basket(store, needs, [])
-        if spec == AUCHAN_PILOT:
+        if spec in (AUCHAN_PILOT, LAVKA_PILOT):
             basket.fees = (None, None, None)
         store_id = None
         if spec.address_catalog:
