@@ -175,10 +175,15 @@ class Market:
             raise StoreError("Не совпадают фасовка или доступное количество.")
         return replace(a, ean=ean), replace(b, ean=ean)
 
-    def share(self, basket):
+    def share(self, basket, *, auchan_browser=None):
         if basket.issue:
             raise StoreError(basket.issue)
         spec = store_spec(basket.store)
+        if spec == AUCHAN_PILOT and auchan_browser is not None:
+            adapter = self.adapters.get(spec.id)
+            if adapter is None:
+                raise StoreError("Сначала выполните поиск в Ашане")
+            return adapter.share(basket, auchan_browser)
         if not spec.handoff:
             raise StoreError(f"Передача состава {spec.label} недоступна.")
         return self.clients[spec.label].share(basket.quantities)

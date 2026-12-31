@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 from agregatorik.auchan import AuchanClient
+from agregatorik.auchan_share import _cart_url
 from agregatorik.model import parse
 from agregatorik.service import Market
 from agregatorik.stores import LIVE_STORE_IDS, STORES, StoreError
@@ -53,7 +54,7 @@ class AuchanTests(TestCase):
         with patch.object(self.client, "_read", return_value=page(*rows)):
             return self.market.search_store("auchan", parse(text))
 
-    def test_pilot_only_no_address_no_handoff(self):
+    def test_pilot_only_no_address_no_automatic_handoff(self):
         self.assertNotIn("auchan", STORES)
         self.assertNotIn("auchan", LIVE_STORE_IDS)
         with self.assertRaises(StoreError):
@@ -69,6 +70,53 @@ class AuchanTests(TestCase):
         self.assertIn("сборы — неизвестно", basket.summary())
         with self.assertRaisesRegex(StoreError, "Передача состава"):
             self.market.share(basket)
+
+    def test_explicit_browser_receives_fresh_grouped_offers_only(self):
+        basket = self.search("молоко 1 уп; молоко 1 уп; яйца С1 30 шт; бананы 1 кг", MILK, EGGS, BANANAS)
+        browser = object()
+
+        def details(code):
+            row = next(item for item in (MILK, EGGS, BANANAS) if item["code"] == code)
+            return {**row, "title": row["name"]}
+
+        with patch.object(self.client, "details", side_effect=details) as get, \
+                patch("agregatorik.auchan_share.guest_link") as share:
+            self.assertEqual(self.market.share(basket, auchan_browser=browser), share.return_value)
+            self.assertEqual(get.call_count, 3)
+            target, lines, client = share.call_args.args
+            self.assertIs(client, self.client)
+            self.assertIs(target, browser)
+            self.assertEqual([(code, item.count) for code, item in lines],
+                             [(MILK["code"], 2), (EGGS["code"], 3), (BANANAS["code"], 1.2)])
+            self.search("молоко", MILK)
+            with self.assertRaisesRegex(StoreError, "текущей"):
+                self.market.share(basket, auchan_browser=browser)
+            share.assert_called_once()
+
+    def test_handoff_stops_before_browser_on_change_or_shortage(self):
+        with patch("agregatorik.auchan_share.guest_link") as share:
+            for change in ({"price": {**MILK["price"], "value": 129.99}}, {"title": "Молоко 900 мл"},
+                           {"stock": {**MILK["stock"], "qty": 1}}, {"saleActive": False}):
+                basket = self.search("молоко 1 уп; молоко 1 уп", MILK)
+                with patch.object(self.client, "details", return_value={**DETAIL, **change}):
+                    with self.assertRaises(StoreError):
+                        self.market.share(basket, auchan_browser=object())
+            with self.assertRaisesRegex(StoreError, "неполная"):
+                self.market.share(self.search("молоко"), auchan_browser=object())
+            fruit = self.search("бананы 400 г; бананы 400 г", BANANAS)
+            with patch.object(self.client, "details", return_value={**BANANAS, "title": BANANAS["name"]}):
+                with self.assertRaisesRegex(StoreError, "цена"):
+                    self.market.share(fruit, auchan_browser=object())
+            share.assert_not_called()
+
+    def test_link_must_be_https_auchan_cart_with_share_data(self):
+        link = "https://www.auchan.ru/cart/?sample=offline"
+        self.assertEqual(_cart_url(link, shared=True), link)
+        for bad in (None, "http://auchan.ru/cart/?x", "https://auchan.ru.evil.example/cart/?x",
+                    "https://guest@auchan.ru/cart/?x", "https://auchan.ru/cart/",
+                    "https://auchan.ru/checkout/?x", link + "\n", "https://[broken"):
+            with self.assertRaises(StoreError):
+                _cart_url(bad, shared=True)
 
     def test_http_search_and_detail_use_same_merchant_and_code(self):
         calls = []

@@ -1,4 +1,4 @@
-"""Read-only Auchan pilot for an explicitly selected merchant and shop."""
+"""Auchan catalog and opt-in guest handoff for an explicit merchant and shop."""
 
 import json
 import re
@@ -7,7 +7,7 @@ from http.client import HTTPException
 from urllib import error, request
 from urllib.parse import urlencode
 
-from .model import Offer, kopecks, pack_for_need, relevant
+from .model import Need, Offer, kopecks, pack_for_need, relevant
 from .stores import StoreError
 
 
@@ -66,6 +66,10 @@ class AuchanClient:
 
     def details(self, code):
         row = self._read("catalog/product-detail", code=code)
+        self.check_detail_store(row)
+        return row
+
+    def check_detail_store(self, row):
         # Unlike search, detail uses stock.storeId for merchantId.
         stock = row.get("stock")
         shops = stock.get("shops") if isinstance(stock, dict) else None
@@ -78,7 +82,6 @@ class AuchanClient:
             raise StoreError("Ашан не подтвердил магазин в карточке")
         if _number(selected[0].get("qty")) != _number(stock.get("qty")):
             raise StoreError("Остатки Ашана в карточке и магазине расходятся")
-        return row
 
 
 def _number(value):
@@ -172,6 +175,7 @@ class AuchanCatalogAdapter:
         self.spec = spec
         self.client = client
         self._codes = {}
+        self._offers = []
 
     def offers(self, need, store_id=None, *, include_images=False):
         if store_id is not None and store_id != self.client.store_id:
@@ -196,8 +200,34 @@ class AuchanCatalogAdapter:
                 found[pid] = item
         if not found and unavailable:
             raise unavailable
-        return sorted(found.values(), key=lambda o: (o.available is not True, o.cost is None,
-                                                      o.cost or 0, o.amount))[:5]
+        choices = sorted(found.values(), key=lambda o: (o.available is not True, o.cost is None,
+                                                         o.cost or 0, o.amount))[:5]
+        self._offers.extend(choices)
+        return choices
+
+    def share(self, basket, browser):
+        from .auchan_share import guest_link
+
+        selected = basket.selected
+        if not selected or any(not any(item is offer for offer in self._offers) for item in selected):
+            raise StoreError("Выберите товары из текущей выдачи Ашана")
+        lines = []
+        for pid, count in basket.quantities.items():
+            row = self.details(pid)
+            items = [item for item in selected if item.pid == pid]
+            weighted = items[0].weighted
+            amount = int(Decimal(str(count)) * 1000) if weighted else count
+            need = Need(row["title"], amount, "г" if weighted else "уп")
+            current = _offer(need, row, row["title"])
+            if (not current or current.available is not True or current.count != count
+                    or current.amount != sum(item.amount for item in items)
+                    or current.cost != sum(item.cost for item in items)
+                    or any((item.name, item.unit, item.weighted, item.sale_step, item.regular_unit_cost)
+                           != (current.name, current.unit, current.weighted, current.sale_step,
+                               current.regular_unit_cost) for item in items)):
+                raise StoreError("Товар или цена Ашана изменились. Повторите поиск")
+            lines.append((row["code"], current))
+        return guest_link(browser, lines, self.client)
 
     def details(self, product_id, store_id=None):
         if store_id is not None and store_id != self.client.store_id:
