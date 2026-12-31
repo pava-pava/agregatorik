@@ -6,16 +6,15 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
-from .stores import AUCHAN_PILOT, LAVKA_PILOT, LENTA, VV, StoreError, store_spec
+from .stores import LENTA, LOCAL_PILOTS, VV, StoreError, store_spec
 
 NUM = r"\d+(?:[.,]\d+)?"
 _VV_STORES = (VV, "vv")
 _PYATEROCHKA_STORES = (store_spec("5ka").label, "5ka")
-_REQUIRE_AVAILABILITY = (*_PYATEROCHKA_STORES, AUCHAN_PILOT.id, AUCHAN_PILOT.label,
-                         LAVKA_PILOT.id, LAVKA_PILOT.label)
+_REQUIRE_AVAILABILITY = _PYATEROCHKA_STORES + tuple(key for spec in LOCAL_PILOTS for key in (spec.id, spec.label))
 UNITS = r"килограмм(?:а|ов)?|кг|грамм(?:а|ов)?|гр?|миллилитр(?:а|ов)?|мл|литр(?:а|ов)?|л|штук[аи]?|шт|пач(?:ка|ки|ек)|упаков(?:ка|ки|ок)|уп|бутыл(?:ка|ки|ок)"
 AMOUNT = re.compile(rf"(?<![\w.,])({NUM})\s*({UNITS})\b\.?", re.IGNORECASE)
 PACK = re.compile(rf"(?:(\d+)\s*[*хx×]\s*)?({NUM})\s*(кг|мл|шт|гр?|л)\b", re.IGNORECASE)
@@ -175,6 +174,36 @@ def norm(s):
     return " ".join(
         html.unescape(s).lower().replace("ё", "е").replace("c1", "с1").replace("c0", "с0").split()
     )
+
+
+def _pack_size(name, display):
+    sizes = set()
+    for text in (name, display):
+        if not isinstance(text, str):
+            continue
+        for match in PACK.finditer(norm(text)):
+            try:
+                amount, unit = base(match[2], match[3])
+                sizes.add((amount * int(match[1] or 1), unit))
+            except (ValueError, InvalidOperation):
+                return 1, "уп"
+    if len(sizes) == 1:
+        amount, unit = sizes.pop()
+        if amount > 0:
+            return amount, unit
+    return 1, "уп"
+
+
+def pack_for_need(name, display, need):
+    amount, unit = _pack_size(name, display)
+    if need.unit == unit:
+        target = (need.amount + amount - 1) // amount
+    elif need.unit == "уп" or (need.unit == "шт" and "яйц" not in need.query
+                              and need.query.split()[0] not in DEFAULT_KG):
+        target = need.amount
+    else:
+        return None
+    return target, amount, unit
 
 
 def tokens(s):

@@ -3,10 +3,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 from .auchan import AuchanCatalogAdapter
+from .kuper import KuperCatalogAdapter
 from .lavka import LavkaCatalogAdapter
 from .model import Basket, catalog_photo_url, offer, options
 from .pyaterochka import PyaterochkaCatalogAdapter
-from .stores import AUCHAN_PILOT, LAVKA_PILOT, LENTA, STORES, VV, Client, StoreError, store_spec
+from .stores import (AUCHAN_PILOT, KUPER_PILOT, LAVKA_PILOT, LENTA, LOCAL_PILOTS, STORES, VV, Client,
+                     StoreError, store_spec)
 
 
 class McpCatalogAdapter:
@@ -67,9 +69,10 @@ class VkusVillCatalogAdapter(McpCatalogAdapter):
 class Market:
     adapter_types = {"lenta": LentaCatalogAdapter, "vv": VkusVillCatalogAdapter,
                      "5ka": PyaterochkaCatalogAdapter, "auchan": AuchanCatalogAdapter,
-                     "lavka": LavkaCatalogAdapter}
+                     "lavka": LavkaCatalogAdapter, "kuper": KuperCatalogAdapter}
 
-    def __init__(self, *, pyaterochka_pilot_client=None, auchan_pilot_client=None, lavka_pilot_client=None):
+    def __init__(self, *, pyaterochka_pilot_client=None, auchan_pilot_client=None,
+                 lavka_pilot_client=None, kuper_pilot_client=None):
         self.clients = {name: Client(name) for name in (LENTA, VV)}
         self._pyaterochka_pilot = pyaterochka_pilot_client is not None
         if self._pyaterochka_pilot:
@@ -78,6 +81,8 @@ class Market:
             self.clients[AUCHAN_PILOT.label] = auchan_pilot_client
         if lavka_pilot_client is not None:
             self.clients[LAVKA_PILOT.label] = lavka_pilot_client
+        if kuper_pilot_client is not None:
+            self.clients[KUPER_PILOT.label] = kuper_pilot_client
         self.place = ""
         self.sid = None
         self.resolved_stores = {}
@@ -85,7 +90,7 @@ class Market:
 
     def _live_search_enabled(self, spec):
         return (spec.live_search or (spec.id == "5ka" and self._pyaterochka_pilot)
-                or (spec in (AUCHAN_PILOT, LAVKA_PILOT) and spec.label in self.clients))
+                or (spec in LOCAL_PILOTS and spec.label in self.clients))
 
     def _shop(self, store, needs, address, *, include_images=False):
         spec = store_spec(store)
@@ -94,10 +99,12 @@ class Market:
         adapter = self.adapter_types[spec.id](spec, self.clients.get(spec.label))
         self.adapters[spec.id] = adapter
         basket = Basket(store, needs, [])
-        if spec in (AUCHAN_PILOT, LAVKA_PILOT):
+        if spec in LOCAL_PILOTS:
             basket.fees = (None, None, None)
         store_id = None
-        if spec.address_catalog:
+        if spec == KUPER_PILOT:
+            self.resolved_stores.pop(spec.id, None)
+        if spec.address_catalog or (spec == KUPER_PILOT and address):
             try:
                 store_id, place = adapter.resolve(address)
                 if "москва" not in place.lower():
@@ -134,12 +141,13 @@ class Market:
         """Public one-store search used by request-scoped callers.
 
         Omit the address for VkusVill's public catalog and the fixed-store
-        Auchan pilot. Neither verifies delivery to a house.
+        Auchan pilot. Kuper searches a local snapshot and optionally checks
+        that its store delivers to the supplied address.
         """
         spec = store_spec(store)
         if not self._live_search_enabled(spec):
             raise StoreError(f"Живой поиск {spec.label} недоступен.")
-        if spec.address_catalog:
+        if spec.address_catalog or (spec == KUPER_PILOT and address is not None):
             if not isinstance(address, str) or not address.strip():
                 raise ValueError(f"для поиска в сети {spec.label} укажите адрес")
             address = address.strip()

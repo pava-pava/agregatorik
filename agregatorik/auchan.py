@@ -7,7 +7,7 @@ from http.client import HTTPException
 from urllib import error, request
 from urllib.parse import urlencode
 
-from .model import DEFAULT_KG, PACK, Offer, base, kopecks, norm, relevant
+from .model import Offer, kopecks, pack_for_need, relevant
 from .stores import StoreError
 
 
@@ -117,36 +117,6 @@ def _price(row, per):
     return value * (10 if per == "weight_100g" else 1), "Цена без карты" if card else ""
 
 
-def _pack_size(name, display):
-    sizes = set()
-    for text in (name, display):
-        if not isinstance(text, str):
-            continue
-        for match in PACK.finditer(norm(text)):
-            try:
-                amount, unit = base(match[2], match[3])
-                sizes.add((amount * int(match[1] or 1), unit))
-            except (ValueError, InvalidOperation):
-                return 1, "уп"
-    if len(sizes) == 1:
-        amount, unit = sizes.pop()
-        if amount > 0:
-            return amount, unit
-    return 1, "уп"
-
-
-def _pack(name, display, need):
-    amount, unit = _pack_size(name, display)
-    if need.unit == unit:
-        target = (need.amount + amount - 1) // amount
-    elif need.unit == "уп" or (need.unit == "шт" and "яйц" not in need.query
-                              and need.query.split()[0] not in DEFAULT_KG):
-        target = need.amount
-    else:
-        return None
-    return target, amount, unit
-
-
 def _photo(row):
     image = row.get("imageUrl", row.get("catalogImageUrl"))
     if isinstance(image, str) and re.fullmatch(r"https://www\.auchan\.ru/files/original/[0-9]+", image):
@@ -180,7 +150,7 @@ def _offer(need, row, name):
             return None
         target, amount, unit = need.amount, 1, "г"
     else:
-        pack = _pack(name, row.get("package_display"), need)
+        pack = pack_for_need(name, row.get("package_display"), need)
         if pack is None:
             return None
         target, amount, unit = pack

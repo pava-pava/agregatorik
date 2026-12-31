@@ -37,11 +37,13 @@ LIVE_CHOICE_KEYS = {store_id: "lv-" + store_id for store_id in STORES}
 # The site uses STORES for its demo and database choices. These pilots are local.
 AUCHAN_PILOT = StoreSpec("auchan", "Ашан", False)
 LAVKA_PILOT = StoreSpec("lavka", "Яндекс Лавка", True)
+KUPER_PILOT = StoreSpec("kuper", "Купер", False)
+LOCAL_PILOTS = (AUCHAN_PILOT, LAVKA_PILOT, KUPER_PILOT)
 
 
 def store_spec(store):
     """Resolve a stable ID or a legacy seller label."""
-    for spec in (*STORES.values(), AUCHAN_PILOT, LAVKA_PILOT):
+    for spec in (*STORES.values(), *LOCAL_PILOTS):
         if store in (spec.id, spec.label):
             return spec
     raise ValueError("неизвестная сеть")
